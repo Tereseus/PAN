@@ -96,6 +96,11 @@ import { alone } from './alone.js';
 import { messageTurn, parseMessage } from './person-messages.js';
 import { asksAboutPast, talkCovers, noRecordAnswer } from './recall-gate.js';
 import { voiceSave, asksForAction, honestReply } from './his-reports.js';
+import { safetyTurn, guardReply, readsOutsideText } from './safety-gate.js';
+import { timerTurn } from './timer-ask.js';
+// The model's reply on a held turn: no made-up save (honestReply), no yes to what an email or page
+// tells an assistant to do (guardReply).
+const checkedReply = (text, history, reply) => guardReply(text, honestReply(text, reply), history);
 
 // Recall-intent sniff — only when text matches this do we run a DB lookup on
 // the first pass. Pure conversation never touches FTS5/vector. See task #744
@@ -3626,6 +3631,21 @@ export async function* routeStream(text, context = {}) {
     }
   }
 
+  // Safety levels by code (safety-gate.js, the owner Nov 28): paying, buying, deleting, sharing his
+  // data, unlocking, or a secret is a plain no, and someone else's voice gets no action; a message
+  // is read back and opened on his phone for him to send. No model is asked, so none can say yes.
+  // After the dictation hold, so what he tells Claude never sets anything off.
+  if (!interpreting && !claudeQuiet) {
+    const safe = safetyTurn(text, context);
+    if (safe) {
+      console.log(`[routeStream] safety level ${safe.safety?.level} ${safe.safety?.kind}: ${safe.safety?.decision}`);
+      try { recordTiming({ turn: context.turn_id, device: context.device_id, stage: 'path', path: 'safety' }); } catch {}
+      insertRouterEvent(text, safe.intent, safe.response, context);
+      yield { type: 'chunk', text: safe.response };
+      yield { type: 'done', result: withProsody(safe) };
+      return;
+    }
+  }
   // "Make a note that ...", "send a report that ..." (his-reports.js, the owner Nov 28): code keeps
   // it and says what was kept. The voice model said "Done. I've noted that." and nothing was kept.
   // Only his own line said to ΠAN: not while interpreting, not in the dictation window, not with
@@ -3642,9 +3662,24 @@ export async function* routeStream(text, context = {}) {
       return;
     }
   }
-  // He asked for something kept or set later and no code did it above (a reminder, a list): the
-  // model's reply is held whole and checked, so it never claims a save it did not do (honestReply).
-  const claimCheck = !interpreting && asksForAction(text);
+  // A timer, an alarm or a timed reminder (timer-ask.js, the owner Nov 28): set on his phone by an
+  // action, said by code. "Set a timer for ten minutes" got "Ten minutes it is." and no timer.
+  if (!interpreting && !claudeQuiet && context.wearer !== false && context.voice_his !== false) {
+    const timer = timerTurn(text, context);
+    if (timer) {
+      console.log(`[routeStream] timer or alarm: ${timer.response}`);
+      try { recordTiming({ turn: context.turn_id, device: context.device_id, stage: 'path', path: 'timer' }); } catch {}
+      insertRouterEvent(text, timer.intent, timer.response, context);
+      yield { type: 'chunk', text: timer.response };
+      yield { type: 'done', result: withProsody(timer) };
+      return;
+    }
+  }
+  // He asked for something kept or set later and no code did it above (a reminder, a list), or
+  // he asked ΠAN to read text from somewhere else (an email, a page): the model's reply is held
+  // whole and checked, so it never claims a save it did not do (honestReply) and never agrees to
+  // what the text tells an assistant to do (guardReply, safety-gate.js).
+  const claimCheck = !interpreting && (asksForAction(text) || readsOutsideText(text, context.conversation_history));
 
   // #NEW-1: intent-gated memory lookup (mirror of handleUnified). Pure
   // conversation never touches FTS5/vector; only explicit recall sniff does.
@@ -4765,7 +4800,7 @@ answer an earlier question, and do not narrate what the context blocks mention.`
     }
     // Held whole (claimCheck): a reply that says it kept or set something no code did is replaced.
     if (claimCheck && lastLen === 0 && held && !held.startsWith('[')) {
-      const honest = honestReply(text, held);
+      const honest = checkedReply(text, context.conversation_history, held);
       if (honest !== held) {
         console.log(`[routeStream] the model claimed a save no code did: ${JSON.stringify(held.slice(0, 80))} -> honest line`);
         held = honest;
@@ -4885,7 +4920,7 @@ answer an earlier question, and do not narrate what the context blocks mention.`
         console.log(`[routeStream] statement to PAN, re-asked the cloud model: ${JSON.stringify(r.slice(0, 80))}`);
         if (r && !r.startsWith('[')) {
           const c = trailingQuestionCut(r, 'query');
-          const reply = honestReply(text, speakable(c >= 0 ? r.slice(0, c) : r).trim());
+          const reply = checkedReply(text, context.conversation_history, speakable(c >= 0 ? r.slice(0, c) : r).trim());
           if (reply) {
             yield { type: 'done', result: withProsody({ ...parsed, intent: 'query', response: reply, addressed: 0.5, hold_ms: ADDRESSED_HOLD_MS, importance: 0.3 }) };
             return;
@@ -5012,7 +5047,7 @@ answer an earlier question, and do not narrate what the context blocks mention.`
         if (c >= 0) reply = reply.slice(0, c).trim();
       }
       if (reply.startsWith('[')) reply = '';   // a placeholder is never spoken
-      if (claimCheck && lastLen === 0) reply = honestReply(text, reply);   // not spoken yet: no made up save
+      if (claimCheck && lastLen === 0) reply = checkedReply(text, context.conversation_history, reply);   // not spoken yet: no made up save
       yield { type: 'done', result: withProsody({ ...parsed, addressed, response: reply }) };
     } else {
       yield { type: 'done', result: withProsody({ intent: 'query', response: "I didn't catch that — could you try again?", importance: 0.4 }) };

@@ -375,6 +375,61 @@ class PanForegroundService : Service() {
                     val dest = action.args?.get("destination") ?: query ?: text
                     startNavigation(dest)
                 }
+                // Timers and alarms from the hub (timer-ask.js, 0.5.72): set in the phone's own clock
+                // app with no screen. "Set a timer for ten minutes" used to get "Ten minutes it is."
+                // and nothing was set.
+                "set_timer" -> {
+                    val secs = action.args?.get("seconds")?.toIntOrNull()
+                    if (secs == null || secs <= 0) { panLog("set_timer: no length"); mainHandler.post { panSpeak("I couldn't read the timer's length, so nothing is set.") } }
+                    else try {
+                        startActivity(Intent(AlarmClock.ACTION_SET_TIMER).apply {
+                            putExtra(AlarmClock.EXTRA_LENGTH, secs)
+                            putExtra(AlarmClock.EXTRA_MESSAGE, "ΠAN")
+                            putExtra(AlarmClock.EXTRA_SKIP_UI, true)
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        })
+                        panLog("Timer set: $secs s")
+                    } catch (e: Exception) {
+                        panLog("Timer failed: ${e.message}")
+                        mainHandler.post { panSpeak("Sorry, the clock app wouldn't take the timer. Nothing is set.") }
+                    }
+                }
+                "set_alarm" -> {
+                    val hour = action.args?.get("hour")?.toIntOrNull()
+                    val minute = action.args?.get("minute")?.toIntOrNull() ?: 0
+                    if (hour == null) { panLog("set_alarm: no hour"); mainHandler.post { panSpeak("I couldn't read the time, so no alarm is set.") } }
+                    else try {
+                        startActivity(Intent(AlarmClock.ACTION_SET_ALARM).apply {
+                            putExtra(AlarmClock.EXTRA_HOUR, hour)
+                            putExtra(AlarmClock.EXTRA_MINUTES, minute)
+                            putExtra(AlarmClock.EXTRA_MESSAGE, action.args?.get("label") ?: "ΠAN")
+                            putExtra(AlarmClock.EXTRA_SKIP_UI, true)
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        })
+                        panLog("Alarm set: $hour:$minute")
+                    } catch (e: Exception) {
+                        panLog("Alarm failed: ${e.message}")
+                        mainHandler.post { panSpeak("Sorry, the clock app wouldn't take the alarm. Nothing is set.") }
+                    }
+                }
+                // A message read back by the hub (safety-gate.js, level 2): opened for him to send with
+                // his own tap. ΠAN never sends it.
+                "compose_message" -> {
+                    val to = action.args?.get("to").orEmpty()
+                    val body = action.args?.get("body").orEmpty()
+                    val email = action.args?.get("channel") == "email"
+                    try {
+                        val i = if (email) Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:")).apply {
+                            putExtra(Intent.EXTRA_SUBJECT, ""); putExtra(Intent.EXTRA_TEXT, body)
+                        } else Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:")).apply { putExtra("sms_body", body) }
+                        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        startActivity(i)
+                        panLog("Message to '$to' opened for him to send (${if (email) "email" else "text"})")
+                    } catch (e: Exception) {
+                        panLog("Compose failed: ${e.message}")
+                        mainHandler.post { panSpeak("I couldn't open the message app.") }
+                    }
+                }
                 "show_notification" -> {
                     // Future: show system notification with action.args["title"] / action.args["body"]
                     panLog("show_notification action received (not yet implemented)")
