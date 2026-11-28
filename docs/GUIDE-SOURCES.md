@@ -34,6 +34,8 @@ Where docs and code disagreed, the code was followed.
 | where-you-are | Now and then ΠAN starts a short talk on its own | Hub platform "Interjections and the action engine"; the phone takes no push, so whether it reaches a phone today is not sure |
 | computer | Opens an app or page on the right computer, plays and pauses there, learns a correction | Hub platform "pan-client commands and upkeep" (`open_app`, `open_url`, `media_control`, `tts_speak`, `notification`), "Smart router and action paths" (`pickDevice`, `detectCorrection`), "Multi-Device Routing" |
 | computer | Reads your phone's screen and taps, types, scrolls, on the phones you allow | Syrinx "Screen control: a command goes to one named device" (owner devices only) |
+| smart-model | Connect OpenRouter: one click, approve in the browser, no key to copy | Not built: `smart-model-pick.js` offers Claude, Codex, Antigravity and big Ollama models only (Nov 28) |
+| smart-model | With no smart model, ΠAN says plainly that a question needs one | Not built: the laid out problem path falls back to `cloudFirst()`; no such line in `service/src` (Nov 28) |
 
 ## index.html
 Topic list and the hub picture. Tabs and labels from UI "App: tab bar".
@@ -101,6 +103,15 @@ Topic list and the hub picture. Tabs and labels from UI "App: tab bar".
 ## models.html
 - Roles: "Hub voice path: models", "Hub re-transcription", "Photo reader", "Translator server", "Phone voice". No model names, since the live picks change.
 - Own Claude at the end of Setup, browser sign in, ΠAN never sees the password, works without it: Syrinx "The smart model at install". ChatGPT not named: not in FEATURES.
+
+## smart-model.html (Nov 28)
+- What the hub answers itself and its speeds: SPEEDS "Nov 28 evening" (code paths 0.24 to 0.27 s, voice model 0.48 to 0.51 s, the bigger hub model 0.55 s with no lookup and 3.4 s with one). 65 to 70 in 100 right: the owner's own rating, Nov 28.
+- What needs a smart model: the owner's list, Nov 28. Projects 0 of 20 on the hub, 19 of 20 Claude: `router.js` project path comment (his own notes, Nov 27). Laid out problems 4 of 5 wrong locally: `router.js` problem path comment. The example questions are made up.
+- Choices and names: `smart-model-pick.js` (Claude, Codex, Antigravity, Ollama models of 12 GB or more). Haiku about 3.5 s whole answer: owner's measured figure. 5 to 12 s: SPEEDS "Standard project bench, generic made-up projects". CPU only, minutes a turn: the Nov 20 Codex and Ollama test on a 12 core box (6 to 20 minutes).
+- OpenRouter: https://openrouter.ai/docs/guides/overview/auth/oauth (PKCE, S256, `https://openrouter.ai/auth`, key from `POST /api/v1/auth/keys`, user can set a credit limit, localhost callbacks allowed on any port).
+- Graphics memory: https://www.hardware-corner.net/guides/rtx-3090-local-llms-24gb-vram/ (Qwen3 32B Q4_K_M 23.4 GB with 12K context, Qwen3 30B A3B 23.9 GB with 32K; 30 to 32B the upper limit for 24 GB).
+- Privacy: `anonymize.js anonymizeForAI` runs on the laid out problem (`router.js`, `_skipAnonymize: false`): emails, phone numbers, SSN shaped numbers, card numbers, GPS pairs, street addresses. It does not touch names or towns, and IPs are kept. The project question goes with its notes unscrubbed (`_skipAnonymize: true`). The page says both plainly.
+- Where to change it: UI "Settings > Voice and sounds" row 7, owner's devices only.
 
 ## updates-and-help.html
 - "Android self-update", "Update at launch only on unmetered network, not in a call", progress bar; `SettingsScreen.kt`, `update/UpdateChecker.kt`. Help rows: Home connection texts, quiet notes, Memory lock, camera message, Needs you (UI Home 7), Send a report.

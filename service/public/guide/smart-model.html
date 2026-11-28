@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>The smart model · How to use ΠAN</title>
+<link rel="stylesheet" href="guide.css">
+</head>
+<body>
+<main>
+<a class="back" href="index.html">Back to all topics</a>
+<h1>The smart model</h1>
+<p class="lead">ΠAN answers most things itself, on your own hub. For a hard question it asks a smart model. You pick which one, or none.</p>
+
+<figure>
+<svg viewBox="0 0 340 330" role="img" aria-labelledby="s1t">
+  <title id="s1t">Your question goes to your hub. The hub answers most questions itself. A hard question goes to the smart model you picked: your own plan, OpenRouter, or a big model on your own computer.</title>
+  <defs>
+    <marker id="s1a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path class="ah" d="M0,0 L10,5 L0,10 z"/>
+    </marker>
+  </defs>
+  <rect class="bubble" x="95" y="8" width="150" height="44" rx="10"/>
+  <text class="t" x="170" y="35" text-anchor="middle">Your question</text>
+  <line class="arrow" x1="170" y1="52" x2="170" y2="76" marker-end="url(#s1a)"/>
+  <rect class="box-home" x="10" y="80" width="320" height="112" rx="10"/>
+  <text class="tb" x="170" y="106" text-anchor="middle">Your hub answers most</text>
+  <text class="t" x="170" y="130" text-anchor="middle">timers, the time, sums, weather,</text>
+  <text class="t" x="170" y="152" text-anchor="middle">the way somewhere, notes, music,</text>
+  <text class="t" x="170" y="174" text-anchor="middle">everyday talk</text>
+  <line class="dash" x1="170" y1="192" x2="170" y2="234" marker-end="url(#s1a)"/>
+  <text class="ts" x="178" y="218">hard ones</text>
+  <rect class="box" x="10" y="238" width="100" height="84" rx="10"/>
+  <text class="t" x="60" y="270" text-anchor="middle">Your own</text>
+  <text class="t" x="60" y="292" text-anchor="middle">plan</text>
+  <rect class="box" x="120" y="238" width="100" height="84" rx="10"/>
+  <text class="t" x="170" y="281" text-anchor="middle">OpenRouter</text>
+  <rect class="box" x="230" y="238" width="100" height="84" rx="10"/>
+  <text class="t" x="280" y="270" text-anchor="middle">Your own</text>
+  <text class="t" x="280" y="292" text-anchor="middle">big computer</text>
+</svg>
+<figcaption>You pick one smart model. You can also pick none.</figcaption>
+</figure>
+
+<h2>What ΠAN answers itself</h2>
+<p>Small models on your hub and phone do most of the work. They are fast, and what you say stays at home.</p>
+<ul>
+  <li>Timers and alarms: <span class="say">wake me at seven</span>.</li>
+  <li>The time anywhere: <span class="say">what time is it in Tokyo?</span></li>
+  <li>Money and unit sums: <span class="say">what is 15 percent of 80 euros?</span></li>
+  <li>The weather: <span class="say">will it rain tomorrow?</span></li>
+  <li>The way somewhere: <span class="say">take me to the nearest pharmacy</span>.</li>
+  <li>Notes and reports, and music.</li>
+  <li>Short everyday talk.</li>
+</ul>
+<table>
+  <tr><th>Kind of answer</th><th>Starts in about</th></tr>
+  <tr><td>Worked out by code (timers, the time, sums)</td><td>under half a second</td></tr>
+  <tr><td>Most everyday lines</td><td>half a second</td></tr>
+  <tr><td>A bigger hub model, nothing to look up</td><td>half a second</td></tr>
+  <tr><td>A bigger hub model that looks something up</td><td>3.4 seconds</td></tr>
+</table>
+<p>A small model on a home computer can only do so much. Today we rate ΠAN's answers at about 65 to 70 right in 100. Most of the wrong ones are the kinds below.</p>
+
+<h2>What needs a smart model</h2>
+<p>These are the questions small models get wrong in real use. ΠAN sends them to your smart model.</p>
+<table>
+  <tr><th>Kind</th><th>For example</th></tr>
+  <tr><td>Facts that need care</td><td><span class="say">When does winter start in Australia?</span> <span class="say">When is the next full moon?</span></td></tr>
+  <tr><td>Your own projects and notes</td><td><span class="say">How much is left to pay on the kitchen job?</span></td></tr>
+  <tr><td>A problem told over several sentences</td><td><span class="say">I leave at nine. The drive is three hours with a forty minute stop. The ferry goes at one. Do I make it?</span></td></tr>
+  <tr><td>Advice and judgment</td><td><span class="say">Should I take the job with more pay but a longer drive?</span></td></tr>
+  <tr><td>Long explanations</td><td><span class="say">Explain how a mortgage works.</span></td></tr>
+  <tr><td>Writing</td><td><span class="say">Write a short note to my landlord about the heater.</span></td></tr>
+</table>
+<p>The gap is large. On twenty questions about a person's own projects, answered from their notes, the hub's own model got none right. Claude got 19.</p>
+
+<h2>Your choices</h2>
+<p>The smart model is always your own. ΠAN does not run one and has no plan of its own to sell you. You do not have to set up anything you do not want.</p>
+
+<h3>1. A plan you already have</h3>
+<p>Sign in once during setup, in your own browser. ΠAN never sees your password. This is the one we suggest if you already pay for one.</p>
+<ul>
+  <li><strong>Claude</strong>, with your Claude sign in.</li>
+  <li><strong>Codex</strong>, with your ChatGPT sign in.</li>
+  <li><strong>Antigravity</strong>, with your Google sign in.</li>
+</ul>
+<table>
+  <tr><th>Speed</th><td>Claude Haiku gives a whole answer in about 3.5 seconds. In our test of 20 questions the others took about 5 to 12 seconds an answer.</td></tr>
+  <tr><th>Cost</th><td>Nothing more than the plan you pay for now. Hard questions count toward your plan's limits.</td></tr>
+  <tr><th>Privacy</th><td>Your hard questions go to that company, under the terms of your plan.</td></tr>
+</table>
+
+<h3>2. Connect OpenRouter</h3>
+<p>OpenRouter is one account that reaches many models from many companies. Choose <span class="ui">Connect OpenRouter</span>. Your browser opens OpenRouter's own page. You sign in, approve, and you are done. There is no key to copy. You can set a spending limit on that page.</p>
+<table>
+  <tr><th>Speed</th><td>Depends on the model you pick. Some answer in well under a second.</td></tr>
+  <tr><th>Cost</th><td>You need an OpenRouter account with credit on it. Each question is paid from that credit.</td></tr>
+  <tr><th>Privacy</th><td>Your hard questions go to OpenRouter and to the company behind the model you pick.</td></tr>
+</table>
+<p>How the sign in works: <a href="https://openrouter.ai/docs/guides/overview/auth/oauth">OpenRouter's page on connecting apps</a>.</p>
+
+<h3>3. Your own big model</h3>
+<p>Run a big model on a computer of your own, with Ollama. ΠAN finds it on its own and offers it.</p>
+<ul>
+  <li>You need a desktop with a strong graphics card. A card with 24 GB of its own memory holds a model of about 30 billion parameters, packed to 4 bits. That model uses about 18 to 24 GB, with room for the talk.</li>
+  <li>Less graphics memory means a smaller model, which gets fewer hard questions right.</li>
+  <li>With no graphics card it is far too slow: in our test, minutes for one answer.</li>
+</ul>
+<table>
+  <tr><th>Speed</th><td>Depends on the card. We have not measured one on a strong card yet.</td></tr>
+  <tr><th>Cost</th><td>The computer and its power. Nothing per question.</td></tr>
+  <tr><th>Privacy</th><td>Nothing leaves your home.</td></tr>
+</table>
+<p>Source for the memory sizes: <a href="https://www.hardware-corner.net/guides/rtx-3090-local-llms-24gb-vram/">Hardware Corner, what fits in 24 GB</a>.</p>
+
+<h3>Or none</h3>
+<p>You can skip all of this. ΠAN still does everything in the first list. When a question needs a smart model you have not set up, ΠAN says so plainly instead of guessing.</p>
+
+<h2>What goes out, and what stays</h2>
+<ul>
+  <li><strong>Always stays on your hub:</strong> your memory, your recordings, your talks and the people in your group.</li>
+  <li><strong>Goes to the smart model:</strong> the hard question in your words. For a problem told over several sentences, only those sentences go, with no memory and none of the talk around them.</li>
+  <li><strong>For a question about your own projects,</strong> the notes on that project go with it, as they are. The answer is in them.</li>
+  <li><strong>Swapped out first:</strong> before a problem goes out, ΠAN replaces email addresses, phone numbers, card numbers, ID numbers, map positions and street addresses with blanks.</li>
+  <li><strong>Not swapped today:</strong> names of people and towns. Leave them out of a hard question if you do not want them to go.</li>
+  <li><strong>With your own big model,</strong> none of this leaves your home.</li>
+</ul>
+
+<h2>How to change it later</h2>
+<ol class="steps">
+  <li>Open <span class="ui">Settings</span>, then <span class="ui">Voice and sounds</span>.</li>
+  <li>Find <span class="ui">Smart model</span>. It lists every smart model your hub can use, each with a short note and our own test result.</li>
+  <li>Tap the one you want.</li>
+  <li>To see what it gives on your own hub, tap <span class="ui">Test it on this computer</span>. It asks 20 made up questions and takes a few minutes.</li>
+</ol>
+<p>Only the devices of the person who runs the hub show this. To add a plan you do not have yet, sign in to it on your hub, or run ΠAN Setup again.</p>
+
+<nav class="pager">
+  <a href="models.html">Back: Models</a>
+  <a href="index.html">Back to all topics</a>
+  <a href="updates-and-help.html">Next: Updates and help</a>
+</nav>
+</main>
+</body>
+</html>

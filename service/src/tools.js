@@ -24,6 +24,8 @@ import { sayMoney } from './money.js';
 import { dayAsk, dayBlock } from './calendar.js';
 import { sunTimes } from './intuition/place.js';
 import { hisTimeZone } from './intuition/time.js';
+import { moonAsk, moonBlock } from './moon.js';
+import { outLoud } from './sums.js';
 
 const TIMEOUT_MS = 2500;
 
@@ -699,6 +701,8 @@ const TOOLS = [
   { name: 'page',     live: true, match: (t) => URL_RE.test(t),      run: (t) => readNamedUrl(t) },
   { name: 'sun',      live: true, match: (t) => SUN_RE.test(t), run: (t) => sunForPlace(t) },
   { name: 'clock',    live: true, match: (t) => /\btime\b/i.test(t) && /\b(?:in|at)\b/i.test(t), run: (t) => clockAnywhere(t) },
+  // Moon phases worked out by code (moon.js): the hub model made a full moon date up (Nov 28).
+  { name: 'moon',     live: true, match: (t) => !!moonAsk(t), run: (t) => moonBlock(moonAsk(t), Date.now(), hisTimeZone()) },
   // decide builds its ranges with gemma4:e4b on the hub CPU, 16-20 s. Inside the
   // deadline below it failed 919 times out of 919 (hub.log, Aug 7 to Nov 2), and
   // every "should I" turn waited the full 1.5 s for it. Not run inline until it
@@ -733,7 +737,7 @@ function withDeadline(promise, ms, label) {
 // A lookup the line needed did not arrive. Without this the turn went on with no data and the
 // model gave a figure from its own head, said as fact.
 const lookupFailed = (what) => `\nLOOKUP FAILED: ${what} could not be fetched just now. Tell him in a few words that you could not look it up this time. Do NOT give a figure, a date or a name from memory.\n`;
-const WHAT = { currency: 'the exchange rate', crypto: 'the coin price', weather: 'the weather', air: 'the air quality', clock: 'the time there', sun: 'the sun times', calendar: 'the date', units: 'the sum', arith: 'the sum' };
+const WHAT = { currency: 'the exchange rate', crypto: 'the coin price', weather: 'the weather', air: 'the air quality', clock: 'the time there', sun: 'the sun times', moon: 'the moon phase',calendar: 'the date', units: 'the sum', arith: 'the sum' };
 
 export async function buildToolBlocks(text, sensors, opts = {}) {
   const t = String(text || '');
@@ -782,4 +786,25 @@ export function plainClockAnswer(text, block) {
   const plain = /^(?:(?:can you |could you )?(?:tell me )?(?:what'?s|what is|what) (?:the )?time(?: is it)?|what time is it|do you know what time it is|what'?s the time)(?: right now| now)? (?:over )?(?:there )?in (?!.*\b(?:and|what|how|then|also|weather|is|when|where|why)\b)[a-z' ]{2,40}(?: right now| now)?(?: pan)?$/;
   if (!plain.test(t)) return '';
   return `In ${lines[0][1]} it is ${lines[0][2]}.`;
+}
+
+/**
+ * A plain "when is the next full moon" or "what's the moon tonight": the moon block's sentences are
+ * the whole answer, said by code with no model (moon.js). Only a line that is nothing but the moon
+ * question (a name or "hey pan" in front is fine), and only when every finished sentence in the
+ * blocks is the moon's. Returns the words to say, or ''.
+ */
+export function plainMoonAnswer(text, block) {
+  const b = String(block || '');
+  const sec = b.match(/\nMOON - [^\n]*\n((?:- [^\n]*\n?)+)/);
+  if (!sec) return '';
+  const said = outLoud(sec[1]);
+  if (!said.length || outLoud(b).length !== said.length) return '';
+  const t = String(text || '').toLowerCase().replace(/[^a-z' ]+/g, ' ').replace(/\s+/g, ' ').trim()
+    .replace(/^(?:(?:hey|hi|okay|ok|so|um|uh) )*(?:pan|pam) /, '');
+  if (!moonAsk(t)) return '';
+  // Nothing else asked on the same line, and not a long story with a moon in it.
+  if (t.split(' ').length > 14) return '';
+  if (/\b(?:and|also|then|but|because|if|weather|rain|sun ?rise|sun ?set|time in|remind|remember|tell (?:him|her|them))\b/.test(t)) return '';
+  return said.map((s) => s + '.').join(' ');
 }

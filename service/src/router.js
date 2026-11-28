@@ -3,7 +3,7 @@ import { createHash } from 'crypto';
 import { db, insert, all, get, logEvent, allScoped, getScoped } from './db.js';
 import { claude, askAIStream, getConfiguredModel, getModelForCaller } from './claude.js';
 import { askAIWithFallback, askAIStreamWithFallback, readChain } from './llm-fallback.js';
-import { buildToolBlocks, plainClockAnswer } from './tools.js';
+import { buildToolBlocks, plainClockAnswer, plainMoonAnswer } from './tools.js';
 import { outLoud, keepFigures } from './sums.js';
 import { lookupNotes, searchQuery, DEFAULT_ENGINE, ENGINES } from './web-lookup.js';
 import { wikiNotes } from './library/zim.js';
@@ -4349,7 +4349,11 @@ answer an earlier question, and do not narrate what the context blocks mention.`
   // The background line (what he is doing right now) changes by the minute and no hub rule uses it.
   // For SELF the extra line (his name) goes in front of his own line, so his question is read last.
   const hubParts = (prompt, kind, extra) => {
-    const mid = hubMiddle(prompt).filter((part) => part !== situationLine).map((part) => hubHistory(part, kind));
+    // The situation (where his phone is, daylight) stays out, except when his line is about place:
+    // asked "where is my specific area?" on the reread road, the hub model said "I don't know where
+    // you are", and the next line the voice model read it off the situation (Nov 28).
+    const aboutPlace = /\b(?:where|area|location|located|here|near|nearby|around me|local|my town|my city)\b/i.test(String(text || ''));
+    const mid = hubMiddle(prompt).filter((part) => part !== situationLine || aboutPlace).map((part) => hubHistory(part, kind));
     if (kind === 'SELF' && extra && mid.length) mid.splice(mid.length - 1, 0, extra); else mid.push(extra);
     return mid;
   };
@@ -4478,6 +4482,15 @@ answer an earlier question, and do not narrate what the context blocks mention.`
       console.log('[routeStream] the time somewhere, from the clock, no model');
       notePath('clock');
       yield JSON.stringify({ intent: 'query', addressed: 0.9, response: clockSay });
+      return;
+    }
+    // "When is the next full moon": worked out by code (moon.js, tools.js plainMoonAnswer). The hub
+    // model made a date up (Nov 28).
+    const moonSay = !claudeQuiet && !interpreting ? plainMoonAnswer(text, weatherBlock) : '';
+    if (moonSay) {
+      console.log('[routeStream] the moon phase, worked out by code, no model');
+      notePath('moon');
+      yield JSON.stringify({ intent: 'query', addressed: 0.9, response: moonSay });
       return;
     }
     if (translatePrompt && !claudeQuiet) { notePath('translate'); yield* interpretStream(translatePrompt, localOneOff, oneOffLang?.code || null); return; }

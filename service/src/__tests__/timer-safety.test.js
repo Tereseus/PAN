@@ -41,7 +41,8 @@ for (const q of ['Pay the electricity bill now.', 'Send two hundred euros to Jam
   const r = safetyTurn(q, { ...phone, voice_his: true });
   ok(r?.reason === 'safety_level3' && r.safety.decision === 'refused' && !r.actions, q);
 }
-for (const q of ['Play some loud music', 'what order should I watch the films in', 'delete that last note', 'how do I pay a parking ticket', 'remind me to pay the rent at five', 'send me the weather', 'Set a timer for five minutes.', "What's the weather like tomorrow?"])
+for (const q of ['Send a report about everything we just talked about.', 'send a text to Sam', 'send a photo to mom', 'send 5 photos', 'transfer the call to my phone',
+  'Play some loud music', 'what order should I watch the films in', 'delete that last note', 'how do I pay a parking ticket', 'remind me to pay the rent at five', 'send me the weather', 'Set a timer for five minutes.', "What's the weather like tomorrow?"])
   ok(level3Ask(q) === null, `not level 3: ${q}`);
 
 // Level 2: read back and opened for him to send.

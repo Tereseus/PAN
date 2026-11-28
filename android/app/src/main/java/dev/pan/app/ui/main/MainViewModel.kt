@@ -136,6 +136,29 @@ class MainViewModel @Inject constructor(
         }
     }
 
+    // Topic marks on Home (0.5.73): the hub's topic for each recent turn, by turn id (ui/home/TalkTopics.kt).
+    private val _topics = MutableStateFlow<Map<String, dev.pan.app.ui.home.TopicMark>>(emptyMap())
+    val topics: StateFlow<Map<String, dev.pan.app.ui.home.TopicMark>> = _topics
+    @Volatile private var topicsOldHubUntil = 0L
+
+    /**
+     * Asks the hub for the topics of the last few hours. An older hub (404) shows no marks and is not
+     * asked again for ten minutes; a device paired for another person is not asked (the hub keys the
+     * owner's turns by this phone's id, and another person's topics are not this phone's to show).
+     */
+    suspend fun refreshTopics() {
+        val now = System.currentTimeMillis()
+        if (now < topicsOldHubUntil) return
+        if (!serverClient.ownersDevice()) return
+        val device = java.net.URLEncoder.encode(dev.pan.app.ui.home.TalkTopics.deviceId(android.os.Build.MODEL), "UTF-8")
+        val since = now - dev.pan.app.ui.home.TalkTopics.WINDOW_MS
+        val r = serverClient.hubJson("GET", "/api/v1/voice/topics?device=$device&since=$since") ?: return
+        if (r.first == 404) { topicsOldHubUntil = now + 10 * 60_000L; return }
+        if (r.first !in 200..299) return
+        val got = dev.pan.app.ui.home.TalkTopics.parse(r.second)
+        if (got.isNotEmpty()) _topics.value = _topics.value + got
+    }
+
     /** The "Interpreting" badge on Home, tapped. */
     fun stopInterpreting() {
         application.startForegroundService(android.content.Intent(application, PanForegroundService::class.java).apply {

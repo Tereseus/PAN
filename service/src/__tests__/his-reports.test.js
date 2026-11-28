@@ -85,7 +85,7 @@ await t('a voice report is kept with the last turns on that device, then diagnos
   assert.equal(row.kind, 'his_report');
   assert.equal(row.his_words, 'pan is slow');
   assert.equal(row.turns.length, 2);
-  assert.deepEqual(Object.keys(row.turns[1]).sort(), ['at', 'he_said', 'model', 'pan_said', 'path', 'reason', 'total_ms']);
+  assert.deepEqual(Object.keys(row.turns[1]).sort(), ['at', 'he_said', 'model', 'pan_said', 'path', 'reason', 'topic', 'topic_id', 'total_ms']);
   assert.equal(row.turns[1].total_ms, 14200);
   assert.equal(row.craft, '7');
   assert.equal(row.commit, 'abc1234');

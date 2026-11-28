@@ -31,6 +31,13 @@ interface ConversationDao {
     @Query("UPDATE conversations SET detail = :detail WHERE id = :id")
     suspend fun setDetail(id: Long, detail: String)
 
+    @Query("SELECT detail FROM conversations WHERE id = :id")
+    suspend fun detailOf(id: Long): String?
+
+    // His newest line with either the phone's words or the hub's (the hub's turn id goes on it, 0.5.73).
+    @Query("SELECT * FROM conversations WHERE role = 'user' AND (text = :rough OR text = :heard) ORDER BY id DESC LIMIT 1")
+    suspend fun newestUserLine(rough: String, heard: String): ConversationEntity?
+
     @Query("SELECT * FROM conversations ORDER BY timestamp DESC LIMIT 100")
     fun getRecent(): Flow<List<ConversationEntity>>
 

@@ -21,6 +21,7 @@ import { insert, all } from './db.js';
 import { addReport, updateReport, getReport } from './fault-reports.js';
 import { anonymizeForAI } from './anonymize.js';
 import { benchContext, isBench } from './bench-context.js';
+import { markTopic, currentTopic, turnsForReport } from './talk-topics.js';
 
 // ── Voice: what he asked to keep ────────────────────────────────────────────────────────────────
 
@@ -134,7 +135,7 @@ export function voiceSave(text, context = {}, { lastTurnsFn = lastTurns } = {}) 
       return { intent: 'memory', speech_act: 'answer', addressed: 0.95, importance: 0.5, saved: 'note', note_id: Number(id), response: `Noted: ${said}.` };
     }
     const device = context.device_id || null;
-    const id = addReport({ kind: 'his_report', words: body, turns: lastTurnsFn(device, 5), device });
+    const id = addReport({ kind: 'his_report', words: body, turns: lastTurnsFn === lastTurns ? reportTurns(device, `${body} ${text}`) : lastTurnsFn(device, 5), device });
     if (!id) throw new Error('no row');
     console.log(`[his-reports] his report #${id} kept, diagnosis next`);
     diagnoseLater(id);
@@ -178,7 +179,7 @@ export function honestReply(text, reply) {
 
 // Per device, the last turns as they ended (api.js calls afterTurn on every real turn). In memory:
 // a Craft swap empties it, and the turn book (situation_turns) stands in.
-const RING = 20;
+const RING = 60;   // a whole talk: reports take its topic (talk-topics.js), not a fixed 5
 const rings = new Map();
 
 function key(d) { return String(d || '').toLowerCase().replace(/-bench$/, ''); }
@@ -199,6 +200,19 @@ export function lastTurns(deviceId, n = 5, now = Date.now()) {
   if (!list) list = [...rings.values()].flat().sort((a, b) => a.at - b.at);
   if (list.length) return list.filter((t) => now - t.at < 30 * 60_000).slice(-n);
   return bookTurns(deviceId, n, now);
+}
+
+/**
+ * The turns a report carries (talk-topics.js turnsForReport): the current topic, or the whole talk
+ * when his words ask for everything. Each turn says its topic. After a Craft swap the ring is empty
+ * and the turn book stands in, without topics.
+ */
+export function reportTurns(deviceId, words = '', now = Date.now()) {
+  const k = key(deviceId);
+  let list = k && rings.get(k) ? rings.get(k) : null;
+  if (!list) list = [...rings.values()].flat().sort((a, b) => a.at - b.at);
+  if (!list.length) return bookTurns(deviceId, 15, now);
+  return turnsForReport(list, words, { max: 40, now }).map((t) => ({ ...t, topic: t.topic?.label || null, topic_id: t.topic?.id || null }));
 }
 
 function bookTurns(deviceId, n, now) {
@@ -288,21 +302,25 @@ export function fileComplaint({ text, kind, deviceId, turns, now = Date.now() })
  * After every real voice turn (routes/api.js, once the reply has gone out): keep the turn for the
  * next report, and file a complaint when the line is one. Never throws, never waits on a model.
  */
-export function afterTurn({ text, result = {}, deviceId = null, sincePanMs = null, now = Date.now() }) {
+export function afterTurn({ text, result = {}, deviceId = null, sincePanMs = null, turnId = null, now = Date.now() }) {
   try {
     const timing = result?.timing || {};
     const said = String(result?.response || '').trim();
     const spoke = !!said && !said.startsWith('[') && !['ambient', 'cancelled'].includes(result?.intent);
     const prior = rings.get(key(deviceId)) || [];
     const prevSpokeAt = [...prior].reverse().find((t) => t.pan_said)?.at ?? null;
-    const before = prior.slice(-5);
-    rememberTurn(deviceId, { at: now, he_said: String(text || '').slice(0, 400), pan_said: spoke ? said.slice(0, 400) : '',
+    const before = turnsForReport(prior, '', { max: 15, now });
+    const turn = { at: now, he_said: String(text || '').slice(0, 400), pan_said: spoke ? said.slice(0, 400) : '',
       path: timing.path || null, model: timing.model || null, total_ms: Number.isFinite(timing.total_ms) ? timing.total_ms : null,
-      reason: result?.reason || null });
+      reason: result?.reason || null, topic: currentTopic(deviceId) };
+    rememberTurn(deviceId, turn);
+    // The turn's topic (talk-topics.js), in the background: until it is known the turn carries the
+    // topic it most likely continues.
+    if (String(text || '').trim()) markTopic(deviceId, text, { turnId, at: now }).then((t) => { if (t) turn.topic = { id: t.id, label: t.label }; }).catch(() => {});
     if (result?.saved) return null;   // his own note or report: already kept
     const kind = complaintTurn({ text, result, sincePanMs, prevSpokeAt, now });
     if (!kind) return null;
-    const id = fileComplaint({ text, kind, deviceId, turns: before.length ? before : lastTurns(deviceId, 5, now), now });
+    const id = fileComplaint({ text, kind, deviceId, turns: before.length ? before : reportTurns(deviceId, '', now), now });
     if (id) diagnoseLater(id);
     return id;
   } catch (e) { console.warn('[his-reports] after the turn:', e.message); return null; }
@@ -312,7 +330,7 @@ export function afterTurn({ text, result = {}, deviceId = null, sincePanMs = nul
 export function appReport({ text, appVersion = null, device = null, now = Date.now() }) {
   const words = String(text || '').trim();
   if (!words) throw new Error('text is empty');
-  const id = addReport({ kind: 'app', words, turns: lastTurns(device, 5, now), device, appVersion, now });
+  const id = addReport({ kind: 'app', words, turns: reportTurns(device, words, now), device, appVersion, now });
   if (id) diagnoseLater(id);
   return id;
 }
@@ -329,7 +347,7 @@ async function diagnosisModel() {
 /** Pure: the prompt, anonymized. Made up turns in tests; his real ones only on his hub. */
 export function diagnosisPrompt(report) {
   const turns = (report.turns || []).map((t, i) => [
-    `Turn ${i + 1}${t.at ? ` (${Math.round(((report.last_at || Date.now()) - t.at) / 1000)} s before the report)` : ''}:`,
+    `Turn ${i + 1}${t.at ? ` (${Math.round(((report.last_at || Date.now()) - t.at) / 1000)} s before the report)` : ''}${t.topic ? `, topic: ${typeof t.topic === 'string' ? t.topic : t.topic.label}` : ''}:`,
     `  He said: ${t.he_said || '(nothing heard)'}`,
     `  PAN said: ${t.pan_said || `(nothing${t.reason ? `, kept quiet: ${t.reason}` : ''})`}`,
     `  Path: ${t.path || 'unknown'}; model: ${t.model || 'unknown'}; whole turn: ${Number.isFinite(t.total_ms) ? `${(t.total_ms / 1000).toFixed(1)} s` : 'unknown'}`,

@@ -69,6 +69,23 @@ class DataRepository @Inject constructor(
 
     suspend fun setLineDetail(id: Long, detail: String) = conversationDao.setDetail(id, detail)
 
+    /** A line's detail as stored now, so something added later does not drop what is there. */
+    suspend fun lineDetail(id: Long): String? = conversationDao.detailOf(id)
+
+    /**
+     * The hub's id for the turn goes on his line too (app 0.5.73), so Home can show the turn's topic
+     * on his words as well as on ΠAN's reply. The newest line with the phone's or the hub's words.
+     */
+    suspend fun setUserLineTurn(rough: String, heard: String, turn: String) {
+        // Nothing was stored for such a turn: an older line with the same words keeps its own turn.
+        if (turn.isBlank() || TestAudio.active || dev.pan.app.audio.ListenMode.forgetting()) return
+        val line = conversationDao.newestUserLine(rough, heard) ?: return
+        val d = runCatching { org.json.JSONObject(line.detail ?: "{}") }.getOrElse { org.json.JSONObject() }
+        if (d.optString("turn") == turn) return
+        d.put("turn", turn)
+        conversationDao.setDetail(line.id, d.toString())
+    }
+
     suspend fun correctUserLine(rough: String, better: String) {
         if (dev.pan.app.audio.ListenMode.forgetting()) return
         if (rough != better && better.isNotBlank()) conversationDao.correctUserLine(rough, better)

@@ -2177,6 +2177,30 @@ router.get('/brief', async (req, res) => {
 
 // When he last talked (any device, not a bench turn): the audio bench waits on this before every
 // line, so a bench never runs over his talk (the owner, Nov 28).
+// The topic of each recent turn (talk-topics.js), for the app to mark his lines and ΠAN's replies:
+// GET /api/v1/voice/topics?device=<id>&since=<ms> -> { ok, topics: [{ turn, at, topic, label, new }] }.
+router.get('/voice/topics', async (req, res) => {
+  try {
+    const since = Number(req.query.since) || Date.now() - 6 * 3600_000;
+    const device = String(req.query.device || '').toLowerCase();
+    const { timingFile } = await import('../voice-timing.js');
+    const { readFileSync, existsSync } = await import('fs');
+    const rows = [];
+    for (const f of [...new Set([timingFile(since), timingFile()])]) {
+      if (!existsSync(f)) continue;
+      const txt = readFileSync(f, 'utf8');
+      for (const line of txt.slice(Math.max(0, txt.length - 4_000_000)).split('\n')) {
+        if (!line.includes('"stage":"topic"')) continue;
+        try {
+          const r = JSON.parse(line);
+          if (r.at >= since && (!device || String(r.device || '').toLowerCase() === device)) rows.push(r);
+        } catch {}
+      }
+    }
+    res.json({ ok: true, topics: rows.map((r) => ({ turn: r.turn, at: r.at, topic: r.topic, label: r.label, new: !!r.new })) });
+  } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
+});
+
 router.get('/voice/last-turn', async (req, res) => {
   let at = globalThis.__panLastVoiceAt || null;
   if (!at) {   // nothing since this Craft started: the newest real turn in this month's timing file
@@ -2629,7 +2653,7 @@ router.post('/query/stream', async (req, res) => {
           // After the reply has gone out; the diagnosis runs later in the background.
           if (!bench && !person && !forget && !voiceTestDevice(realId)) {
             const sincePan = Number.isFinite(req.body.since_pan_ms) ? req.body.since_pan_ms : null;
-            import('../his-reports.js').then(({ afterTurn }) => afterTurn({ text, result: event.result, deviceId: realId, sincePanMs: sincePan }))
+            import('../his-reports.js').then(({ afterTurn }) => afterTurn({ text, result: event.result, deviceId: realId, sincePanMs: sincePan, turnId }))
               .catch(() => {});
           }
           // A call opened or answered by voice: this is the device that carries its sound.

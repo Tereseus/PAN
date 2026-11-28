@@ -1658,7 +1658,9 @@ class PanForegroundService : Service() {
                 if (r != null) break
             }
             if (r == null) { panLog("Reading not added to line $id (${text.length} characters): the hub did not answer in three tries"); return@launch }
-            val d = runCatching { org.json.JSONObject(detail ?: "{}") }.getOrElse { org.json.JSONObject() }
+            // What the line holds now, not when it was stored: his line's turn id may have come meanwhile.
+            val now = runCatching { dataRepository.lineDetail(id) }.getOrNull() ?: detail
+            val d = runCatching { org.json.JSONObject(now ?: "{}") }.getOrElse { org.json.JSONObject() }
             d.put("romaji", r.optString("romaji"))
             val words = org.json.JSONArray()
             r.optJSONArray("words")?.let { all ->
@@ -2515,6 +2517,13 @@ class PanForegroundService : Service() {
                     }
                 )
 
+                // His line keeps the hub's id for this turn too (0.5.73), so Home can show the topic the
+                // hub marks it with (talk-topics.js) on his words as well as on ΠAN's reply.
+                runCatching { response?.timing?.let { org.json.JSONObject(it).optString("turn") } }.getOrNull()
+                    ?.takeIf { it.isNotBlank() }?.let { turn ->
+                        val heard = heardText
+                        serviceScope.launch(Dispatchers.IO) { runCatching { dataRepository.setUserLineTurn(text, heard, turn) } }
+                    }
                 // The hub's id for this turn (hub Craft 120+), so how the reply sounded here can be
                 // sent beside the turn's own steps (task 1107).
                 if (promoted && response != null) {

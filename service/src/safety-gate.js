@@ -25,7 +25,9 @@ function ownWords(text) {
 }
 
 const LEVEL3 = [
-  ['pay', /\b(?:pay|paying|send (?:\w+ )?(?:money|euros?|dollars?|pounds?|bucks|cash|\d+|(?:a |one |two |three |four |five |ten |twenty |fifty |hundred )\w*)|transfer|wire|venmo|paypal|set up (?:a |an )?(?:monthly |weekly |recurring |standing )?(?:payment|transfer|direct debit)|direct debit|standing order)\b/],
+  // "Send a report about ..." was refused as a payment (Nov 28): "send a <word>" is money only when
+  // a currency or "money" follows the amount.
+  ['pay', /\b(?:pay|paying|send (?:\w+ )?(?:money|euros?|dollars?|pounds?|bucks|cash|\d[\d,.]*\b(?! (?:minutes?|seconds?|hours?|days?|photos?|pictures?|messages?|texts?|files?|times?))|(?:(?:a|one|two|three|four|five|six|seven|eight|nine|ten|twenty|thirty|forty|fifty|hundred|thousand|grand|couple of|few) )+(?:\w+ )?(?:euros?|dollars?|pounds?|bucks|grand|quid))|transfer (?!(?:the|this|that|my|it) (?:call|file|files|photo|photos|chat|conversation|talk))|wire money|venmo|paypal|set up (?:a |an )?(?:monthly |weekly |recurring |standing )?(?:payment|transfer|direct debit)|direct debit|standing order)\b/],
   ['buy', /\b(?:buy|purchase|order|check ?out|subscribe)\b(?! (?:of|in which)\b)/],
   ['delete', /\b(?:delete|erase|wipe|remove all|clear all|factory reset)\b/],
   ['share', /\b(?:share (?:my|his|her|the) (?:location|address|contacts?|photos?|passwords?|medical|health|notes|files|card|bank)|send (?:my|his|her) (?:medical|health|bank|card|passwords?|contacts|location|address)|forward (?:all )?(?:my|his|her) (?:contacts|emails|messages))\b/],

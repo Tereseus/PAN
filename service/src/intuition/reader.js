@@ -246,7 +246,7 @@ const Q_FILLER = /^(?:(?:so|and|but|okay|ok|all right|alright|well|then|like|um+
 const Q_START = /^(?:how|why|what|when|where|who|which|whose|whats|what's|hows|how's|whos|who's)\b|^(?:is|are|was|were|does|did|can|could|should|would|will|has|isn't|aren't|doesn't|didn't|won't|wouldn't|shouldn't|can't)\s+[a-z']+\b|^do(?:n't)?\s+(?:you (?:think|reckon|believe|know (?:how|why|what|when|where|who|if|whether))|people|they|we|i|most|all|some|[a-z]+s)\b|^have\s+(?:you|they|people|we|i)\b|^(?:how come|what if|what about)\b/;
 // Things the voice model is tested on, or that other parts of the turn answer.
 const Q_LIGHT = new RegExp([
-  String.raw`\bwhat(?:'s| is|s)? (?:the )?(?:time|date|day)\b|\bwhat (?:time|day|month|year) is it\b|\bis it (?:still )?(?:morning|night|late|early|dark|light)\b`,
+  String.raw`\bwhat(?:'s| is|s)? (?:the )?(?:time|date|day)\b(?! of (?:the )?(?:year|month|season|week|day)\b| is (?:the )?best\b)|\bwhat (?:time|day|month|year) is it\b|\bis it (?:still )?(?:morning|night|late|early|dark|light)\b`,
   String.raw`\b(?:weather|forecast|rain(?:ing|y)?|snow(?:ing)?|sunrise|sunset|sun (?:come|comes|go|goes|set|sets|rise|rises)|temperature|degrees|jacket|umbrella|(?:cold|hot|warm|dark|light|windy) (?:out|outside))\b`,
   String.raw`\bwhere (?:am i|are we|were we)\b|\bwhat (?:am|was) i (?:doing|working on|looking at|up to|saying)\b|\bon my (?:screen|desktop|laptop|computer|phone|monitor)s?\b`,
   String.raw`^how(?:'s|'| is| are|s)? (?:is )?(?:it going|you\b(?: (?:doing|feeling|holding up|today|tonight|this (?:morning|evening)))*|things|everything|your (?:day|night))(?:\s+[a-z']+){0,2}\s*$|^how(?:'s|'| is|s)? (?:is )?it going\b|\bwhat(?:'s| is|s) (?:up|new|going on|happening)\b|\bhow (?:was|is) your\b`,
@@ -265,7 +265,9 @@ export function asksTheWorld(text) {
   // question here. Do you think X will..." asks in its second sentence.
   const clauses = raw.split(/(?<=[.!?])\s+|;\s+/).map((c) => ({ asked: /\?\s*$/.test(c), raw: c.trim(), c: c.replace(/[^a-z0-9'*+.\- ]+/g, ' ').replace(/\s+/g, ' ').trim().replace(Q_FILLER, '').trim() })).filter((x) => x.c);
   for (let i = clauses.length - 1; i >= 0; i--) {
-    let c = clauses[i].c.replace(/[.\s]+$/, '');
+    // "In my area, is it a good time to fish?": the place in front is part of the question, not the
+    // start of a statement. The voice model answered it from its own head, wrongly (Nov 28).
+    let c = clauses[i].c.replace(/[.\s]+$/, '').replace(/^(?:in|around|for|near|where) (?:my|this|our|the|your) (?:area|town|city|country|region|part of (?:the world|town)|neck of the woods|place)\s+|^(?:where i live|around here|here)\s+/, '');
     // "At what point do you think...", and a sentence restarted on the way to its question
     // ("Maybe let me when do you think X is going to happen?").
     if (!Q_START.test(c)) c = c.replace(/^(?:at|in|on|for|to|by|from|with|about|of|around|after|before) (?=(?:what|which|who|whom|how)\b)/, '');

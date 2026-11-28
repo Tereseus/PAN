@@ -84,6 +84,23 @@ fun HomeScreen(viewModel: MainViewModel) {
     val developer by dev.pan.app.ui.settings.rememberDeveloperMode()
     val shownApprovals = if (developer) approvals else emptyList()
 
+    // Topic marks (0.5.73, ui/home/TalkTopics.kt): each line's turn, and the hub's topic for it.
+    // Asked when Home opens, and again a moment after each new turn (the hub marks it 0.1 to 1.5 s
+    // after the reply), until the newest lines have theirs.
+    val topics by viewModel.topics.collectAsState()
+    val shown = remember(talk) { talk.filter { it.text.isNotBlank() || it.photo != null } }
+    val turns = remember(shown) { shown.map { if (it.role == "user" || it.role == "pan") TalkTopics.turnOf(it.detail) else null } }
+    val lineTopics = remember(turns, topics) { TalkTopics.layout(turns, topics) }
+    LaunchedEffect(Unit) { viewModel.refreshTopics() }
+    val newestTurns = turns.take(4)
+    LaunchedEffect(newestTurns) {
+        for (wait in longArrayOf(1_500L, 3_000L, 6_000L)) {
+            if (!TalkTopics.waiting(newestTurns, viewModel.topics.value)) break
+            delay(wait)
+            viewModel.refreshTopics()
+        }
+    }
+
     // The app's own secure route starts with the first screen (it used to start from the old main screen).
     LaunchedEffect(Unit) { viewModel.connectTailscale() }
 
@@ -220,8 +237,13 @@ fun HomeScreen(viewModel: MainViewModel) {
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     if (thinking) item(key = "thinking") { ThinkingBubble() }
-                    // Blank lines from before 0.5.4 stay in the store; they are not shown.
-                    items(talk.filter { it.text.isNotBlank() || it.photo != null }, key = { it.id }) { line -> TalkLine(line, developer) }
+                    // Blank lines from before 0.5.4 stay in the store; they are not shown (`shown`).
+                    // The list runs bottom up, so a topic's divider comes after its first line here.
+                    shown.forEachIndexed { i, line ->
+                        val lt = lineTopics.getOrNull(i)
+                        item(key = line.id) { TalkLine(line, developer, lt?.mark?.label) }
+                        if (lt?.startsTopic == true) item(key = "topic-${line.id}") { TopicDivider(lt.mark!!.label) }
+                    }
                 }
             }
         }
@@ -294,7 +316,7 @@ private fun NeedsYouCard(title: String, body: String, yes: String?, no: String, 
 }
 
 @Composable
-private fun TalkLine(line: ConversationEntity, developer: Boolean) {
+private fun TalkLine(line: ConversationEntity, developer: Boolean, topic: String? = null) {
     val context = LocalContext.current
     // Why PAN stayed out of the line above: small, slanted, on his side, no bubble.
     if (line.role == "note") {
@@ -349,8 +371,15 @@ private fun TalkLine(line: ConversationEntity, developer: Boolean) {
         // PAN's lines also say how long he waited for the first word (Developer options only).
         // A picture answer shows it to everyone (task 1064): a look takes longer, and the time says why the wait.
         val waited = line.ms?.takeIf { (developer || line.photo != null) && !mine && it > 0 }?.let { " · " + secs(it) }.orEmpty()
-        Text(time + waited, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
+        Row(modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(time + waited, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            // The turn's topic, quiet, on his lines and ΠAN's alike (0.5.73). Nothing until the hub names it.
+            topic?.let {
+                Text(" · $it", style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                    modifier = Modifier.widthIn(max = 200.dp))
+            }
+        }
         if (open && (words.isNotEmpty() || breakdown.isNotEmpty())) {
             Column(modifier = Modifier.widthIn(max = 320.dp).padding(horizontal = 6.dp).padding(bottom = 4.dp)) {
                 words.forEach { (sound, written, meaning) ->
@@ -369,6 +398,19 @@ private fun TalkLine(line: ConversationEntity, developer: Boolean) {
                 }
             }
         }
+    }
+}
+
+/** Where the talk moves to a new topic: a thin line with the topic's name (0.5.73). */
+@Composable
+private fun TopicDivider(label: String) {
+    val line = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+    Row(modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+        HorizontalDivider(modifier = Modifier.weight(1f), thickness = 0.5.dp, color = line)
+        Text(label, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+            modifier = Modifier.padding(horizontal = 10.dp).widthIn(max = 220.dp))
+        HorizontalDivider(modifier = Modifier.weight(1f), thickness = 0.5.dp, color = line)
     }
 }
 
