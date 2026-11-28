@@ -13,6 +13,7 @@ import { GoogleGenerativeAI } from '@google/generative-ai';
 import { anonymizeForAI } from './anonymize.js';
 import { getSecret } from './secrets.js';
 import { runCli } from './cli-models.js';
+import { hubLlmUsable, callHubLlmStream } from './hub-llm.js';
 
 const ANTHROPIC_URL = 'https://api.anthropic.com/v1/messages';
 
@@ -674,6 +675,19 @@ export async function* askAIStream(rawPrompt, { model, timeout = 20000, maxToken
       streamUsage = { input_tokens: 0, output_tokens: 0 };
       for await (const chunk of callGeminiStream(prompt, model, maxTokens, controller.signal, streamUsage)) {
         yield chunk;
+      }
+    } else if (model.startsWith('ollama:') && caller === 'router' && hubLlmUsable(model.slice('ollama:'.length))) {
+      // A voice turn for the hub's bigger model: ΠAN's own server, which keeps the prompt start
+      // (hub-llm.js). Ollama read the whole prompt again every turn, about 3 s. Before its first
+      // piece a failure goes to Ollama, so the turn still gets its answer.
+      streamUsage = { input_tokens: 0, output_tokens: 0 };
+      let any = false;
+      try {
+        for await (const chunk of callHubLlmStream(prompt, maxTokens, controller.signal, streamUsage, temperature)) { any = true; yield chunk; }
+      } catch (e) {
+        if (any || controller.signal.aborted) throw e;
+        console.warn(`[llm] hub model server: ${e.message} - Ollama answers this one`);
+        for await (const chunk of callOllamaStream(prompt, model.replace('ollama:', ''), maxTokens, controller.signal, streamUsage, temperature)) yield chunk;
       }
     } else if (model.startsWith('ollama:')) {
       streamUsage = { input_tokens: 0, output_tokens: 0 };

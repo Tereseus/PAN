@@ -23,7 +23,10 @@ for (const [q, s] of [['Set a timer for ten minutes.', 600], ['Timer for twenty 
   ok(r?.actions?.[0]?.type === 'set_timer' && r.actions[0].args.seconds === String(s), `${q} action`);
   ok(/^Timer set for /.test(r.response), `${q} said`);
 }
-for (const q of ['how long is left on the timer', 'cancel the timer', 'I often think about it', 'what time is the alarm']) ok(timerTurn(q, phone, at4pm) === null, q);
+for (const q of ['how long is left on the timer', 'I often think about it', 'what time is the alarm', "you didn't stop the timer"]) ok(timerTurn(q, phone, at4pm) === null, q);
+// Stopping: never a made-up "Done"; while one rings the ringing path stops it.
+for (const q of ['cancel the timer', 'Stop the timer.', 'turn the timer off']) ok(timerTurn(q, phone, at4pm)?.reason === 'timer_stop_running', `stop: ${q}`);
+ok(timerTurn('Stop the timer.', { ...phone, ringingNow: true }, at4pm) === null, 'ringing: the ringing path stops it');
 ok(timerTurn('Set a timer for ten minutes', { source: 'dashboard' }) === null, 'not on the dashboard');
 const wake = alarmAsk('Wake me up at six thirty tomorrow.', at4pm);
 ok(wake.hour === 6 && wake.minute === 30, 'wake at 6:30 is the morning');

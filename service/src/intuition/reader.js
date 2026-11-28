@@ -263,7 +263,7 @@ export function asksTheWorld(text) {
   const raw = String(text || '').toLowerCase().replace(/[‘’]/g, "'");
   // The question is the last clause that opens like one; "All right, let me think of another
   // question here. Do you think X will..." asks in its second sentence.
-  const clauses = raw.split(/(?<=[.!?])\s+|;\s+/).map((c) => ({ asked: /\?\s*$/.test(c), c: c.replace(/[^a-z0-9'*+.\- ]+/g, ' ').replace(/\s+/g, ' ').trim().replace(Q_FILLER, '').trim() })).filter((x) => x.c);
+  const clauses = raw.split(/(?<=[.!?])\s+|;\s+/).map((c) => ({ asked: /\?\s*$/.test(c), raw: c.trim(), c: c.replace(/[^a-z0-9'*+.\- ]+/g, ' ').replace(/\s+/g, ' ').trim().replace(Q_FILLER, '').trim() })).filter((x) => x.c);
   for (let i = clauses.length - 1; i >= 0; i--) {
     let c = clauses[i].c.replace(/[.\s]+$/, '');
     // "At what point do you think...", and a sentence restarted on the way to its question
@@ -272,6 +272,12 @@ export function asksTheWorld(text) {
     if (!Q_START.test(c) && clauses[i].asked) c = c.slice(Math.max(0, c.search(/\b(?:how|why|what|when|where|who|which)\b/)));
     if (!Q_START.test(c)) continue;
     if ((c.match(/[a-z0-9']+/g) || []).length < 3) return false;
+    // "When you do image analysis, you don't show the timing": no question mark and a main clause
+    // after the comma is him telling, not asking. It was searched on the web (Nov 28).
+    if (!clauses[i].asked && /^(?:\W*(?:so|and|but|well|okay|ok|hey|pan|pam)[\s,]+)*(?:when|if|while|whenever) (?:you|i|we|it|they|pan|the \w+)\b[^,]*,\s*(?:you|i|we|it|they|pan|that|there)\b/.test(clauses[i].raw)) return false;
+    // Their own past talk ("when was the first time we talked about genies") is memory, not the
+    // world: it went to the web and the follow up with it (Nov 28).
+    if (/\b(?:we|i|you) (?:ever |first |last |once )?(?:talked|spoke|said|discussed|mentioned|told|asked)\b/.test(c)) return false;
     return !Q_LIGHT.test(c);
   }
   return false;

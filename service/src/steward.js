@@ -16,6 +16,7 @@
 
 import { get, all, run, insert, getOllamaUrl, getConfiguredOllamaUrl } from './db.js';
 import { READER_PORT } from './voice-reader.js';
+import { HUB_LLM_PORT, hubLlmModel } from './hub-llm.js';
 import { PHOTO_READER_PORT, modelFiles, photoReaderArgs } from './photo-reader.js';
 import { PROFILE } from './profiles.js';
 import { sendToClient } from './client-manager.js';
@@ -146,6 +147,9 @@ function pickReaderModel() {
 }
 const READER_MODEL = pickReaderModel();
 const READER_READY = !!READER_MODEL && existsSync(READER_EXE);
+// The hub's bigger model on its own server (hub-llm.js): only with hub_model_server = "on".
+const HUB_LLM_MODEL = (() => { try { return hubLlmModel(); } catch { return null; } })();
+const HUB_LLM_READY = !!HUB_LLM_MODEL && existsSync(READER_EXE);
 
 // The photo reader (photo-reader.js): the Ollama model named in the photo_reader setting
 // ("moondream:latest" on the hub), run by the same llama-server on this machine's graphics chip
@@ -224,6 +228,45 @@ function startVoiceReader() {
     try {
       if (JSON.parse(body || '{}').status === 'ok') {
         console.log(`[Steward] Voice reader already serving on :${READER_PORT} — reusing`);
+        return;
+      }
+    } catch {}
+    launch();
+  }).catch(() => launch());
+}
+
+// The hub's bigger model on ΠAN's own llama-server (hub-llm.js), like the voice reader: Ollama read
+// its whole prompt again every turn (about 3 s, Nov 28). Setting hub_model_server = "on". Detached,
+// reused when already running, one launch a minute. The model file is the one Ollama holds, so the
+// two share it on disk and in the page cache.
+let _hubLlmLaunchedAt = 0;
+function startHubLlm() {
+  const launch = async () => {
+    if (Date.now() - _hubLlmLaunchedAt < 60_000) return;
+    _hubLlmLaunchedAt = Date.now();
+    let log = 'ignore';
+    try { log = openSync(join(PAN_LOCAL, 'logs', 'hub-llm.log'), 'a'); } catch {}
+    try {
+      const r = await fetch(`${getConfiguredOllamaUrl()}/api/show`, { method: 'POST', body: JSON.stringify({ model: HUB_LLM_MODEL }), signal: AbortSignal.timeout(5000) });
+      const file = (await r.json()).modelfile?.match(/^FROM (.+)$/m)?.[1]?.trim();
+      if (!file || !existsSync(file)) throw new Error(`no model file for ${HUB_LLM_MODEL}`);
+      // One slot, so the next turn finds the last one's prompt start; --swa-full keeps it for a
+      // model with sliding window attention (Gemma). --jinja: the model's own chat template.
+      spawn(READER_EXE, ['--model', file, '--port', String(HUB_LLM_PORT), '--host', '127.0.0.1', '-c', '6144', '-t', '8', '-ngl', '0', '-np', '1',
+        '--swa-full', '-cms', '8', '--cache-ram', '256', '--prio', '1', '--jinja', '--no-webui', '-lv', '2'], {
+        detached: true,
+        stdio: ['ignore', log, log],
+        windowsHide: true,
+      }).unref();
+      console.log(`[Steward] Launched the hub model server (${HUB_LLM_MODEL})`);
+    } catch (err) {
+      console.error('[Steward] Failed to launch the hub model server:', err.message);
+    }
+  };
+  httpGet(`http://127.0.0.1:${HUB_LLM_PORT}/health`, { timeout: 2000 }).then((body) => {
+    try {
+      if (JSON.parse(body || '{}').status === 'ok') {
+        console.log(`[Steward] Hub model server already serving on :${HUB_LLM_PORT} — reusing`);
         return;
       }
     } catch {}
@@ -896,6 +939,26 @@ const services = [
     dependsOn: [],
     interval: null, // always-on
     startFn: startVoiceReader,
+    stopFn: null,
+    _status: 'unknown',
+    _lastCheck: null,
+    _lastError: null,
+    _lastRun: null,
+  }] : []),
+  ...(HUB_LLM_READY ? [{
+    id: 'hub-model-server',
+    name: 'Hub model server',
+    technicalName: 'Hub Model Server',
+    description: 'The bigger hub model for voice turns, keeping the prompt start between turns',
+    modelTier: 'local',
+    modelMinSize: 'N/A',
+    modelCurrent: HUB_LLM_MODEL,
+    port: HUB_LLM_PORT,
+    healthCheck: 'port',
+    bootOrder: 3,
+    dependsOn: [],
+    interval: null, // always-on
+    startFn: startHubLlm,
     stopFn: null,
     _status: 'unknown',
     _lastCheck: null,
@@ -1772,7 +1835,8 @@ $result | ConvertTo-Json -Compress -Depth 3`;
 // on 2026-11-03. Nothing can ever use a runner whose server is gone, so it is always
 // ended, no age threshold and no prompt (the owner asked for exactly that). A pid can be
 // reused, so the parent must also be ollama.exe and older than the runner. The voice and photo
-// readers are PAN's own and have no Ollama parent: this ended two test copies on 2026-11-05.
+// readers and the hub model server are PAN's own and have no Ollama parent: this ended two test
+// copies on 2026-11-05, and the hub model server twice on 2026-11-28 until its port was added.
 const _OLLAMA_REAP_INTERVAL_MS = 5 * 60 * 1000;
 let _ollamaReapLastRun = 0;
 
@@ -1785,7 +1849,7 @@ async function reapOrphanOllamaRunners() {
     const ps = `$out = @()
 Get-CimInstance Win32_Process -Filter "Name='llama-server.exe' OR Name='ollama_llama_server.exe' OR (Name='ollama.exe' AND CommandLine LIKE '%runner%')" | ForEach-Object {
   $r = $_
-  if ($r.CommandLine -like '*--port ${READER_PORT} *' -or $r.CommandLine -like '*--port ${PHOTO_READER_PORT} *') { return }
+  if ($r.CommandLine -like '*--port ${READER_PORT} *' -or $r.CommandLine -like '*--port ${PHOTO_READER_PORT} *' -or $r.CommandLine -like '*--port ${HUB_LLM_PORT} *') { return }
   $p = Get-CimInstance Win32_Process -Filter "ProcessId=$($r.ParentProcessId)"
   if (-not $p -or $p.Name -ne 'ollama.exe' -or $p.CreationDate -gt $r.CreationDate) {
     $out += [pscustomobject]@{ pid = $r.ProcessId; ppid = $r.ParentProcessId; parent = $(if ($p) { $p.Name } else { '' }); started = $r.CreationDate.ToString('yyyy-MM-dd HH:mm'); mb = [math]::Round($r.PageFileUsage / 1KB) }

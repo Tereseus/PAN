@@ -56,6 +56,13 @@ export function timerSeconds(text) {
   return Math.round(total);
 }
 
+/** "Stop the timer", "cancel my alarm", "turn the timer off". */
+export function stopAsk(text) {
+  const t = clean(text);
+  return /\b(?:stop|cancel|turn off|kill|end|delete|dismiss|remove|clear)\b[^.?!]{0,20}\b(?:timers?|alarms?)\b|\b(?:timers?|alarms?)\b[^.?!]{0,10}\b(?:off|stop)\b/.test(t)
+    && !/\b(?:didn'?t|did not|don'?t|never|how (?:do|can) i)\b/.test(t);
+}
+
 /** A clock time on the line: { hour (0-23), minute } or null. "six thirty", "7:15 pm", "seven",
  *  "half past six", "quarter to eight". The day part ("am", "in the morning") is used when said. */
 export function clockTime(text, now = new Date()) {
@@ -133,6 +140,16 @@ function sayClock({ hour, minute }) {
  */
 export function timerTurn(text, context = {}, now = new Date()) {
   if (context.source === 'dashboard' || !String(context.source || '').startsWith('phone')) return null;
+  // "Stop the timer": while one rings, the ringing path stops it (ringing.js). A timer still
+  // counting down cannot be cancelled by another app on Android, so ΠAN says so. The voice model
+  // said "Done. Timers are now off." and then "I did." when he said it hadn't (Nov 28).
+  if (stopAsk(text)) {
+    if (context.ringingNow) return null;
+    return { intent: 'query', addressed: 1, importance: 0.4, reason: 'timer_stop_running',
+      response: /\balarm/.test(clean(text))
+        ? "I can't cancel an alarm before it rings yet. Turn it off in the clock app. When it rings, I can stop it."
+        : "I can't cancel a timer that's still counting down; Android doesn't let me. Tap it in the clock app. When it rings, I can stop it." };
+  }
   const secs = timerSeconds(text);
   const alarm = secs ? null : alarmAsk(text, now);
   const remind = secs || alarm ? null : reminderAsk(text, now);

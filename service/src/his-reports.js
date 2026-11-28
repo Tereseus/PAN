@@ -27,7 +27,7 @@ import { benchContext, isBench } from './bench-context.js';
 // Words in front of the request: a greeting, the name, a filler, a polite opener.
 const LEAD = /^\s*(?:(?:hey|hi|hello|ok|okay|yo|so|and|um|uh|oh|right|alright|all right|please|pan|pam|ΠAN)[\s,.!]+)*(?:(?:can|could|would|will) you(?: please)?\s+|i (?:want|need|would like|'d like) you to\s+|please\s+)?/i;
 const NOTE_RE = /^(?:make|take|write|jot down|put down|add) (?:a |another )?(?:quick |short )?note(?:\s+(?:that|of|about|saying|to say|for me|down))*\s*[:,-]?\s*(.*)$|^(?:note(?: down)?|write down|jot down) (?:that )\s*(.*)$|^(?:remember|don'?t forget) that\s+(?!(?:time|day|night|one|guy|girl|song|movie|film|place|thing|story|show|game)\b)(.*)$/i;
-const REPORT_RE = /^(?:send|make|file|log|write|open|submit|create|put in) (?:a |another )?(?:bug |quick |fault )?report(?:\s+(?:that|about|saying|to say|on))*\s*[:,-]?\s*(.*)$|^report (?:that|a bug|a problem|an issue|this|it)\b\s*[:,-]?\s*(.*)$/i;
+const REPORT_RE = /^(?:send|make|file|log|write|open|submit|create|put in) (?:a |another )?(?:bug |quick |fault )?report(?:\s+(?:that|about|saying|to say|on))*\s*[:,-]?\s*(.*)$|^report (?:that|a bug|a problem|an issue|this|it)\b\s*[:,-]?\s*(.*)$|^(?:send|file|log|put|save|make|turn|keep) (?:that|this|it)(?: (?:to|for) (?:pan|pam|ΠAN|yourself|the hub|me))? (?:in(?:to)? |as )(?:a |an )?(?:bug |fault )?report\b\s*[:,-]?\s*(.*)$/i;
 const PRONOUN_ONLY = /^(?:that|this|it|what i (?:just )?said|what you (?:just )?said)\W*$/i;
 
 function clean(s) {
@@ -69,6 +69,19 @@ export function lastHistoryLine(history) {
   return last ? clean(last.replace(/^[A-Za-zΠ ()]{1,40}:\s*/, '')) : '';
 }
 
+/** His own last line in a history block that is not itself a note or report request, or ''. */
+export function lastOwnLine(history) {
+  const lines = String(history || '').split('\n').map((l) => l.trim()).filter(Boolean);
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const l = lines[i];
+    if (/^(?:PAN|ΠAN|Assistant)\s*:/i.test(l) || !/^[A-Za-zΠ ()]{1,40}:\s*/.test(l)) continue;
+    const words = clean(l.replace(/^[A-Za-zΠ ()]{1,40}:\s*/, ''));
+    if (!words || saveIntent(words)) continue;
+    return words;
+  }
+  return '';
+}
+
 // His words read back to him: "I need to call the bank" -> "you need to call the bank".
 const YOU = [[/\bI'm\b/gi, "you're"], [/\bI am\b/g, 'you are'], [/\bI've\b/gi, "you've"], [/\bI'll\b/gi, "you'll"], [/\bI'd\b/gi, "you'd"],
   [/\bmyself\b/gi, 'yourself'], [/\bmine\b/gi, 'yours'], [/\bmy\b/gi, 'your'], [/\bme\b/gi, 'you'], [/\bI\b/g, 'you']];
@@ -93,7 +106,9 @@ export function voiceSave(text, context = {}, { lastTurnsFn = lastTurns } = {}) 
   const ask = saveIntent(text);
   if (!ask) return null;
   let body = ask.body;
-  if (!body || PRONOUN_ONLY.test(body)) body = ask.before || lastHistoryLine(context.conversation_history);
+  // "Report that" means what HE said last, not ΠAN's reply: "create a report on that" kept ΠAN's
+  // "Got it. I'll send that over." instead of his feedback two lines up (Nov 28).
+  if (!body || PRONOUN_ONLY.test(body)) body = ask.before || lastOwnLine(context.conversation_history) || lastHistoryLine(context.conversation_history);
   body = clean(body).replace(/[.!]+$/, '');
   const noun = ask.kind === 'note' ? 'note' : 'report';
   if (!body) {

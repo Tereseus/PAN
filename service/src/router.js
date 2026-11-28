@@ -101,6 +101,12 @@ import { timerTurn } from './timer-ask.js';
 // The model's reply on a held turn: no made-up save (honestReply), no yes to what an email or page
 // tells an assistant to do (guardReply).
 const checkedReply = (text, history, reply) => guardReply(text, honestReply(text, reply), history);
+// ΠAN's own name, as the phone writes it down.
+const OWN_NAME = /^(?:pan|pam|pann|panne|παν|πan|ΠAN)$/i;
+// An opinion with nothing in it that changes: the web lookup is skipped (worldAsk).
+const OPINION = /\b(?:do you think|what do you think|your (?:opinion|view|take)|would you rather|meaning of (?:life|it all)|what if|in your view|how do you feel)\b/i;
+const CHANGES = /\b(?:price|prices|cost|costs|news|latest|current|currently|today|tonight|tomorrow|this (?:year|week|month)|next (?:year|week|month)|20\d\d|score|scores|won|win|release|released|stock|stocks|market|election|weather|rate|rates|going to go|will .{0,20}(?:go|be|happen|come|drop|rise))\b/i;
+const opinionOnly = (t) => OPINION.test(String(t || '')) && !CHANGES.test(String(t || ''));
 
 // Recall-intent sniff — only when text matches this do we run a DB lookup on
 // the first pass. Pure conversation never touches FTS5/vector. See task #744
@@ -456,9 +462,20 @@ export function hubHistory(part, kind) {
 function hubMiddle(prompt) {
   return String(prompt).split('\n\n').slice(1, -1).filter((part) => !part.startsWith('About you (live'));
 }
+// A looked-up note, cut to its first sentences: every 100 tokens the hub model reads costs about
+// 0.6 s on the hub processor (Nov 28), and the answer is almost always in the first lines.
+function shortNote(n, max = 260) {
+  const s = String(n || '').trim();
+  if (s.length <= max) return s;
+  const cut = s.slice(0, max);
+  const end = Math.max(cut.lastIndexOf('. '), cut.lastIndexOf('? '), cut.lastIndexOf('! '));
+  return end > 80 ? cut.slice(0, end + 1) : cut.replace(/\s+\S*$/, '') + '…';
+}
 // Read the fixed block once when this code starts, so his first question does not pay for it (about
-// 8 s on the hub CPU). Only when a hub model is set for every device.
-setTimeout(async () => {
+// 8 s on the hub CPU). Only when a hub model is set for every device. Again 150 s later: the hub
+// model server (hub-llm.js) may still be loading at 25 s, and its first real turn then read the
+// whole block, 15.9 s (Nov 28). A second read of a block already held costs about 0.1 s.
+for (const after of [25_000, 150_000]) setTimeout(async () => {
   try {
     const m = worldModel('');
     if (!m || !(worldQuestionsOn('') || hubPathsOn(''))) return;
@@ -466,7 +483,7 @@ setTimeout(async () => {
     for await (const _ of askAIStreamWithFallback(hubPrompt('NAMED', ['Mic heard: "Hello PAN."'], buildSelfLine({})), { callerClass: 'voice', caller: 'router', maxTokens: 8, _skipAnonymize: true, chain: [m], temperature: HUB_TEMPERATURE })) { /* drain */ }
     console.log(`[routeStream] hub model ${m} read its fixed block in ${Date.now() - t0} ms`);
   } catch (e) { console.warn(`[routeStream] hub model warm-up failed: ${e.message}`); }
-}, 25_000).unref?.();
+}, after).unref?.();
 
 // A model asked for plain spoken words: wrap its stream as the reply JSON the rest of the turn reads
 // ("to" first, so the gate opens on the first word). "[AMBIENT]" becomes the ambient reply. A model
@@ -3389,6 +3406,12 @@ export async function* routeStream(text, context = {}) {
   try {
     pauseForTalk();   // a note being written in the background stops: this turn needs the CPU
     shelf = shelfForTurn(text, { othersNearby: overheardWithin(2 * 60_000, context.org_id || 'org_personal') >= 2 });
+    // ΠAN's own name as the phone hears it ("Howdy Pam") is not one of his things: a note named PAM
+    // sent "how's it going" to the bigger model as a question about his project, 10 s (Nov 28).
+    if (shelf.named.some((n) => OWN_NAME.test(String(n)))) {
+      shelf = { ...shelf, named: shelf.named.filter((n) => !OWN_NAME.test(String(n))) };
+      if (!shelf.named.length) shelf.block = '';
+    }
     if (shelf.named.length) console.log(`[routeStream] shelf: ${shelf.named.join(', ')} named in this line`);
   } catch (e) { console.warn('[routeStream] shelf failed:', e.message); }
   const talking = Number.isFinite(context.since_pan_ms) ? context.since_pan_ms < TALK_MS : panSpokeWithin(TALK_MS, context.org_id);
@@ -3665,7 +3688,7 @@ export async function* routeStream(text, context = {}) {
   // A timer, an alarm or a timed reminder (timer-ask.js, the owner Nov 28): set on his phone by an
   // action, said by code. "Set a timer for ten minutes" got "Ten minutes it is." and no timer.
   if (!interpreting && !claudeQuiet && context.wearer !== false && context.voice_his !== false) {
-    const timer = timerTurn(text, context);
+    const timer = timerTurn(text, { ...context, ringingNow: ringing.ringingFor(1).length > 0 });
     if (timer) {
       console.log(`[routeStream] timer or alarm: ${timer.response}`);
       try { recordTiming({ turn: context.turn_id, device: context.device_id, stage: 'path', path: 'timer' }); } catch {}
@@ -4189,6 +4212,9 @@ answer an earlier question, and do not narrate what the context blocks mention.`
   if (followUp) console.log(`[routeStream] follows up on "${followUp.asked.slice(0, 60)}"${followUp.about ? ` about "${followUp.about.slice(0, 60)}"` : ''}`);
   const aboutLine = aboutHimFor(text, situationLine);
   const studentHistory = [historyBlock.trim(), followUp ? followUpLine(followUp) : '', aboutLine].filter(Boolean).join('\n');
+  // The hub model's copy: the last few lines only (hubHistory). The world road read the whole talk,
+  // up to 2,000 tokens at about 165 a second (Nov 28).
+  const worldHistory = [hubHistory(historyBlock.trim(), 'WORLD'), followUp ? followUpLine(followUp) : '', aboutLine].filter(Boolean).join('\n');
   // HE IS LOST WITH THE ANSWERS, OR ASKS WHAT WAS JUST SAID. Intuition's own cues (reader.js
   // lostBy: "what does that have to do with...", "what are you talking about", swearing at it),
   // read on this line and on his last two, since being lost does not end with the line that
@@ -4255,9 +4281,9 @@ answer an earlier question, and do not narrate what the context blocks mention.`
     } catch { return ''; }
   };
   // The notes go right above his line, after everything that stays the same from turn to turn.
-  const worldPromptHub = (gate, notes, again = false) => hubPrompt((askedFor ? 'ASKED' : notes ? (again ? 'LOOKED_SEARCH' : 'LOOKED') : 'WORLD') + (gate ? '_MAYBE' : ''), [studentHistory, nowLine(),
+  const worldPromptHub = (gate, notes, again = false) => hubPrompt((askedFor ? 'ASKED' : notes ? (again ? 'LOOKED_SEARCH' : 'LOOKED') : 'WORLD') + (gate ? '_MAYBE' : ''), [worldHistory, nowLine(),
     shelf.block,
-    notes ? (notesFrom === 'wikipedia' ? 'Notes, from Wikipedia:\n' : 'Notes, looked up on the web just now:\n') + notes.map((n) => '- ' + n).join('\n') : '',
+    notes ? (notesFrom === 'wikipedia' ? 'Notes, from Wikipedia:\n' : 'Notes, looked up on the web just now:\n') + notes.map((n) => '- ' + shortNote(n)).join('\n') : '',
     `${isDash ? 'User typed' : 'Mic heard'}: "${safeText}"`].filter(Boolean), hubSelf());
   // The lookup starts once per turn: at once while PAN is in the talk, else the moment the voice
   // model starts a spoken answer (a question on the TV is not searched for).
@@ -4270,7 +4296,9 @@ answer an earlier question, and do not narrate what the context blocks mention.`
     // Offline Wikipedia first (a few ms, no internet, no day limit); the web when it holds nothing.
     const wiki = wikiLookupOn(context.device_id);
     const web = webLookupOn(context.device_id);
-    if (!lookedUp) lookedUp = worldHub && !askedFor && !shelf.named.length && (wiki || web)
+    // An opinion ("what do you think happens next") is not searched: the web has nothing to add and
+    // it cost 1.5 s (Nov 28). Unless it hangs on something that changes (prices, news, this year).
+    if (!lookedUp) lookedUp = worldHub && !askedFor && !shelf.named.length && !opinionOnly(followsWorld ? `${followUp.asked} ${text}` : text) && (wiki || web)
       ? (async () => {
         const q = searchWords();
         const w = wiki ? await wikiNotes(followsWorld ? `${followUp.asked} ${text}` : text).catch(() => null) : null;
@@ -4280,7 +4308,7 @@ answer an earlier question, and do not narrate what the context blocks mention.`
       : Promise.resolve(null);
     return lookedUp;
   };
-  if (worldQ && talking && !claudeQuiet) startLookup();
+  if (worldQ && (talking || callsPanInLine(text)) && !claudeQuiet) startLookup();
   async function* worldAsk(gate) {
     if (!worldHub) { yield* askAIStreamWithFallback(worldPrompt(gate), cloudOpts()); return; }
     const found = await startLookup();
@@ -4525,8 +4553,10 @@ answer an earlier question, and do not narrate what the context blocks mention.`
       yield* bigAsk(kindPrompt, 'KIND');
       return;
     }
-    if (worldQ && talking && !claudeQuiet) {
-      console.log(`[routeStream] a question about the world, in the talk - ${worldHub || 'the bigger model'} answers, not ${studentModel}`);
+    // In the talk, or he said ΠAN's name: the line is for ΠAN, so the voice model's first words are
+    // not waited for. A named question waited about 1.1 s for them, only to be handed over (Nov 28).
+    if (worldQ && (talking || callsPanInLine(text)) && !claudeQuiet) {
+      console.log(`[routeStream] a question about the world, ${talking ? 'in the talk' : 'named'} - ${worldHub || 'the bigger model'} answers, not ${studentModel}`);
       notePath('world');
       yield* worldAsk(true);
       return;
