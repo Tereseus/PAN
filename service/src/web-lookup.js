@@ -171,9 +171,8 @@ export function findBrowser() {
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-let lane = null;            // { child, ws, send, profile }
+let lane = null;            // { child, ws, send, profile, port, tabs }
 let starting = null;        // the start in progress, shared by lookups that arrive together
-let queue = Promise.resolve();
 let idleTimer = null;
 const resting = new Map();  // engine -> time until which it is left alone
 const seen = new Map();     // engine -> { ok, blocked, lastOkAt, lastBlockedAt }
@@ -272,9 +271,17 @@ async function start() {
     if (!target) await sleep(150);
   }
   if (!target) { killBrowser(profile, child.pid); wipe(profile); return null; }
+  const tab = await openTab(target);
+  if (!tab) { killBrowser(profile, child.pid); wipe(profile); return null; }
+  const made = { child, ws: tab.ws, send: tab.send, profile, port, tabs: [tab], tidied: false };
+  return made;
+}
+
+// One tab of the lookup browser: its own connection and its own line of searches.
+async function openTab(target) {
   const ws = new WebSocket(target.webSocketDebuggerUrl);
   const opened = await new Promise((r) => { ws.onopen = () => r(true); ws.onerror = () => r(false); });
-  if (!opened) { killBrowser(profile, child.pid); wipe(profile); return null; }
+  if (!opened) return null;
   let id = 0;
   const waiting = new Map();
   ws.onmessage = (m) => { let j; try { j = JSON.parse(m.data); } catch { return; } if (j.id && waiting.has(j.id)) { waiting.get(j.id)(j.result || {}); waiting.delete(j.id); } };
@@ -285,8 +292,29 @@ async function start() {
     try { ws.send(JSON.stringify({ id: n, method, params })); } catch { waiting.delete(n); r({}); }
   });
   await send('Page.enable');
-  const made = { child, ws, send, profile, tidied: false };
-  return made;
+  return { ws, send, queue: Promise.resolve(), busy: 0 };
+}
+
+// Two searches at once need two tabs (Nov 28: two sites asked together, the first good one used).
+// A second tab opens the first time both would be busy; never more than TABS.
+const TABS = 2;
+async function freeTab(l) {
+  const idle = l.tabs.find((t) => !t.busy);
+  if (idle) return idle;
+  if (l.tabs.length < TABS && !l.opening) {
+    l.opening = (async () => {
+      try {
+        const r = await fetch(`http://127.0.0.1:${l.port}/json/new?about:blank`, { method: 'PUT' });
+        const target = await r.json();
+        const tab = target && target.webSocketDebuggerUrl ? await openTab(target) : null;
+        if (tab) l.tabs.push(tab);
+        return tab;
+      } catch { return null; } finally { l.opening = null; }
+    })();
+    const tab = await l.opening;
+    if (tab) return tab;
+  }
+  return l.tabs.reduce((a, b) => (b.busy < a.busy ? b : a));
 }
 
 function wipe(profile) {
@@ -302,7 +330,7 @@ export function closeBrowser() {
   if (idleTimer) { clearTimeout(idleTimer); idleTimer = null; }
   if (!l) return;
   try { l.send('Browser.close'); } catch {}          // the browser's own way out first
-  setTimeout(() => { try { l.ws.close(); } catch {} killBrowser(l.profile, l.child.pid); wipe(l.profile); }, 300);
+  setTimeout(() => { for (const t of l.tabs || [l]) { try { t.ws.close(); } catch {} } killBrowser(l.profile, l.child.pid); wipe(l.profile); }, 300);
 }
 process.on('exit', () => { if (lane) killBrowser(lane.profile, lane.child.pid, true); });
 for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.once(sig, () => { if (lane) killBrowser(lane.profile, lane.child.pid, true); process.exit(0); });
@@ -315,23 +343,25 @@ async function ready() {
 
 /**
  * The text of the results page for one search: { text, ms, bot } or null when there is no browser
- * to use. One search at a time. Read once the page has stopped growing, or at the time limit.
+ * to use. One search per tab at a time. Read once the page has stopped growing, or at the time limit.
  */
-export function searchPage(q, { engine = DEFAULT_ENGINE, timeoutMs = 3500 } = {}) {
+export async function searchPage(q, { engine = DEFAULT_ENGINE, timeoutMs = 3500 } = {}) {
+  if ((resting.get(engine) || 0) > Date.now()) return null;
+  const l = await ready();
+  if (!l) return null;
+  const tab = await freeTab(l);
   const run = async () => {
     const eng = ENGINES[engine] || ENGINES[DEFAULT_ENGINE];
     if ((resting.get(engine) || 0) > Date.now()) return null;
-    const l = await ready();
-    if (!l) return null;
     if (idleTimer) clearTimeout(idleTimer);
     idleTimer = setTimeout(closeBrowser, IDLE_MS);
     idleTimer.unref?.();
     const t0 = Date.now();
-    await l.send('Page.navigate', { url: eng.url(q) });
+    await tab.send('Page.navigate', { url: eng.url(q) });
     let text = '', last = -1, still = 0;
     while (Date.now() - t0 < timeoutMs) {
       await sleep(120);
-      const r = await l.send('Runtime.evaluate', { expression: '(document.querySelector("main") || document.body || {}).innerText || ""', returnByValue: true });
+      const r = await tab.send('Runtime.evaluate', { expression: '(document.querySelector("main") || document.body || {}).innerText || ""', returnByValue: true });
       text = (r.result && r.result.value) || '';
       if (looksLikeBotCheck(text)) {
         resting.set(engine, Date.now() + BOT_REST_MS);
@@ -348,8 +378,9 @@ export function searchPage(q, { engine = DEFAULT_ENGINE, timeoutMs = 3500 } = {}
     if (!l.tidied) { l.tidied = true; tidyWindows(l.profile); }
     return { text, ms: Date.now() - t0, bot: false };
   };
-  const p = queue.then(run, run).catch(() => null);
-  queue = p;
+  tab.busy++;
+  const p = tab.queue.then(run, run).catch(() => null).finally(() => { tab.busy--; });
+  tab.queue = p;
   return p;
 }
 
@@ -377,24 +408,32 @@ export async function lookupNotes(question, { engine = DEFAULT_ENGINE, budget = 
   }
   if (day.key !== today()) day = { key: today(), n: 0 };
   if (day.n >= DAY_LIMIT) return null;
+  // Two sites at once, in two tabs; the first that gives notes is used (Nov 28 bench: each site missed
+  // different questions, and DuckDuckGo came back empty on one Bing answered in 1.2 s). A site that
+  // shows a bot check rests, and the other one is already running.
+  const before = talk ? pages.get(talk) : null;
+  const one = async (use) => {
+    const left = deadlineMs - (Date.now() - t0);
+    if (!use || left < 1000) return null;
+    day.n++;
+    const page = await Promise.race([searchPage(q, { engine: use, timeoutMs: Math.max(1000, left - 300) }), sleep(left).then(() => null)]);
+    if (!page || page.bot || !page.text) return null;
+    const t = tally(use); t.ok++; t.lastOkAt = Date.now();
+    const notes = notesFromPage(q, page.text, budget, before && Date.now() - before.at < CACHE_MS ? before.text : '');
+    return notes.length ? { notes, engine: use, text: page.text } : null;
+  };
   try {
-    for (let attempt = 0; attempt < 2; attempt++) {
-      const use = engineFor(engine, resting);
-      const left = deadlineMs - (Date.now() - t0);
-      if (!use || left < 1000) return null;
-      day.n++;
-      const page = await Promise.race([searchPage(q, { engine: use, timeoutMs: Math.max(1000, left - 300) }), sleep(left).then(() => null)]);
-      if (page && page.bot) continue;          // that engine now rests; the next one gets one try
-      if (!page || !page.text) return null;
-      const t = tally(use); t.ok++; t.lastOkAt = Date.now();
-      const before = talk ? pages.get(talk) : null;
-      const notes = notesFromPage(q, page.text, budget, before && Date.now() - before.at < CACHE_MS ? before.text : '');
-      if (talk) { pages.set(talk, { at: Date.now(), text: page.text }); if (pages.size > 40) pages.delete(pages.keys().next().value); }
-      if (!notes.length) return null;
-      cache.set(key, { at: Date.now(), notes, engine: use });
-      if (cache.size > 60) cache.delete(cache.keys().next().value);
-      return { notes, ms: Date.now() - t0, engine: use };
-    }
-    return null;
+    const first = engineFor(engine, resting);
+    const second = first ? engineFor(engine, new Map([...resting, [first, Infinity]])) : null;
+    const tries = [one(first), second && day.n + 1 < DAY_LIMIT ? one(second) : Promise.resolve(null)].map((p) => p.catch(() => null));
+    const got = await new Promise((resolve) => {
+      let left = tries.length;
+      for (const p of tries) p.then((r) => { if (r) resolve(r); else if (--left === 0) resolve(null); });
+    });
+    if (!got) return null;
+    if (talk) { pages.set(talk, { at: Date.now(), text: got.text }); if (pages.size > 40) pages.delete(pages.keys().next().value); }
+    cache.set(key, { at: Date.now(), notes: got.notes, engine: got.engine });
+    if (cache.size > 60) cache.delete(cache.keys().next().value);
+    return { notes: got.notes, ms: Date.now() - t0, engine: got.engine };
   } catch { return null; }
 }

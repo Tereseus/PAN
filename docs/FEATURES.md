@@ -3021,7 +3021,14 @@ the Nov 26 code.
   on the hub: not sure, no starter found in the repo. Settings: `web_lookup` (`all`, `bench`,
   else off), `web_lookup_engine` (`duckduckgo` default, `bing`, `qwant`, `brave`).
   `lookupStatus()` (engine in use, which rest and until when, lookups today) is served only by
-  the helper's `GET /status`; no hub route found. Right answer bench, 88 general questions (Nov
+  the helper's `GET /status`; no hub route found. **Two sites at once (Nov 28):** the browser keeps
+  up to two tabs (`freeTab`, `TABS = 2`); `lookupNotes` asks the chosen site and the next one that
+  is not resting together, and the first that gives notes is used. Before, a site that came back
+  empty ended the lookup (DuckDuckGo had nothing for "next full moon 2026", Bing had it in 1.2 s).
+  Answer bench, 79 fact, price, news and date questions on the live hub: one site 71% right, 19%
+  wrong, first word 2.4 s; two sites 76% right, 15% wrong, 1.6 s. The helper is started by hand
+  on the hub (Win32_Process Create as the person) and must be restarted to load a change.
+  Right answer bench, 88 general questions (Nov
   20): model alone 58 right, 18 false; with the notes 80 right, 7 false. Offline Wikipedia now
   comes first (see "Offline Wikipedia first" under "Voice picks and the smartness test"). Tests:
   `__tests__/web-lookup.test.js`.
