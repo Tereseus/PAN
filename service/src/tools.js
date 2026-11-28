@@ -767,3 +767,19 @@ export async function buildToolBlocks(text, sensors, opts = {}) {
   }
   return opts.detail ? { text: blocks.join(''), live } : blocks.join('');
 }
+
+/**
+ * A plain "what time is it in New York": the clock line is the whole answer, said by code with no
+ * model. Through the bigger hub model it took 6.8 s to first words (Gemma r4, Nov 28). Only a line
+ * that is nothing but the time question (a name or "hey pan" in front is fine), and only one place.
+ * Returns the sentence to say, or ''.
+ */
+export function plainClockAnswer(text, block) {
+  const lines = [...String(block || '').matchAll(/CLOCK: in (.+?) it is (.+?) right now/g)];
+  if (lines.length !== 1) return '';
+  const t = String(text || '').toLowerCase().replace(/[^a-z' ]+/g, ' ').replace(/\s+/g, ' ').trim()
+    .replace(/^(?:(?:hey|hi|okay|ok|so|um|uh) )*(?:pan|pam) /, '');
+  const plain = /^(?:(?:can you |could you )?(?:tell me )?(?:what'?s|what is|what) (?:the )?time(?: is it)?|what time is it|do you know what time it is|what'?s the time)(?: right now| now)? (?:over )?(?:there )?in (?!.*\b(?:and|what|how|then|also|weather|is|when|where|why)\b)[a-z' ]{2,40}(?: right now| now)?(?: pan)?$/;
+  if (!plain.test(t)) return '';
+  return `In ${lines[0][1]} it is ${lines[0][2]}.`;
+}

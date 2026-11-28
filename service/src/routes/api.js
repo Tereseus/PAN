@@ -13,6 +13,7 @@ import { transcribePcm16, transcribeAnyLanguage, warmHubAsr } from '../hub-asr.j
 import { pauseForTalk, listThings, getThing, writeThingNow } from '../memory/things.js';
 import { benchContext } from '../bench-context.js';
 import { recordTiming, turnTimings, startSteps, step, stepsSoFar, endSteps, speechGaps } from '../voice-timing.js';
+import { keepTurnAudio } from '../turn-audio.js';
 import { turnParts, answeredBy } from '../turn-parts.js';
 import { setPhoneTimeZone } from '../intuition/time.js';
 import { followUpOf, historyLines } from '../intuition/conversation.js';
@@ -2393,6 +2394,11 @@ router.post('/query/stream', async (req, res) => {
     }
     recordTiming({ turn: turnId, stage: 'asr', ms: Date.now() - t0, bench: !!bench || undefined });
     step(turnId, 'hub_hears_again');
+    // Every real turn's sound is kept for good, for his own bench and training (turn-audio.js,
+    // the owner Nov 28). Never a bench, Don't remember, another person's device or the test device.
+    if (!bench && !forget && !person && !voiceTestDevice(realId)) {
+      try { keepTurnAudio({ turnId, audio, device: realId, phoneText, hubText: better, likeness: voiceWho?.likeness, verdict: voiceWho?.verdict }); } catch {}
+    }
     // The device's ear wrote no words for this sound and sent it anyway (app 0.5.52+, words_unheard,
     // text is a placeholder). If the hub hears no words either, nothing was said: end quietly.
     if (req.body.words_unheard && !String(better || '').trim()) {

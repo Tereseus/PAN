@@ -108,6 +108,7 @@ add a feature, add its line here too.
 - **Whose voice** (`voice-id.js`, profile learns by itself): Syrinx: "Voice reader (2026-11-05)" > "Whose voice (2026-11-12)"
 - **A person's device takes only its person's voice; one line on two devices**: "Whose voice on a person's device"
 - **Repeat guard** (3 s): Phone app > "Repeat and echo guards"
+- **Every real turn's sound kept for good** (`turn-audio.js`, Nov 28): one WAV per turn (16 kHz mono) in `<data>/turn-audio/<day>/<turn>.wav` and a line per turn in `turn-audio/index-<month>.jsonl` (device, what the phone and the hub heard, voice likeness). Never a bench, Don't remember, another person's device or the voice test device. Nothing deletes them: for his own bench and training. Test: `__tests__/clock-and-audio.test.js`
 
 ### Voice in: end of turn
 
@@ -155,6 +156,7 @@ add a feature, add its line here too.
 - **Other voice stays quiet** (`other_voice`): Syrinx: "Voice reader" > "Whose voice"
 - **Asked again when he is alone with ΠAN** (`alone.js`): Hub voice path
 - **Ambient veto on a named line** (`saysPanName`, `PAN_SOUND`): Syrinx: "Voice reader" > "Whose voice"; "Two silences right after it"
+- **"Hey Pan" anywhere in the line passes the dictation hold** (`callsPanInLine`, Nov 28): the phone joins earlier lines into the next one, so "(a line said before) Hey Pan, make a note..." came as one line and was dropped as talk to Claude while his dictation hotkey was on
 - **Lowest bar while in a talk** (`minPan`): Syrinx: "Participation"; "In a talk (2026-11-05)"
 - **Reader probe in the done result** (`p_pan`, `to_top`): Syrinx: "Voice reader"
 - **Turn book, surprise, p_for_pan in shadow**: Syrinx: "Turn book and nightly learner", "p_for_pan in shadow", "p_for_pan v2 in shadow"
@@ -174,6 +176,7 @@ add a feature, add its line here too.
 
 - **Voice lookup tools** (weather, currency, crypto, news, world clock, arithmetic, live vs not): "Voice lookup tools"
 - **Money, coins, dates, units, any town's time worked out by code**: Hub voice path
+- **"What time is it in New York" said by code, no model** (`plainClockAnswer`, tools.js, Nov 28): only a line that is nothing but the time question for one place. Through the bigger hub model it took 6.8 s to first words; now about the hearing time
 - **World questions to the bigger model** (`asksTheWorld`): Syrinx: "Questions about the world go to the bigger model"
 - **World questions looked up through the hub's own browser** (`web-lookup.js`): Hub voice path
 - **A follow up on a world question goes the same road**: Hub voice path

@@ -3,7 +3,7 @@ import { createHash } from 'crypto';
 import { db, insert, all, get, logEvent, allScoped, getScoped } from './db.js';
 import { claude, askAIStream, getConfiguredModel, getModelForCaller } from './claude.js';
 import { askAIWithFallback, askAIStreamWithFallback, readChain } from './llm-fallback.js';
-import { buildToolBlocks } from './tools.js';
+import { buildToolBlocks, plainClockAnswer } from './tools.js';
 import { outLoud, keepFigures } from './sums.js';
 import { lookupNotes, searchQuery, DEFAULT_ENGINE, ENGINES } from './web-lookup.js';
 import { wikiNotes } from './library/zim.js';
@@ -955,6 +955,13 @@ function saysPanName(text) {
   if (/^(?:hey|hi|hello|ok|okay|yo)[,\s]+(?:pan|pam|pa+h?n+d?)\b/i.test(t)) return true;
   if (/\b(?:pan|pam|pa+h?n+d?)[\s?.!]*$/i.test(t)) return true;
   return /^(?:pan|pam)\b/i.test(t) && !/^(?:pan|pam)(?:['’]s\b|\s+(?:is|was|isn't|wasn't|replies|replied|says|said|should|shouldn't|does|doesn't|did|didn't|has|hasn't|had|can't|cannot|could|couldn't|keeps|kept|answers|answered|needs|thinks|knows|will|won't|would|wouldn't|seems|seemed|gets|got|just|still|always|never|app|thread|project|dashboard|hub|phone|voice)\b)/i.test(t);
+}
+
+// "Hey Pan" anywhere in the line, not only at the start or end. The phone joins lines he said
+// before into the next one, so "(a line said before) Hey Pan, make a note of that."
+// came as one line, and the dictation hold dropped it as talk to Claude (Nov 28).
+function callsPanInLine(text) {
+  return saysPanName(text) || /\b(?:hey|hi|hello|okay|ok|yo)[,\s]+(?:pan|pam)\b/i.test(String(text || ''));
 }
 
 // He TELLS PAN something without asking anything: how he is ("I'm so tired today"), what
@@ -3584,14 +3591,14 @@ export async function* routeStream(text, context = {}) {
     const dictation = dictatingToClaude();
     // The dictation hotkey is recording right now (or stopped seconds ago): he is talking to his
     // computer. Not PAN's line, whatever the voice model would make of it, and even mid-exchange.
-    if (dictation?.live && !saysPanName(text)) {
+    if (dictation?.live && !callsPanInLine(text)) {
       console.log(`[routeStream] dictation hotkey is on, not for PAN: ${JSON.stringify(String(text).slice(0, 60))}`);
       yield { type: 'chunk', text: '' };
       yield { type: 'done', result: withProsody({ intent: 'ambient', response: '', addressed: 0.02, to_claude: true, importance: 0.1, reason: 'dictating' }) };
       return;
     }
     const [qModel, qBackup] = studentModels();
-    if (dictation && !saysPanName(text) && !panSpokeWithin(45_000, context.org_id) && studentChain(qModel, qBackup)[0]?.startsWith('reader:')) {
+    if (dictation && !callsPanInLine(text) && !panSpokeWithin(45_000, context.org_id) && studentChain(qModel, qBackup)[0]?.startsWith('reader:')) {
       claudeQuiet = true;
       console.log(`[routeStream] dictating to Claude (matched ${Math.round((Date.now() - dictation.at) / 1000)}s ago): voice model must be ${CLAUDE_QUIET_MIN_PAN} sure: ${JSON.stringify(String(text).slice(0, 60))}`);
     } else if (dictation && !saysPanName(text) && !panSpokeWithin(45_000, context.org_id)) {
@@ -4363,6 +4370,15 @@ answer an earlier question, and do not narrate what the context blocks mention.`
         yield JSON.stringify({ intent: 'device', addressed: 0.9, action: 'stop_ringing', response: stoppedWords(ringNow) });
         return;
       }
+    }
+    // "What time is it in New York": the clock tool has the answer, said by code (tools.js
+    // plainClockAnswer). Through the bigger model it took 6.8 s to first words (Nov 28).
+    const clockSay = !claudeQuiet && !interpreting ? plainClockAnswer(text, weatherBlock) : '';
+    if (clockSay) {
+      console.log('[routeStream] the time somewhere, from the clock, no model');
+      notePath('clock');
+      yield JSON.stringify({ intent: 'query', addressed: 0.9, response: clockSay });
+      return;
     }
     if (translatePrompt && !claudeQuiet) { notePath('translate'); yield* interpretStream(translatePrompt, localOneOff, oneOffLang?.code || null); return; }
     // A problem he laid out over pauses (laying-out.js): Claude works it out, on his own Claude
