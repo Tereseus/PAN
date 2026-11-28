@@ -3028,6 +3028,10 @@ the Nov 26 code.
   Answer bench, 79 fact, price, news and date questions on the live hub: one site 71% right, 19%
   wrong, first word 2.4 s; two sites 76% right, 15% wrong, 1.6 s. The helper is started by hand
   on the hub (Win32_Process Create as the person) and must be restarted to load a change.
+  **The rescue re-ask carries the notes (router.js, the ambient override, Nov 28):** when the hub
+  model answers a named world question with [AMBIENT], the re-ask now gets the same looked up notes.
+  Before, it had none: "PAN, what is the capital of Turkey" came back "Istanbul" (Wikipedia had been
+  read, then dropped). Facts, 36 questions, live Craft 132: 29 right, 5 wrong (Ankara now right).
   Right answer bench, 88 general questions (Nov
   20): model alone 58 right, 18 false; with the notes 80 right, 7 false. Offline Wikipedia now
   comes first (see "Offline Wikipedia first" under "Voice picks and the smartness test"). Tests:

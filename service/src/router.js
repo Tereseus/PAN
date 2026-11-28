@@ -4918,9 +4918,16 @@ answer an earlier question, and do not narrate what the context blocks mention.`
             yield { type: 'done', result: withProsody({ intent: 'query', addressed: 0.95, camera: true, response: '', importance: 0.5 }) };
             return;
           }
+          // The notes the world road looked up go with the re-ask. Without them "PAN, what is the
+          // capital of Turkey" got [AMBIENT] from the hub model with its Wikipedia notes, and the
+          // re-ask, with no notes, said "Istanbul" (answer bench, Nov 28).
+          const found = lookedUp ? await lookedUp.catch(() => null) : null;
+          const reaskNotes = found && found.notes && found.notes.length
+            ? (notesFrom === 'wikipedia' ? 'Notes, from Wikipedia:\n' : 'Notes, looked up on the web just now:\n') + found.notes.map((n) => '- ' + shortNote(n)).join('\n') + '\nAnswer from these notes when they hold the answer.'
+            : '';
           const directPrompt = [
             'You are PAN, his voice assistant and a friend in the room. Reply ONLY as JSON: {"intent":"query","addressed":0.9,"response":"..."}',
-            historyBlock.trim(), nowLine(), situationLine,
+            historyBlock.trim(), nowLine(), situationLine, reaskNotes,
             `${isDash ? 'User typed' : 'Mic heard'}: "${safeText}"`,
             'He said your name, so he is talking to you: answer him briefly, the way you would say it out loud.',
           ].filter(Boolean).join('\n\n');
