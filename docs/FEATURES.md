@@ -3028,6 +3028,16 @@ the Nov 26 code.
   Answer bench, 79 fact, price, news and date questions on the live hub: one site 71% right, 19%
   wrong, first word 2.4 s; two sites 76% right, 15% wrong, 1.6 s. The helper is started by hand
   on the hub (Win32_Process Create as the person) and must be restarted to load a change.
+  **A fast cloud model for plain world questions (router.js `worldCloudModel`, `HIS_WORLD`; llm.js
+  `callOpenRouterStream`, Nov 28; OFF for the owner, test only):** setting `voice_world_cloud`
+  (`openrouter:<model>`, `bench=<model>` for benchmark devices, empty = off) and the key in
+  `openrouter_api_key`. Only a line with nothing of his goes: no name from his notes, none of
+  "my, our, we, here, near, local", privacy level 0 (`classifyFast`), not asked for. The model gets
+  the date (no time zone), the notes and the question, anonymized; no talk, place or name. A failure
+  before its first word goes to the hub model. `voice_world_cloud_web` `always` adds web notes even
+  when Wikipedia had some. Answer bench, 79 questions, bench turns: DeepSeek V4.1 Flash 84% right, 13%
+  wrong, first word 1.18 s (hub model 76%, 15%, 1.62 s); facts 35/36, dates 21/21, prices 5/12, news 5/10.
+  The owner keeps it off ("I don't want to burn my OpenRouter"); it is there for people who pick it.
   **The rescue re-ask carries the notes (router.js, the ambient override, Nov 28):** when the hub
   model answers a named world question with [AMBIENT], the re-ask now gets the same looked up notes.
   Before, it had none: "PAN, what is the capital of Turkey" came back "Istanbul" (Wikipedia had been

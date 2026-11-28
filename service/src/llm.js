@@ -142,6 +142,7 @@ function getApiKey(provider) {
       gemini:    'gemini_api_key',
       groq:      'groq_api_key',
       openai:    'openai_api_key',
+      openrouter: 'openrouter_api_key',
     };
     const key = keyMap[provider];
     if (!key) return null;
@@ -694,6 +695,11 @@ export async function* askAIStream(rawPrompt, { model, timeout = 20000, maxToken
       for await (const chunk of callOllamaStream(prompt, model.replace('ollama:', ''), maxTokens, controller.signal, streamUsage, temperature)) {
         yield chunk;
       }
+    } else if (model.startsWith('openrouter:')) {
+      streamUsage = { input_tokens: 0, output_tokens: 0 };
+      for await (const chunk of callOpenRouterStream(prompt, model.slice('openrouter:'.length), maxTokens, controller.signal, streamUsage, temperature)) {
+        yield chunk;
+      }
     } else if (model.startsWith('reader:')) {
       streamUsage = { input_tokens: 0, output_tokens: 0 };
       for await (const chunk of callReaderStream(prompt, model.replace('reader:', ''), maxTokens, controller.signal, streamUsage, readerOpts)) {
@@ -720,6 +726,37 @@ export async function* askAIStream(rawPrompt, { model, timeout = 20000, maxToken
       // may be 0 if the final frame had not arrived yet, which is fine —
       // the row still gets source / device_id tagged for routing telemetry.
       logUsage(caller, model, streamUsage, prompt.slice(0, 100), { source, device_id, started_at: startedAt });
+    }
+  }
+}
+
+// OpenRouter, streamed: one account for many hosted models, sent to the fastest host (provider sort
+// throughput). ΠAN cloud bench, Nov 28: DeepSeek V4.1 Flash 96% right, 0.70 s whole answer. Only lines
+// with nothing of his in them go here (router.js worldCloud). Key: setting openrouter_api_key.
+async function* callOpenRouterStream(prompt, modelId, maxTokens, signal, usage, temperature = null) {
+  const key = getApiKey('openrouter');
+  if (!key) throw new Error('No OpenRouter key in Settings (openrouter_api_key).');
+  const r = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json', 'X-Title': 'PAN' },
+    body: JSON.stringify({ model: modelId, stream: true, max_tokens: maxTokens, temperature: temperature ?? 0.3,
+      reasoning: { effort: 'low', exclude: true }, provider: { sort: 'throughput' }, usage: { include: true },
+      messages: [{ role: 'user', content: prompt }] }),
+    signal,
+  });
+  if (!r.ok) throw new Error(`openrouter ${r.status}: ${(await r.text()).slice(0, 200)}`);
+  const dec = new TextDecoder();
+  let buf = '';
+  for await (const chunk of r.body) {
+    buf += dec.decode(chunk, { stream: true });
+    let i;
+    while ((i = buf.indexOf('\n')) >= 0) {
+      const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1);
+      if (!line.startsWith('data:') || line.includes('[DONE]')) continue;
+      let j; try { j = JSON.parse(line.slice(5)); } catch { continue; }
+      if (j.usage && usage) { usage.input_tokens = j.usage.prompt_tokens || 0; usage.output_tokens = j.usage.completion_tokens || 0; }
+      const d = j.choices?.[0]?.delta?.content;
+      if (d) yield d;
     }
   }
 }

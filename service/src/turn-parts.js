@@ -93,6 +93,7 @@ const WHY = {
   person_thread: 'a line for a thread, read by code',
   person_refused: 'not theirs to ask, so no answer',
   world: 'a question that needs knowledge went to the bigger model',
+  world_cloud: 'a plain question about the world went to a fast cloud model, with nothing of yours in it',
   self: 'a question about ΠAN or you went to the bigger model',
   kind: 'handed to the bigger model',
   reread: 'the bigger model read the talk again',

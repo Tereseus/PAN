@@ -6,6 +6,7 @@ import { askAIWithFallback, askAIStreamWithFallback, readChain } from './llm-fal
 import { buildToolBlocks, plainClockAnswer } from './tools.js';
 import { outLoud, keepFigures } from './sums.js';
 import { lookupNotes, searchQuery, DEFAULT_ENGINE, ENGINES } from './web-lookup.js';
+import { classifyFast } from './sensitivity.js';
 import { wikiNotes } from './library/zim.js';
 import { peekSearch, peekDecline } from './search-again.js';
 import { readerMayAnswer } from './reader-alone.js';
@@ -361,6 +362,25 @@ function worldModel(deviceId, key = 'voice_world_model') {
     return v.startsWith('bench=') && !/-bench$/.test(String(deviceId || '')) ? '' : m;
   } catch { return ''; }
 }
+// A fast cloud model for plain world questions, the owner Nov 28: "that is just a basic request for
+// informational things", not one of his private lines. Setting voice_world_cloud, e.g.
+// 'openrouter:deepseek/deepseek-v4.1-flash' (ΠAN cloud bench: 96% right, 0.70 s); 'bench=<model>' =
+// benchmark devices only. Empty = the hub model answers, as before. Which lines may go: worldAsk.
+function worldCloudModel(deviceId) {
+  try {
+    const v = String(get("SELECT value FROM settings WHERE key = 'voice_world_cloud'")?.value || '').replace(/^"|"$/g, '').trim();
+    const m = v.replace(/^bench=/, '');
+    if (!/^openrouter:\S+$/.test(m)) return '';
+    return v.startsWith('bench=') && !/-bench$/.test(String(deviceId || '')) ? '' : m;
+  } catch { return ''; }
+}
+// Web notes for the cloud model too, not only when Wikipedia has nothing: setting
+// voice_world_cloud_web 'always' (fresher, about 1.5 s more) or anything else (Wikipedia first, as the hub).
+function worldCloudWebAlways() {
+  try { return String(get("SELECT value FROM settings WHERE key = 'voice_world_cloud_web'")?.value || '').replace(/^"|"$/g, '').trim() === 'always'; } catch { return false; }
+}
+// Words that tie a world question to him or to where he is: such a line stays on the hub.
+const HIS_WORLD = /\b(?:my|mine|our|ours|we|us|here|near(?:by)?|around (?:me|here)|local|this area|my area|where i)\b/i;
 const HUB_TEMPERATURE = 0.3;   // steadier facts: at the default, phi4-mini named Inception once and Interstellar the next time (Nov 16)
 const HUB_SENTENCES = 3;       // a hub model's spoken reply stops after this many sentences (plainAsReply)
 const WORLD_LOCAL_MS = 4000;   // a hub model reads the prompt before its first word; past this the voice model answers
@@ -4311,9 +4331,47 @@ answer an earlier question, and do not narrate what the context blocks mention.`
   if (worldQ && (talking || callsPanInLine(text)) && !claudeQuiet) startLookup();
   async function* worldAsk(gate) {
     if (!worldHub) { yield* askAIStreamWithFallback(worldPrompt(gate), cloudOpts()); return; }
+    // A plain world question with nothing of his in it: the fast cloud model, with only the date,
+    // the notes and the question (no talk, no place, no name). Anything tied to him stays on the hub.
+    const cloud = worldCloudModel(context.device_id);
+    const asked = followsWorld ? `${followUp.asked} ${text}` : String(text || '');
+    const cloudOk = cloud && !askedFor && !shelf.named.length && !HIS_WORLD.test(asked) && classifyFast(asked).sensitivity === 0;
+    const webSoon = cloudOk && worldCloudWebAlways() && webLookupOn(context.device_id)
+      ? lookupNotes(searchWords(), { engine: webLookupEngine(), deadlineMs: WEB_LOOKUP_MS, talk: String(context.device_id || '') }).catch(() => null)
+      : null;
     const found = await startLookup();
     mark('world_lookup');
     if (found) console.log(`[routeStream] looked it up on ${found.engine}: ${found.notes.length} lines in ${found.ms} ms${found.cached ? ' (kept from before)' : ''}`);
+    if (cloudOk) {
+      let notes = found?.notes?.length ? found.notes.map((n) => (notesFrom === 'wikipedia' ? '(Wikipedia) ' : '(web) ') + shortNote(n)) : [];
+      const web = webSoon ? await webSoon : (!notes.length && webLookupOn(context.device_id)
+        ? await lookupNotes(searchWords(), { engine: webLookupEngine(), deadlineMs: WEB_LOOKUP_MS, talk: String(context.device_id || '') }).catch(() => null) : null);
+      if (web?.notes?.length && web !== found) notes = [...notes, ...web.notes.map((n) => '(web) ' + shortNote(n))];
+      mark('world_lookup_web');
+      let day = '';
+      try { day = new Date().toLocaleDateString('en-GB', { timeZone: hisTimeZone(), weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }); } catch { day = new Date().toDateString(); }
+      const cloudPrompt = [
+        `Today is ${day}. You are a voice assistant answering a question about the world.`,
+        'Answer the way you would say it out loud: one to three short sentences, the answer first, no lists, no markdown.',
+        'Use the notes when they hold the answer. Otherwise answer from what you know, and if it may have changed since you learned it, say so in a few words. Never make up a number or a date.',
+        notes.length ? 'Notes, looked up just now:\n' + notes.map((n) => '- ' + n).join('\n') : '',
+        followsWorld ? `Earlier question: "${followUp.asked}"\nThe question now: "${text}"` : `The question: "${text}"`,
+      ].filter(Boolean).join('\n\n');
+      let any = false;
+      // The path is noted first: a consumer that stops after the last sentence ends this generator early.
+      try { recordTiming({ turn: context.turn_id, device: context.device_id, stage: 'path', path: 'world_cloud' }); } catch {}
+      try {
+        // maxTokens leaves room for the model's own short thinking (excluded from the reply): at 220
+        // DeepSeek V4.1 Flash came back empty on "when is the next full moon" (Nov 28).
+        for await (const c of plainAsReply(askAIStreamWithFallback(cloudPrompt, { ...streamOpts, caller: 'router-world-cloud', _skipAnonymize: false, chain: [cloud], firstTokenMs: 2500, maxTokens: 1000, temperature: HUB_TEMPERATURE }), HUB_SENTENCES)) { any = true; yield c; }
+        console.log(`[routeStream] world question answered by ${cloud} (${notes.length} notes)`);
+        return;
+      } catch (e) {
+        if (any) throw e;
+        try { recordTiming({ turn: context.turn_id, device: context.device_id, stage: 'path', path: 'world' }); } catch {}
+        console.warn(`[routeStream] ${cloud} failed (${e.message}): the hub model answers`);
+      }
+    }
     const hubOpts = { ...streamOpts, chain: [worldHub, ...cloudFirst()].slice(0, 3), firstTokenMs: WORLD_LOCAL_MS, temperature: HUB_TEMPERATURE };
     const notes = found ? found.notes : null;
     // Wikipedia notes are a snapshot: for something that changes the model may still search the web.
