@@ -1,6 +1,15 @@
 package dev.pan.app.ui.settings
 
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -20,11 +29,26 @@ import org.json.JSONObject
 internal fun DividendSwitch(viewModel: SettingsViewModel, snackbar: SnackbarHostState) {
     val scope = rememberCoroutineScope()
     var on by remember { mutableStateOf<Boolean?>(null) }
+    // The hub did not answer: say so, never drop the row silently (Nov 28).
+    var unreachable by remember { mutableStateOf(false) }
+    var tries by remember { mutableIntStateOf(0) }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(tries) {
         if (!viewModel.ownersDevice()) return@LaunchedEffect
         val r = viewModel.hub("GET", "/api/v1/dividend")
-        if (r != null && r.first == 200) on = r.second.optBoolean("on", false)
+        if (r != null && r.first == 200) { on = r.second.optBoolean("on", false); unreachable = false }
+        else unreachable = true
+    }
+    if (on == null && unreachable) {
+        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("Data Dividend", style = MaterialTheme.typography.bodyLarge)
+                Text("Can't reach your hub. The switch shows when it answers.", style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            TextButton(onClick = { tries++ }) { Text("Try again") }
+        }
+        return
     }
     val now = on ?: return
 

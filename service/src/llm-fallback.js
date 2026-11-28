@@ -38,7 +38,7 @@
 //   • Mid-stream failure after >=1 chunk → propagate as truncated (don't switch
 //     mid-stream — corrupts the chunk sequence). Caller can decide.
 
-import { insert, get, getModelForPurpose } from './db.js';
+import { insert, get, getModelForPurpose, getOllamaUrl } from './db.js';
 import { askAI, askAIStream, getModelForCaller } from './llm.js';
 import { noteFault } from './fault-reports.js';
 
@@ -116,11 +116,106 @@ export function readChain(callerClass) {
     if (row) {
       const parsed = JSON.parse(row.value);
       if (Array.isArray(parsed) && parsed.length) {
-        return parsed.slice(0, MAX_ATTEMPTS);
+        const chain = parsed.slice(0, MAX_ATTEMPTS);
+        return callerClass === 'background' ? chain : _presentOnHub(chain);
       }
     }
   } catch {}
   return _buildDefaultChain(callerClass).slice(0, MAX_ATTEMPTS);
+}
+
+// THE VOICE CHAIN NAMES ONLY MODELS THE HUB HAS (Nov 28). The setting said ["ollama:gemma4:e2b"],
+// a model no longer on the hub, so every backup attempt failed and Memory > Reports filled with
+// "every model failed". A local model the hub's Ollama does not list (and no machine is pinned to
+// in model_hosts) is dropped, and the hub's own voice picks take its place: the world model
+// (voice_world_model) and the voice reader's model (voice_student_model) where Ollama has them.
+// Cloud entries are left alone. The tags list is read in the background and kept 5 minutes, so
+// this never waits on the network; until the first read the chain is used as it is.
+const TAGS_TTL_MS = 5 * 60_000;
+const _tags = { names: null, at: 0, loading: false };
+const _warned = new Set();
+
+const _norm = (n) => { const x = String(n || '').trim().toLowerCase(); return x.includes(':') ? x : `${x}:latest`; };
+const _bare = (m) => String(m || '').replace(/^(?:ollama|reader):/, '');
+
+/**
+ * Pure: the chain with local models the hub does not have swapped for its voice picks.
+ * @param {string[]} chain   the setting's chain
+ * @param {string[]} names   model names the hub's Ollama lists
+ * @param {string[]} picks   the hub's voice picks, as ollama:/reader: ids
+ * @param {object}   pinned  model_hosts (model name -> machine)
+ * @returns {{ chain: string[], dropped: string[] }}
+ */
+export function presentChain(chain, names, picks = [], pinned = {}) {
+  const have = new Set((names || []).map(_norm));
+  for (const p of Object.keys(pinned || {})) have.add(_norm(p));
+  const here = (m) => have.has(_norm(_bare(m)));
+  const dropped = chain.filter((m) => String(m).startsWith('ollama:') && !here(m));
+  if (!dropped.length) return { chain, dropped };
+  const kept = chain.filter((m) => !dropped.includes(m));
+  const add = picks.filter(Boolean).map((p) => `ollama:${_bare(p)}`).filter((m) => here(m));
+  return { chain: [...new Set([...kept, ...add])].slice(0, MAX_ATTEMPTS), dropped };
+}
+
+function _setting(key) {
+  try { return String(get(`SELECT value FROM settings WHERE key = :k`, { ':k': key })?.value || '').replace(/^"|"$/g, '').trim(); } catch { return ''; }
+}
+
+async function _refreshTags() {
+  if (_tags.loading) return;
+  _tags.loading = true;
+  try {
+    const url = getOllamaUrl();
+    if (!url) return;
+    const r = await fetch(`${url}/api/tags`, { signal: AbortSignal.timeout(4000) });
+    if (!r.ok) return;
+    const { models = [] } = await r.json();
+    _tags.names = models.map((m) => m?.name).filter(Boolean);
+    _tags.at = Date.now();
+  } catch {} finally { _tags.loading = false; }
+}
+
+/** Tests: the tags list the hub's Ollama would give (null = not read yet). */
+export function _setOllamaTags(names) { _tags.names = names; _tags.at = names ? Date.now() : 0; _tags.loading = !!names; }
+
+function _presentOnHub(chain) {
+  if (!chain.some((m) => String(m).startsWith('ollama:'))) return chain;
+  if (!_tags.names || Date.now() - _tags.at > TAGS_TTL_MS) _refreshTags();
+  if (!_tags.names) return chain;
+  let pinned = {};
+  try { pinned = JSON.parse(_setting('model_hosts') || '{}') || {}; } catch {}
+  const { chain: out, dropped } = presentChain(chain, _tags.names, [_setting('voice_world_model'), _setting('voice_student_model')], pinned);
+  if (dropped.length) {
+    const sig = `${chain.join(',')}>${out.join(',')}`;
+    if (!_warned.has(sig)) {
+      _warned.add(sig);
+      console.warn(`[llm-fallback] the voice backup chain names ${dropped.join(', ')}, not on this hub: using ${out.join(', ') || 'nothing local'} (fix the setting ai_fallback_chain_voice)`);
+    }
+  }
+  return out.length ? out : chain;
+}
+
+// What a failed chain means, in plain words for Memory > Reports: "The backup voice model
+// (gemma4:e2b) timed out after 75 s", not "every model failed" for a chain of one.
+const REASON_WORDS = {
+  timeout: 'timed out', network: 'could not be reached', 'rate-limit': 'was rate limited',
+  'model-unknown': 'is not on this computer', 'payment-required': 'needs a paid plan', 'empty-stream': 'gave an empty answer',
+  auth: 'refused the sign in', 'bad-request': 'refused the request', 'content-policy': 'refused the request',
+  'missing-key': 'has no key', 'user-cancel': 'was cancelled',
+};
+export function failureWords(attempts = [], callerClass = 'voice') {
+  const role = callerClass === 'background' ? 'background model' : 'backup voice model';
+  const how = (a) => {
+    const w = REASON_WORDS[a.reason] || (/^http-5/.test(a.reason || '') ? 'had a server error' : 'failed');
+    const secs = Number.isFinite(a.ms) ? Math.round(a.ms / 1000) : null;
+    return `${w}${a.reason === 'timeout' && secs != null ? ` after ${secs} s` : ''}`;
+  };
+  if (!attempts.length) return { what: `The ${role} did not answer`, detail: '' };
+  if (attempts.length === 1) {
+    const a = attempts[0];
+    return { what: `The ${role} (${_bare(a.model)}) ${how(a)}`, detail: a.error || '' };
+  }
+  return { what: `All ${attempts.length} ${role}s failed`, detail: attempts.map((a) => `${_bare(a.model)} ${how(a)}`).join('; ') };
 }
 
 /**
@@ -365,8 +460,8 @@ export async function askAIWithFallback(prompt, opts = {}) {
   // error path runs (router's "I didn't catch that — could you try again?" branch).
   const finalErr = lastErr || new Error('All backends failed');
   finalErr.attempts = attempts;
-  // Memory > Reports (fault-reports.js): every model failed. A turn the caller cut is not a fault.
-  if (finalErr.name !== 'AbortError') noteFault('models', `every model failed (${caller})`, finalErr.message);
+  // Memory > Reports (fault-reports.js), in plain words. A turn the caller cut is not a fault.
+  if (finalErr.name !== 'AbortError') { const f = failureWords(attempts, callerClass); noteFault('models', f.what, f.detail || finalErr.message); }
   if (outMeta && typeof outMeta === 'object') outMeta.attempts = attempts;
   throw finalErr;
 }
@@ -402,6 +497,7 @@ export async function* askAIStreamWithFallback(prompt, opts = {}) {
     : readChain(callerClass);
 
   let lastErr = null;
+  const attempts = [];   // failed attempts, for the plain words of a fault report
 
   for (let i = 0; i < chain.length; i++) {
     const model = chain[i];
@@ -517,6 +613,7 @@ export async function* askAIStreamWithFallback(prompt, opts = {}) {
             const { retriable, reason } = classifyError(err, externalSignal);
             logAttempt(caller, model, i + 1, reason, false, ms);
             recordFailure(model);
+            attempts.push({ model, ms, reason, error: (err.message || String(err)).slice(0, 200) });
             lastErr = err;
             if (!retriable) throw err;
             // break inner while to advance outer for-loop
@@ -536,6 +633,7 @@ export async function* askAIStreamWithFallback(prompt, opts = {}) {
           const ms = Date.now() - t0;
           logAttempt(caller, model, i + 1, 'empty-stream', false, ms);
           recordFailure(model);
+          attempts.push({ model, ms, reason: 'empty-stream' });
           lastErr = new Error(`${model} returned empty stream`);
           break;
         }
@@ -567,7 +665,7 @@ export async function* askAIStreamWithFallback(prompt, opts = {}) {
   }
 
   const finalErr = lastErr || new Error('All streaming backends failed');
-  if (finalErr.name !== 'AbortError') noteFault('models', `every model failed (${caller})`, finalErr.message);
+  if (finalErr.name !== 'AbortError') { const f = failureWords(attempts, callerClass); noteFault('models', f.what, f.detail || finalErr.message); }
   throw finalErr;
 }
 

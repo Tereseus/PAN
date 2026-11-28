@@ -15,6 +15,7 @@ import { benchContext } from '../bench-context.js';
 import { recordTiming, turnTimings, startSteps, step, stepsSoFar, endSteps, speechGaps } from '../voice-timing.js';
 import { keepTurnAudio } from '../turn-audio.js';
 import { turnParts, answeredBy } from '../turn-parts.js';
+import { buildDiagnostics } from '../diagnostics.js';
 import { setPhoneTimeZone } from '../intuition/time.js';
 import { followUpOf, historyLines } from '../intuition/conversation.js';
 import { plainLook, spokenLook } from '../camera-ask.js';
@@ -35,7 +36,7 @@ import { createScreenControl } from '../screen-control.js';
 import { turnSlots } from '../turn-slots.js';
 import { callsOwnName } from '../pan-name.js';
 import { faultReports, dropFault } from '../fault-reports.js';
-import { dividendOn, setDividendOn, dividendQuestions } from '../dividend.js';
+import dividendRouter from './dividend.js';
 import { projectNotes, writeProjectNotes, setProjectNotes } from '../projects.js';
 
 const execFilePromise = promisify(execFile);
@@ -1256,8 +1257,30 @@ router.get('/reports', (req, res) => {
   try { res.json({ ok: true, sending: 'not_decided', reports: faultReports(req.query.limit) }); }
   catch (e) { res.status(500).json({ ok: false, error: e.message }); }
 });
+// Settings > Send a report in the app (his-reports.js, Nov 28): { text, source: 'app', app_version,
+// device } -> { ok, id }. Kept as kind 'app' with the last turns from that device; a diagnosis by
+// his own Claude follows in the background and shows on the row when it is ready.
+router.post('/reports', async (req, res) => {
+  try {
+    const text = String(req.body?.text || '').trim();
+    if (!text) return res.status(400).json({ ok: false, error: 'text is empty' });
+    const { appReport } = await import('../his-reports.js');
+    const device = String(req.body?.device || req.headers['x-device-name'] || req.headers['x-device-id'] || '').slice(0, 80) || null;
+    const id = appReport({ text: text.slice(0, 4000), appVersion: req.body?.app_version || null, device });
+    if (!id) return res.status(500).json({ ok: false, error: 'not kept' });
+    res.json({ ok: true, id });
+  } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
+});
 router.delete('/reports/:id', (req, res) => {
   try { dropFault(req.params.id); res.json({ ok: true }); }
+  catch (e) { res.status(500).json({ ok: false, error: e.message }); }
+});
+// Settings > Diagnostics: the hub's health in plain terms (diagnostics.js). Owner only: not on
+// people.js PERSON_ALLOW, and a person's device is refused here too. This router is mounted before
+// server.js's older /api/v1/diagnostics (pid and uptime), so this one answers.
+router.get('/diagnostics', async (req, res) => {
+  if (req.user?.person) return res.status(403).json({ ok: false, error: 'Owner only' });
+  try { res.json(await buildDiagnostics()); }
   catch (e) { res.status(500).json({ ok: false, error: e.message }); }
 });
 // Project notes (projects.js, task 1097). Owner only: not on people.js PERSON_ALLOW.
@@ -1278,16 +1301,8 @@ router.put('/projects', async (req, res) => {
     res.json({ ok: true, projects: n.projects.map((p) => p.name), questions: n.qv?.length || 0 });
   } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
 });
-router.get('/dividend', (req, res) => {
-  try { res.json({ ok: true, on: dividendOn(), questions: dividendQuestions(req.query.limit) }); }
-  catch (e) { res.status(500).json({ ok: false, error: e.message }); }
-});
-router.put('/dividend', (req, res) => {
-  try {
-    if (typeof req.body?.on !== 'boolean') return res.status(400).json({ ok: false, error: 'on must be true or false' });
-    res.json({ ok: true, on: setDividendOn(req.body.on) });
-  } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
-});
+// Data Dividend: questions, the two yeses, the ledger (routes/dividend.js, dividend.js).
+router.use('/dividend', dividendRouter);
 router.post('/slack/reply', async (req, res) => {
   try {
     const { channelId, text } = req.body || {};
@@ -2610,6 +2625,13 @@ router.post('/query/stream', async (req, res) => {
             if (spoken && !spoken.startsWith('[') && !['ambient', 'cancelled'].includes(event.result?.intent)) noteSaid(tailKey, spoken);
           }
           if (!bench && !person && !forget) recordVoiceTurn(req, { text, result: event.result, deviceId, turnId, sensors: parsedSensors });
+          // The turn for his next report, and a complaint filed when this line is one (his-reports.js).
+          // After the reply has gone out; the diagnosis runs later in the background.
+          if (!bench && !person && !forget && !voiceTestDevice(realId)) {
+            const sincePan = Number.isFinite(req.body.since_pan_ms) ? req.body.since_pan_ms : null;
+            import('../his-reports.js').then(({ afterTurn }) => afterTurn({ text, result: event.result, deviceId: realId, sincePanMs: sincePan }))
+              .catch(() => {});
+          }
           // A call opened or answered by voice: this is the device that carries its sound.
           if (!bench && event.result?.intent === 'talk' && (event.result?.talk_with || event.result?.talk_room)) {
             try { setCallDevice(person ? Number(person.id) : 1, callDev(req)); } catch {}

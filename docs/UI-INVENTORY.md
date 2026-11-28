@@ -38,7 +38,7 @@ How to read it:
 | 8 | Empty talk text ("ΠAN is listening." / "ΠAN is muted.") | Explains the screen before anything is said | ui/home/HomeScreen.kt:196 to 202 | Everyone | yes | **regular**: good first run hint |
 | 9 | The talk: his lines right, ΠAN's left, time under each | The conversation with ΠAN | ui/home/HomeScreen.kt:211 to 221, :292 to 344 | Everyone | yes | **regular**: the heart of Home |
 | 10 | Seconds waited under each ΠAN line ("· 1.2 s") | How long until the first word | ui/home/HomeScreen.kt:342 | Everyone | yes | **developer**: a speed number, not useful to most people |
-| 11 | Tap a ΠAN line: where the time went and which model answered | Reply breakdown (0.5.70+, hub parts): first word and finish from when he stopped; Your phone, Hub, Model (by name), Why, Speaking pauses; ΠAN's read. Older lines: hearing, model start, network, "Answered by the bigger model" | ui/home/HomeScreen.kt:345 to 363, :383 to 413 | Everyone | yes | **developer**: model and timing detail is for tuning |
+| 11 | Tap a ΠAN line: where the time went and which model answered | Reply breakdown, each row named by where it ran (0.5.71): "You waited X after you stopped. The whole reply took Y"; Phone (hearing you stop, sending your words, the way back); Hub (hearing you again, checks); the model row by the hub's `model_tier_label` ("Hub: Gemma, tuned", "Cloud: Claude"), else Hub or Cloud worked out from the model id, with time to start talking and in all; Speaking pauses; Why; ΠAN's read. Older lines: the same plain words. No "first word" wording anywhere | ui/home/HomeScreen.kt:325, :354 to 371, ui/home/ReplyParts.kt | Everyone, Developer options on | yes | **developer**: model and timing detail is for tuning |
 | 12 | Tap a line in another script: word by word reading | Sound, writing and meaning of each word | ui/home/HomeScreen.kt:348 to 359 | Everyone, on such lines | yes | **regular**: real help when interpreting Japanese |
 | 13 | Latin letters under a foreign line (romaji) | How to say it | ui/home/HomeScreen.kt:334 | Everyone, on such lines | yes | **regular**: same reason as the word by word view |
 | 14 | "Why ΠAN stayed out" note (small slanted line) | Says why ΠAN did not answer a line | ui/home/HomeScreen.kt:296 | Everyone | yes | **regular**: explains silence, builds trust; reword for strangers |
@@ -96,12 +96,19 @@ All of it comes from the hub (`docs/PEOPLE-PLAN.md`); the app only shows it.
 | 6 | Memory card with picture and delete icon | One kept thing; delete asks first | ui/memory/MemoryScreen.kt:221, :299 to 330 | Everyone | yes | **regular**: forgetting one thing is a right |
 | 7 | Delete this day / Delete everything found | Forgets a whole day or a whole search | ui/memory/MemoryScreen.kt:234 to 242 | Everyone | yes | **regular**: with the confirm below |
 | 8 | Delete confirm (Delete / Keep, fingerprint again) | "This cannot be undone"; also clears the talk on Home | ui/memory/MemoryScreen.kt:267 to 296 | Everyone | yes | **regular**: right safety step |
+| 9 | Memory > Reports: one card per report (0.5.71) | `GET /api/v1/reports`. Title by kind: "You reported", "You said something was wrong", "Sent from the app", "The hub noticed"; his words; the hub's diagnosis (with which model worked it out) or "Looking into it"; app version and Craft; "Show the turns" opens each turn (You, ΠAN, Hub or Cloud and model, seconds, why); a delete icon. Older rows without these fields stay one line each in plainer words ("No model could answer, for the router"), and a tap shows them as plain lines, not JSON. This phone's last crash on top | ui/memory/ReportCards.kt:126, :204, :244 | Everyone | yes, cards need the Nov 28 hub | **regular**: he sees what he reported and what the hub found |
+| 10 | Memory > Data Dividend: "What you are owed" card | Totals from `GET /api/v1/dividend`: his 99 and the ΠAN Foundation's 1 per currency, "Owed, not paid: no money has moved"; test answers apart (Dev) | ui/memory/DividendReview.kt:155 | Owner | not run: app not built, hub not copied (Nov 28) | **regular**: he sees what he earned |
+| 11 | Memory > Data Dividend: one card per buyer question | The question, buyer, pay and the split, when the offer ends, the step, "What of your data it would read / it used" (the exact lines), the draft answer and "Exactly what would leave" (the JSON) | ui/memory/DividendReview.kt:232 to 290 | Owner | not run (Nov 28) | **regular**: the whole point of the review |
+| 12 | Yes, run it on my hub / No | First yes: runs on the hub's own model (`POST .../questions/:id/run`) | ui/memory/DividendReview.kt:271 | Owner | not run (Nov 28) | **regular** |
+| 13 | Yes, send it / No / Edit the answer | Second yes: scrubbed, then ready or posted (`.../send`); edit (`PUT .../answer`); no (`.../no`) | ui/memory/DividendReview.kt:277 to 280, :196 | Owner | not run (Nov 28) | **regular** |
+| 14 | Add a test question | A made up question, marked test; its answer never leaves | ui/memory/DividendReview.kt:187, :295 | Owner, Dev | not run (Nov 28) | **developer** |
+| 15 | "Can't reach your hub" with Try again | When the hub does not answer | ui/memory/DividendReview.kt:144 | Owner | not run (Nov 28) | **regular** |
 
 ## App: Settings (the list)
 
 | # | Item | What it does | Where in code | Shown to | Works today? | My suggestion |
 |---|---|---|---|---|---|---|
-| 1 | Five rows: This device, Voice and sounds, Accessories, Privacy, Updates and about | Each opens its page; Back returns to the list | ui/settings/SettingsScreen.kt:37 to 43, :138 to 151 | Everyone | yes | **regular**: short list is right |
+| 1 | Rows: How to use ΠAN, This device, Voice and sounds, Accessories, Privacy, Diagnostics (0.5.71), Updates and about | Each opens its page; Back returns to the list | ui/settings/SettingsScreen.kt:36 to 44 | Everyone | yes | **regular**: short list is right |
 | 2 | Version line ("ΠAN 0.5.56") | Shows the version | ui/settings/SettingsScreen.kt:152 | Everyone | yes | **regular**: support needs it |
 
 ## App: Settings > This device
@@ -152,6 +159,25 @@ All of it comes from the hub (`docs/PEOPLE-PLAN.md`); the app only shows it.
 | 5 | Sensor switch per sensor (this phone's mic switch is Mute) | Turns a sensor on or off for that device (`GET/PUT /api/sensors/devices/:id`) | ui/main/MainScreen.kt:95 to 139 | Everyone | yes | **regular**: "what may ΠAN use" is a person's call |
 | 6 | Locked sensor with the reason | A sensor the organization locked | ui/main/MainScreen.kt:119 to 125 | Everyone | yes | **regular**: honest about who decided |
 | 7 | Tap a sensor: "When X captures, also attach" checkboxes | Which other sensors' data go with a capture | ui/main/MainScreen.kt:142 to 180 | Everyone | not sure: no reader checked | **developer**: wiring that nobody outside can judge |
+| 8 | Data Dividend switch | `PUT /api/v1/dividend {on}`; off by default. When the hub does not answer it shows "Can't reach your hub" with Try again instead of vanishing (Nov 28) | ui/settings/DividendSwitch.kt:29, :46 | Owner | yes (the unreachable row not run, Nov 28) | **regular**: opt in is the person's call |
+
+## App: Settings > Diagnostics (0.5.71)
+
+Reads `GET /api/v1/diagnostics` when opened. Any section the hub does not send is left out; fields the
+app does not know show under "Also from the hub", so an older hub still shows what it has.
+
+| # | Item | What it does | Where in code | Shown to | Works today? | My suggestion |
+|---|---|---|---|---|---|---|
+| 1 | "Read at" time and Refresh | Reads the hub again; says plainly when the hub cannot be reached, is too old (404), or gave an error | ui/settings/Diagnostics.kt:126 to 155 | Everyone | yes | **regular**: one place to see how ΠAN is doing |
+| 2 | Hub | Craft id and code, live since, up for, disk free, the app the hub offers next to this phone's | ui/settings/Diagnostics.kt:174 to 190 | Everyone | needs the Nov 28 hub for most of it | **regular** |
+| 3 | Models loaded now | Each loaded model, its size and until when; which model talks, backup, bigger questions, smart model | ui/settings/Diagnostics.kt:195 to 206 | Everyone | needs the Nov 28 hub | **developer**: model names mean little to most |
+| 4 | Speed today | Per device: "Answers start in X s, finish in Y s, slowest Z s (slowest part: ...)", turns today, 9 in 10 within | ui/settings/Diagnostics.kt:209 to 217 | Everyone | needs the Nov 28 hub | **regular**: speed is what a person feels |
+| 5 | Steps over their time today | Each step, how many times, the worst | ui/settings/Diagnostics.kt:220 to 224 | Everyone | needs the Nov 28 hub | **developer** |
+| 6 | Voice ID | Per device: lines of his voice, ready or still learning | ui/settings/Diagnostics.kt:227 to 233 | Everyone | needs the Nov 28 hub | **regular** |
+| 7 | Your saved voice turns | Kept today, in all, size | ui/settings/Diagnostics.kt:236 to 240 | Everyone | needs the Nov 28 hub | **regular**: his own recordings |
+| 8 | Errors in the last hour | Count and up to ten recent errors with their time | ui/settings/Diagnostics.kt:243 to 250 | Everyone | needs the Nov 28 hub | **developer** |
+| 9 | Open reports | How many, and where to see them (Memory, Reports) | ui/settings/Diagnostics.kt:253 to 257 | Everyone | needs the Nov 28 hub | **regular** |
+| 10 | Also from the hub | Any other field, shown as it came | ui/settings/Diagnostics.kt:260 to 272 | Everyone | yes | **developer** |
 
 ## App: Settings > Updates and about
 
@@ -160,7 +186,8 @@ All of it comes from the hub (`docs/PEOPLE-PLAN.md`); the app only shows it.
 | 1 | Version and build number | "Version 0.5.56 (185)" | ui/settings/SettingsScreen.kt:486 to 491 | Everyone | yes | **regular**: support needs it |
 | 2 | Check for updates, progress bar, MB count | Pulls the newest app from the hub now; Android asks to install | ui/settings/SettingsScreen.kt:492 to 510, ui/settings/SettingsViewModel.kt:414 | Everyone | yes | **regular**: ΠAN already checks by itself; button is a backup |
 | 3 | Credits and licences (tap to open) | Projects ΠAN is built on, with licences | ui/settings/Credits.kt:68 to 100 | Everyone | yes | **regular**: licences must be shown |
-| 4 | Send a report (dialog shows the text first; Send / Cancel) | Share sheet with version, phone, voice speed, last crash; nothing said | ui/settings/SettingsScreen.kt:519 to 540, ui/settings/PanReport.kt | Everyone | yes | **regular**: how strangers report trouble |
+| 4 | Send a report: "What went wrong?" box and Send (0.5.71) | Posts `{ text, source: 'app', app_version, device }` to his own hub (`POST /api/v1/reports`). Sent: "Sent to your hub. It will look at your last few turns." Not sent: says why (hub not reached, hub too old, or the hub's error). The answer shows later in Memory > Reports | ui/settings/SettingsScreen.kt:533, ui/settings/SendReport.kt:37 | Everyone | yes, needs the Nov 28 hub | **regular**: how a person reports trouble |
+| 4a | Share the phone's details instead (dialog shows the text first; Share / Cancel) | The older report: share sheet with version, phone, voice speed, last crash; nothing said | ui/settings/SendReport.kt:81, ui/settings/PanReport.kt | Everyone | yes | **regular**: for reporting to someone outside the hub |
 | 5 | Developer options switch | Saves `developer` in `pan_ui`; read only by Settings itself (SettingsScreen.kt:85) | ui/settings/SettingsScreen.kt:541 to 546 | Everyone | yes | **developer**: hide it, for example seven taps on the version |
 | 6 | Hub button | Opens the Hub screens | ui/settings/SettingsScreen.kt:547 to 551 | Dev | yes | **developer**: tools for building ΠAN |
 | 7 | Stop ΠAN Service / Force Restart | Stops the foreground service; or stops it, kills the app and starts it fresh | ui/settings/SettingsScreen.kt:555 to 575, ui/settings/SettingsViewModel.kt:482 to 513 | Dev | yes | **developer**: a stopped service looks broken to a buyer |
@@ -269,7 +296,7 @@ These are saved or read in code but have no switch on any screen today.
 | `blackoutAllowed` (organization policy) | ui/settings/SettingsViewModel.kt:152, :214 | nobody | **delete** or build the blackout switch |
 | VPN consent launcher (`vpnLauncher`) | ui/settings/SettingsScreen.kt:96 to 102 | never launched | **delete** |
 | `SettingDropdown` helper | ui/settings/SettingsScreen.kt:584 | never used | **delete** |
-| Data dividend row | ui/settings/SettingsScreen.kt:481 (a comment) | not built | waits on the owner |
+| Data dividend row | built: ui/settings/DividendSwitch.kt (Settings > Privacy, owner only); questions and ledger in ui/memory/DividendReview.kt | yes | see Settings > Privacy row 8 and Memory rows 10 to 15 |
 
 ## Broken or wrong today (short list)
 

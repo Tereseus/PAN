@@ -39,6 +39,7 @@ add a feature, add its line here too.
 - **Never paired: Home says so**, "Scan the code": Syrinx: "What a stranger's phone would have hit" > "Never paired: Home says so"
 - **Memory tab behind fingerprint, PIN with no fingerprint** (`PinRule`): Syrinx: "App 0.5.1: three tabs"; "App 0.5.41" > "Memory opens with a PIN"
 - **Forgetting in Memory also clears the talk on Home**: Phone app
+- **Memory > Data Dividend: buyer questions, the two yeses, the 99/1 ledger** (Nov 28): "Data Dividend: a buyer's question runs on the hub"
 - **Settings as pages, Developer options, Stop / Force Restart**: Syrinx: "A child's messages, and Settings as pages"; "App 0.5.0 (versionCode 129"
 - **Sound Effects and Vibration switches**: Syrinx: "App 0.5.0 (versionCode 129" (4)
 - **Sounds: only mute makes one** (Tone.kt; app 0.5.56, Nov 26): Phone app
@@ -55,6 +56,7 @@ add a feature, add its line here too.
 - **A person's words stay out of the owner's log**: Syrinx: "What a stranger's phone would have hit" > "A person's words stay out"
 - **Hub screens in the app** (Services, Intuition, Models tab, Machines): Syrinx: "Hub, the app's own screens", "Hub dashboard, fewer tabs"; "Voice picks and the smartness test" > "Machines"
 - **Send a report, last crash, voice timing, voice speed**: Phone voice: "Voice timing, voice speed, a Models tab and Send a report"
+- **Reply parts named Phone, Hub, Cloud; Send a report to the hub; report cards; Diagnostics screen** (app 0.5.71): "App 0.5.71: Phone, Hub, Cloud, reports to the hub, Diagnostics"
 - **Claude Code approvals as notifications** (Allow / Deny): "Claude Code approvals (permission prompts on the phone)"
 - **Notes on the phone**: Slack replies, alerts, spoken notes, call rings: Phone app; hub side "Notes for a device"
 - **Stop a ringing timer or alarm by voice** (`Ringing.kt`): Hub voice path
@@ -177,6 +179,7 @@ add a feature, add its line here too.
 - **Voice lookup tools** (weather, currency, crypto, news, world clock, arithmetic, live vs not): "Voice lookup tools"
 - **Money, coins, dates, units, any town's time worked out by code**: Hub voice path
 - **"What time is it in New York" said by code, no model** (`plainClockAnswer`, tools.js, Nov 28): only a line that is nothing but the time question for one place. Through the bigger hub model it took 6.8 s to first words; now about the hearing time
+- **The hub model reads only the last few lines of talk** (`hubHistory`, router.js, Nov 28): it reads about 165 words a second on the hub processor (113 tokens in 0.66 s, 853 in 5.2 s), and the talk could be up to 2,000 tokens, so a simple question waited 6.8 s. Now the last 6 lines, at most 220 tokens; a question about this talk (ABOUT_TALK, LOST) still gets all of it
 - **World questions to the bigger model** (`asksTheWorld`): Syrinx: "Questions about the world go to the bigger model"
 - **World questions looked up through the hub's own browser** (`web-lookup.js`): Hub voice path
 - **A follow up on a world question goes the same road**: Hub voice path
@@ -235,6 +238,8 @@ add a feature, add its line here too.
 - **Mid-turn text and the Stop hooks**: Hub platform > "Claude Code hooks shipped in the repo"
 - **Session recap backfill, recap as a plain list**: "Craft main-thread stalls" > "Recap watermark", "Recap text is a plain list"
 - **Incognito; Don't remember mode**: "Incognito Sessions"; "Listening modes"
+- **Voice notes and reports, complaints filed by themselves, the diagnosis, `POST /api/v1/reports`; no made up saves**: "His notes and reports by voice and from the app"
+- **Voice backup chain only names models the hub has; plain fault words**: "His notes and reports by voice and from the app" (5)
 - **Personal sync and replication, backups**: "Personal Sync & Replication"; Hub platform > "Hub odds and ends"
 
 ### Intuition and presence
@@ -3189,6 +3194,122 @@ the Nov 26 code.
   with a built in example under Developer options (a carmaker asking what the person wants in a car, made up data; app 0.5.64 / 193 also writes Data Dividend with a capital D); nothing runs or leaves. All four routes owner
   only. Checked on dev 7781: both lists, a refused `on`, on and off.
 
+- **His notes and reports by voice and from the app (hub, Nov 28; `service/src/his-reports.js`,
+  `fault-reports.js`, `router.js` routeStream, `routes/api.js`, `llm-fallback.js`).** Found that day:
+  "Hey Pan, make a note that ..." and "send report that pan is slow" got "Done. I've noted that."
+  from the voice model and no code kept anything. (1) **Voice notes and reports** (`saveIntent`,
+  `voiceSave`; path `his_save`): "make / take a note (that) X", "note that X", "remember that X"
+  (not a question, not "remember that time ...") keep X as a note in `memory_items` (item_type
+  `note`, where notes always went; the voice's memory facts read them) and say "Noted: X."; "send /
+  make / file a report (that) X", "report that X" keep X in `fault_reports` as kind `his_report`
+  with the last 5 turns on that device and say "Saved a report: X.". "Make a note of that" takes the
+  words before it in the same line (the phone joins lines), else the talk's last line, else asks.
+  Not while interpreting, in the dictation window, for another voice, or with others in the talk
+  unless he named ΠAN. Bench turns keep nothing; Don't remember says so. A failed save says it failed.
+  (2) **No made up saves** (`asksForAction`, `claimsAction`, `honestReply`): when his line asks for
+  something kept or set later that no code did (a reminder, a list) the model's reply is held whole,
+  and one that claims it ("I'll remind you", "Noted", "Added it to your list") is replaced with an
+  honest line ("I can't set reminders yet, so nothing was saved."). Timers and alarms are the
+  device's own and are not checked. (3) **Complaints become reports** (`complaintOf`,
+  `complaintTurn`, `afterTurn`, called by `/query/stream` after the reply went out): "that's
+  wrong", "you didn't answer", "that took forever", "you suck", "it keeps thinking I'm talking to
+  Claude", "that didn't work" and the like, a line of 25 words or less, ΠAN spoke on that device in
+  the last 2 minutes, and no rule said the line was not his to ΠAN (dictating, another voice, said
+  to someone, music). Talk about other things ("the bus took forever", "my brother said that's
+  wrong") does not count. Kind `complaint`, the 5 turns before it; one per 3 minutes, more in that
+  time are merged into it (words joined with " / ", counted up). (4) **The diagnosis**: every
+  report (voice, complaint, app) is read in the background by his own Claude (the smart model when it
+  is Claude, else Claude itself, through his login; never an outside API), with the prompt
+  anonymized first (`diagnosisPrompt`), and the answer (what went wrong, the likely cause in ΠAN's
+  terms, a fix) is kept on the row with the model's name. The turns come from an in-memory ring per
+  device (he said, ΠAN said, path, model, total ms, quiet reason); after a Craft swap from the turn
+  book. **`POST /api/v1/reports`** `{ text, source: 'app', app_version, device }` -> `{ ok, id }`
+  (owner only, like the GET): kind `app`, the device's last turns, then the diagnosis. **`GET
+  /api/v1/reports`** rows keep every old field and add `kind` (`fault`, `his_report`, `complaint`,
+  `app`), `his_words`, `turns` [{at, he_said, pan_said, path, model, total_ms, reason}], `diagnosis`,
+  `diagnosis_model`, `diagnosis_at`, `craft`, `commit`, `app_version`, `device`. A report's
+  `version` is now the build: the commit (read from the repo's `.git`, or `PAN_COMMIT`), else
+  "Craft N", else package.json's. ΠAN's own faults and his reports are each kept to 200. (5)
+  **The voice backup chain names only models the hub has** (`presentChain`, `readChain`): a local
+  model in `ai_fallback_chain_voice` that the hub's Ollama does not list (tags read in the
+  background, kept 5 min; a model pinned in `model_hosts` counts) is swapped for the hub's voice
+  picks (`voice_world_model`, then the reader's `voice_student_model`) where Ollama has them, logged
+  once. A failed chain is reported in plain words: "The backup voice model (gemma4:e2b) timed out
+  after 75 s", "All 2 backup voice models failed" with each in the detail. Tests:
+  `__tests__/his-reports.test.js` (15), `__tests__/voice-saves.test.js` (6).
+
+- **Data Dividend: a buyer's question runs on the hub, his two yeses, the 99/1 ledger (Nov 28;
+  tasks 1093, 1095; not on the hub yet, app not built).** Replaces the walk through example. The
+  hub: `service/src/dividend.js` (the steps and the why in its header), routes in
+  `service/src/routes/dividend.js`, mounted by `routes/api.js` at `/api/v1/dividend`.
+  (1) **A question in**: `POST /api/v1/dividend/questions` `{question, pay (per answer), currency,
+  expires_at, reads: [1 to 8 topic words], days (1 to 365, default 90), ref}`. Refused while Data
+  Dividend is off (409). Only a buyer signing with a key from setting `dividend_buyer_keys`
+  (headers `x-pan-buyer`, `x-pan-buyer-ts`, `x-pan-buyer-sig` = hex HMAC-SHA256 of
+  `<ts>.<canonical body>`; 5 minutes, each signature once; the buyer's name comes from the key) or
+  the owner may add one; the owner's are always marked test ("Add a test question" under
+  Developer options). It stores, in `dividend_questions`, exactly which of his lines it may read:
+  his own spoken lines (`RouterCommand`, his memory, not test turns, not sensitivity 2 or 3) that
+  hold a topic word, at most 30. (2) **First yes, the run**: `POST .../questions/:id/run {yes:true}`
+  runs on the hub's own Ollama (127.0.0.1:11434, never another machine, never a cloud model) with
+  setting `dividend_model`, else the hub model `voice_world_model`; no `ollama:` model means it
+  does not run. One at a time. The draft is kept with the ids it read. (3) **His review** in Memory >
+  Data Dividend (`ui/memory/DividendReview.kt`): each question with the buyer, the pay and his
+  99 / the project's 1, when the offer ends, "What of your data it would read / it used" (the exact
+  lines), the draft answer and the exact JSON that would leave (`{question_ref, answer}`, nothing
+  else); Yes, run it on my hub / No; then Yes, send it / No / Edit the answer
+  (`PUT .../questions/:id/answer`). (4) **Second yes, the send**: `POST .../questions/:id/send
+  {yes:true}` scrubs the answer (`anonymize.js` with the export options, `anonymizer.js` names, the
+  owner's `display_name`, people and places from `memory_things`, zone names, runs of 6+ digits).
+  If the scrub took anything out, the cleaned answer goes back to him to read again and nothing is
+  ready. Then: a test question stays on the hub (`test_kept`), whatever the address; otherwise, with
+  setting `dividend_buyer_endpoint` empty (the default) it is `ready_to_send` and nothing leaves; with
+  an address set it is posted there (`sent`). `POST .../questions/:id/no` says no. An offer past its
+  `expires_at` becomes `expired`. (5) **Ledger**: table `dividend_ledger`, one row per sent answer:
+  amount, 99% his, 1% to the project, status `owed_not_paid`, `paid` 0. Numbers only: nothing pays,
+  moves or holds money. Test answers get `test_not_owed` and are counted apart. `GET /api/v1/dividend`
+  -> `{on, endpoint_set, questions, totals}`; `GET /api/v1/dividend/ledger`; `PUT /api/v1/dividend
+  {on}` and/or `{buyer_endpoint}`. Memory > Data Dividend shows the totals ("Owed, not paid"). Settings
+  > Privacy > Data Dividend now says "Can't reach your hub" with Try again when the hub does not
+  answer, instead of vanishing. All routes owner only except adding a question; a person's device is
+  refused. Test: `service/src/__tests__/dividend.test.js` (15 checks: off by default, who may add,
+  signatures, which lines a run reads, the local model only, the scrub, no address means nothing
+  leaves, the posted JSON, the 99/1 rows). **Not built**: the real buyer side (a market, buyer sign
+  up and keys handed out; in auth token mode `apiAuth` in server.js still wants a login before a
+  buyer reaches the route), payments of any kind, the Foundation's wallet. The old
+  `GET /api/v1/export/anonymized` (all events, anonymized) is not part of this and no screen uses it.
+
+- **App 0.5.71: Phone, Hub, Cloud, reports to the hub, Diagnostics (versionCode 200, Nov 28; not
+  installed or published yet).** The owner, testing on his phone: the tap view said "first word
+  after", Send a report reached nothing, Diagnostics had no screen, and Reports showed a raw "every
+  model failed". Built against the hub contracts other threads were adding the same day; every new
+  field is optional, so an older hub still works. (1) **Tapped reply** (`ui/home/ReplyParts.kt`,
+  Developer options): rows named by where they ran: "You waited X after you stopped. The whole reply
+  took Y", Phone (hearing you stop, sending your words, the way back), Hub (hearing you again,
+  checks), the model row by the hub's `model_tier_label` (`parts.tier` / `parts.model_tier_label`,
+  also read at the top level), else "Hub:" or "Cloud:" worked out from the model id (`ollama:`,
+  `reader:` = Hub; `anthropic:`, `sdk:`, `cli:`, `openrouter`, `cerebras`, `gemini`, any Claude name
+  = Cloud), Speaking pauses, Why, ΠAN's read. Older lines get the same plain words. No "first word"
+  wording is left in the app's text. (2) **Settings > Updates and about > Send a report**
+  (`ui/settings/SendReport.kt`): a "What went wrong?" box and Send, `POST /api/v1/reports`
+  `{ text, source: 'app', app_version, device }` (device = the `X-Device-Id` value) through the
+  app's hub client (`hubJson`). Says "Sent to your hub. It will look at your last few turns." or
+  plainly why not (not reached, hub too old on 404, the hub's error code). The older share sheet with
+  the phone's details stays as "Share the phone's details instead". (3) **Memory > Reports**
+  (`ui/memory/ReportCards.kt`, moved out of MemoryParts.kt): a row with `kind`, `his_words` or
+  `turns` is a card: title by kind (`his_report` "You reported", `complaint` "You said something was
+  wrong", `app` "Sent from the app", any other "The hub noticed"), his words, `diagnosis` (with
+  `diagnosis_model`) or "Looking into it", `app_version` and `craft`, and the turns behind "Show the
+  turns" (You, ΠAN, Hub or Cloud and model, seconds, why). Older rows stay one line each with plainer
+  words ("every model failed (router)" reads "No model could answer, for the router"); a tap shows
+  plain lines, not JSON. (4) **Settings > Diagnostics** (`ui/settings/Diagnostics.kt`, for everyone):
+  `GET /api/v1/diagnostics`, Refresh, sections Hub, Models loaded now, Speed today ("Answers start in
+  X s, finish in Y s, slowest Z s (slowest part: ...)"), Steps over their time today, Voice ID, Your
+  saved voice turns, Errors in the last hour, Open reports; a missing section is left out and unknown
+  fields show under "Also from the hub" (so the older endpoint's pid, uptime and memory still show).
+  Tests: `ReplyPartsTest`, `DiagTextTest`, `ReportSendTest`, `ReportTextTest` (app unit tests, all
+  pass with the rest: 160 run).
+
 - **Projects: where his projects stand, for the voice (hub Craft 113, Nov 27; task 1097;
   `service/src/projects.js`).** The smart model (his own login; `smart-model-pick.js`) writes the
   notes in the background (`startProjectsWatch` from steward.js: every 30 min, after 15 new lines from
@@ -3310,6 +3431,19 @@ the Nov 26 code.
   and hubs keep the older breakdown. Tests: `__tests__/turn-parts.test.js` (5, the three slow Pixel
   turns of Nov 28 among them); all 147 app unit tests pass; dev 7781: parts on every turn, the
   phone row recorded. A Japanese line's reading can overwrite its pauses (both rewrite the detail).
+  **Where each part ran (Nov 28, `turn-parts.js` tierOf / tierLabel / whereItRan; not live yet):**
+  the parts also carry `tier` ('phone', 'hub' or 'cloud') and `model_tier_label`, a short line such
+  as "Hub: Gemma, tuned", "Hub: Syrinx, the voice model" or "Cloud: Claude Haiku" (his names from
+  modelName, without the old "(on your computer)"). hub: ollama:, reader:, the translator and other
+  local models, and an Ollama tag with no prefix; cloud: anthropic:, sdk:, cli: (Codex, Antigravity),
+  openrouter:, gemini:, groq:, openai:, cerebras:, claude-* and any other outside one; phone: an id
+  starting phone: or a turn with path 'phone' / `on_phone`, the device answering on its own. A turn
+  said by code (`CODE_PATHS`: clock, project_list, navigate, look_source) is tier 'hub' with model
+  "No model: worked out by code" and label "Hub: no model, worked out by code", whatever model was
+  asked earlier in the turn (a ringing timer's yes or no); its model_id is left out. The navigation
+  fast path now notes its path ('navigate', router.js). `why` is always there now: the path's words
+  when it has them (the clock, a project list, directions, the voice model answered...), else by
+  where it ran. Tests: `__tests__/turn-parts.test.js` (9).
 
 - **Every step of a turn, in order (hub Craft 116, Nov 27; `voice-timing.js` startSteps / step /
   endSteps, marks in `routes/api.js` and `router.js`).** api.js starts a clock when the turn arrives;
@@ -4096,8 +4230,26 @@ the path says otherwise.
 
 ### Hub odds and ends (`server.js`)
 
-- **Diagnostics:** `GET /api/v1/diagnostics` (pid, uptime, Tailscale, for phone settings),
-  `GET /api/v1/processes`, `GET /api/v1/logs/summary`, `GET /api/v1/tailscale/peers`,
+- **Diagnostics (Nov 28; `diagnostics.js`, route in `routes/api.js`; not live yet):**
+  `GET /api/v1/diagnostics` is the hub's health in plain terms for Settings > Diagnostics on the
+  phone. Owner only (not on PERSON_ALLOW; a person's device gets 403). The api router is mounted
+  before server.js's older route (pid and uptime), so this one answers. JSON: `ok`;
+  `craft {id, commit, live_since}` (the Carrier's swap history, else git and the process start);
+  `app_feed {versionName, versionCode}` (the built APK's output-metadata.json); `uptime_s`;
+  `disk_free_gb` (the data folder's disk); `models_loaded [{name, size_gb, until}]` (the hub
+  Ollama's /api/ps, 400 ms, PAN_HUB_OLLAMA_URL or 127.0.0.1:11434); `voice_picks {voice, backup,
+  bigger, smart}` as "Hub: ..." / "Cloud: ..." lines, null when a role has nothing set;
+  `speed_today [{device, turns, first_words_p50_ms, first_words_p90_ms, whole_p50_ms, slowest_ms,
+  slowest_part}]` (today's real steps rows in voice-timing, bench rows and -bench devices left
+  out; slowest_part is the step name that took longest in the slowest turn);
+  `over_budget_today [{step, count, worst_ms, budget_ms}]` (step-budget.js checkSteps, turns
+  while a bench ran left out); `voice_id {devices: [{device, lines, ready}]}`; `turn_audio
+  {kept_today, total_files, total_gb}` (from turn-audio's index files, never a walk over the WAVs);
+  `errors_last_hour`, `recent_errors [{at, text}]` (the newest 10: console.error lines kept in
+  memory since this Craft started, 200 at most, 200 characters each); `reports_open` (fault
+  reports not sent). Each section runs side by side with a 700 ms limit; one that fails or is slow
+  is left out and the rest answer. Today's turns and the audio index are cached 20 s. Tests:
+  `__tests__/diagnostics.test.js` (10). Also `GET /api/v1/processes`, `GET /api/v1/logs/summary`, `GET /api/v1/tailscale/peers`,
   `GET /api/v1/ollama-url`, `GET /api/v1/mode`.
 - **Windows of the Tauri shell:** `POST /api/v1/windows/open|focus|close` (`server.js:6479-6506`).
 - **Backups:** `POST /api/v1/backup/create`, `GET /api/v1/backup/list` (beside

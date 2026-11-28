@@ -322,7 +322,7 @@ private fun TalkLine(line: ConversationEntity, developer: Boolean) {
     // Word by word: how each one sounds, how it is written, what it means. For everyone.
     val words = remember(line.detail) { wordByWord(detail) }
     // Where the time went and who answered: Developer options only.
-    val breakdown = remember(line.detail, developer) { if (developer && detail != null) replyBreakdown(detail) else emptyList() }
+    val breakdown = remember(line.detail, developer) { if (developer && detail != null) ReplyParts.fromDetail(detail) else emptyList() }
     var open by remember(line.id) { mutableStateOf(false) }
     Column(modifier = Modifier.fillMaxWidth(), horizontalAlignment = if (mine) Alignment.End else Alignment.Start) {
         Surface(
@@ -384,78 +384,6 @@ private fun wordByWord(d: org.json.JSONObject?): List<Triple<String, String, Str
         val meaning = w.optString("m") + if (from.isNotBlank()) (if (w.optString("m").isBlank()) from else " ($from)") else ""
         Triple(w.optString("r"), w.optString("s"), meaning)
     }
-}
-
-/**
- * A tapped reply in four parts (app 0.5.70, the owner Nov 28: "phone time, hub time, model time"):
- * your phone (deciding you stopped, sending the sound, the way back), the hub (hearing you again,
- * voice ID and its checks), the model (which one, first words, whole reply, and why when it was not
- * the voice model) and speaking (the pauses between pieces). Null when the line has no hub parts
- * (older lines, older hubs): those show the older breakdown.
- */
-internal fun replyParts(d: org.json.JSONObject): List<String>? {
-    val parts = d.optJSONObject("parts") ?: return null
-    fun ms(o: org.json.JSONObject?, key: String) = o?.let { if (it.has(key)) it.optLong(key, -1L).takeIf { v -> v >= 0 } else null }
-    val phone = d.optJSONObject("phone")
-    val out = mutableListOf<String>()
-    val stop = ms(phone, "stop_ms"); val up = ms(phone, "up_ms"); val back = ms(phone, "back_ms")
-    val first = ms(d, "first_ms"); val done = ms(d, "done_ms")
-    if (first != null) out += "First word " + secs((stop ?: 0L) + first) + " after you stopped" +
-        (done?.let { ", finished after " + secs((stop ?: 0L) + it) } ?: "")
-    val phoneBits = listOfNotNull(stop?.let { "hearing you stop " + secs(it) }, up?.let { "sending " + secs(it) }, back?.let { "back " + secs(it) })
-    if (phoneBits.isNotEmpty()) out += "Your phone " + secs((stop ?: 0L) + (up ?: 0L) + (back ?: 0L)) + " (" + phoneBits.joinToString(", ") + ")"
-    ms(parts, "hub_ms")?.let { hub ->
-        val bits = listOfNotNull(ms(parts, "hear_ms")?.let { "hearing you again " + secs(it) }, ms(parts, "checks_ms")?.let { "checks " + secs(it) })
-        out += "Hub " + secs(hub) + if (bits.isNotEmpty()) " (" + bits.joinToString(", ") + ")" else ""
-    }
-    val modelFirst = ms(parts, "model_first_ms"); val modelWhole = ms(parts, "model_whole_ms")
-    if (modelFirst != null || modelWhole != null) {
-        val name = parts.optString("model", "").takeIf { it.isNotBlank() }
-        out += "Model " + (modelFirst?.let { secs(it) + " to the first word" } ?: "") +
-            (modelWhole?.let { (if (modelFirst != null) ", " else "") + secs(it) + " whole" } ?: "") +
-            (name?.let { ", $it" } ?: "")
-    }
-    parts.optString("why", "").takeIf { it.isNotBlank() }?.let { out += "Why: $it" }
-    ms(d, "speak_pause_ms")?.let { total ->
-        out += if (total < 100L) "Speaking: no pauses" else "Speaking " + secs(total) + " of pauses" +
-            (ms(d, "speak_pause_max_ms")?.takeIf { it >= 300L }?.let { ", the longest " + secs(it) } ?: "")
-    }
-    d.optString("read", "").takeIf { it.isNotBlank() }?.let { out += "ΠAN's read then: $it" }
-    return out
-}
-
-/** A tapped reply, in plain lines: how long, where the time went, who answered, what PAN thought was going on. */
-private fun replyBreakdown(d: org.json.JSONObject): List<String> {
-    replyParts(d)?.let { return it }
-    fun ms(key: String) = if (d.has(key)) d.optLong(key, -1L).takeIf { it >= 0 } else null
-    val out = mutableListOf<String>()
-    val first = ms("first_ms"); val done = ms("done_ms")
-    if (first != null) out += "First word after " + secs(first) + (done?.let { ", finished after " + secs(it) } ?: "")
-    // The hub's own clock. "The model started" is its first token; the first words he can hear come
-    // a little later (the model writes who the line is for before it writes the reply).
-    val hubFirst = ms("first_chunk_sent_ms")
-    val parts = listOfNotNull(
-        ms("asr_ms")?.let { "hearing you " + secs(it) },
-        ms("first_chunk_ms")?.let { "the model started after " + secs(it) },
-        hubFirst?.let { "first words out after " + secs(it) },
-    )
-    if (parts.isNotEmpty()) out += "On your computer: " + parts.joinToString(", ")
-    if (first != null && hubFirst != null && first > hubFirst) out += "On the way to and from this device: " + secs(first - hubFirst)
-    val who = if (d.optString("interp", "") == "phone") "Translated on this device" else when (d.optString("path", "")) {
-        "" -> if (d.has("model")) "Answered by the voice model" else null
-        "world" -> "Answered by the bigger model (a question that needs knowledge)"
-        "self" -> "Answered by the bigger model (a question about ΠAN or you)"
-        "reread" -> "Answered by the bigger model (it read the talk again)"
-        "tool" -> "Answered by the bigger model (from live data)"
-        "kind" -> "Answered by the bigger model"
-        "think" -> "Answered by the bigger model (handed up by the voice model)"
-        "search" -> "The bigger model, helping find a word"
-        "translate" -> "Translation"
-        else -> "Answered by the bigger model"
-    }
-    who?.let { out += it }
-    d.optString("read", "").takeIf { it.isNotBlank() }?.let { out += "ΠAN's read then: $it" }
-    return out
 }
 
 /** A picture PAN took, from the phone's own copy. Read small, off the main thread. */

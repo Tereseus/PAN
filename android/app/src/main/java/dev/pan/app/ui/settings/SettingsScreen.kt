@@ -7,6 +7,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Notifications
@@ -38,7 +39,8 @@ private val SETTINGS_PAGES = listOf(
     SettingsPage("voice", "Voice and sounds", "How ΠAN talks, its smart model, where it reads reminders out, tones and vibration", Icons.Default.Notifications),
     SettingsPage("accessories", "Accessories", "Glasses, headphones, a watch", Icons.Default.Star),
     SettingsPage("privacy", "Privacy", "Incognito, the lock on Memory, what each device may use, the Data Dividend", Icons.Default.Lock),
-    SettingsPage("about", "Updates and about", "This version, new versions, credits, a report", Icons.Default.Refresh),
+    SettingsPage("diagnostics", "Diagnostics", "How your hub is doing: speed, models, errors", Icons.Default.Build),
+    SettingsPage("about", "Updates and about", "This version, new versions, credits, send a report", Icons.Default.Refresh),
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -477,6 +479,10 @@ fun SettingsScreen(
             // The data dividend switch (DividendSwitch.kt, task 1095, the owner Nov 27). Owner only.
             DividendSwitch(viewModel, snackbarHostState)
             }
+            if (page == "diagnostics") {
+            // How the hub is doing, in plain sections (Diagnostics.kt, app 0.5.71). For everyone.
+            DiagnosticsSection(viewModel)
+            }
             if (page == "about") {
             // App Updates — manual OTA pull. The app auto-checks ~8s after
             // launch; this button lets the user pull the update immediately.
@@ -522,29 +528,9 @@ fun SettingsScreen(
             Text("\u03A0AN " + dev.pan.app.BuildConfig.VERSION_NAME, style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
             Credits()
-            // Send a report: for everyone. The whole text is shown before anything leaves.
-            var report by remember { mutableStateOf<String?>(null) }
-            OutlinedButton(onClick = { report = PanReport.build(context) }, modifier = Modifier.fillMaxWidth()) { Text("Send a report") }
-            Text("Shows what it would send first: this app's version, the phone model, how fast it builds the voice, and the last crash. Nothing you said.",
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            report?.let { text ->
-                AlertDialog(
-                    onDismissRequest = { report = null },
-                    title = { Text("The report") },
-                    text = {
-                        Text(text, style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()))
-                    },
-                    confirmButton = {
-                        TextButton(onClick = {
-                            runCatching { PanReport.share(context, text) }
-                                .onFailure { scope.launch { snackbarHostState.showSnackbar("Could not open the share sheet") } }
-                            report = null
-                        }) { Text("Send") }
-                    },
-                    dismissButton = { TextButton(onClick = { report = null }) { Text("Cancel") } },
-                )
-            }
+            HorizontalDivider()
+            // Send a report: his words go to his own hub (SendReport.kt, app 0.5.71).
+            SendReportSection(viewModel)
             if (developerMode) {
                 SettingToggle(
                     title = "Developer options",

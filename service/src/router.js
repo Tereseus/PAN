@@ -95,6 +95,7 @@ import { ringing, ringQuestion, wantsStop, stoppedWords } from './ringing.js';
 import { alone } from './alone.js';
 import { messageTurn, parseMessage } from './person-messages.js';
 import { asksAboutPast, talkCovers, noRecordAnswer } from './recall-gate.js';
+import { voiceSave, asksForAction, honestReply } from './his-reports.js';
 
 // Recall-intent sniff — only when text matches this do we run a DB lookup on
 // the first pass. Pure conversation never touches FTS5/vector. See task #744
@@ -431,6 +432,20 @@ const HUB_HINTS = {
 };
 function hubPrompt(kind, middle, selfLine) {
   return [HUB_FIXED, selfLine, ...middle, `Kind of line: ${kind}.${HUB_HINTS[kind] ? ' ' + HUB_HINTS[kind] : ''}`].filter(Boolean).join('\n\n');
+}
+// The hub model reads every word of its prompt before its first word, on a processor with no
+// graphics card: about 165 words a second (Nov 28, pan-gemma-r4: 113 tokens in 0.66 s, 853 in
+// 5.2 s). The recent talk can be up to HISTORY_TOKENS (2,000), so "what time is it in New York"
+// waited 6.8 s while it reread the whole talk. It gets the last few lines only, except when the
+// question is about this talk itself (ABOUT_TALK, LOST), which needs all of it.
+export const HUB_HISTORY_TOKENS = 220;
+export const HUB_HISTORY_LINES = 6;
+export function hubHistory(part, kind) {
+  const p = String(part || '');
+  if (kind === 'ABOUT_TALK' || kind === 'LOST' || !p.startsWith('Recent conversation:')) return part;
+  const lines = p.split('\n').slice(1).filter((l) => l.trim()).slice(-HUB_HISTORY_LINES);
+  const h = fitHistory(lines.join('\n'), HUB_HISTORY_TOKENS);
+  return h ? `Recent conversation:\n${h}` : '';
 }
 // What a cloud prompt holds between its first line and its rule (its own self line left out).
 function hubMiddle(prompt) {
@@ -3499,6 +3514,8 @@ export async function* routeStream(text, context = {}) {
     const nav = navigationTurn(text, context);
     if (nav) {
       console.log(`[routeStream] navigate: ${JSON.stringify(nav.query || '')}${nav.reason ? ` (${nav.reason})` : ''}`);
+      // Which path answered: code, no model (turn-parts.js CODE_PATHS).
+      try { recordTiming({ turn: context.turn_id, device: context.device_id, stage: 'path', path: 'navigate' }); } catch {}
       insertRouterEvent(text, nav.intent, nav.response, context);
       yield { type: 'chunk', text: nav.response };
       yield { type: 'done', result: withProsody(nav) };
@@ -3608,6 +3625,26 @@ export async function* routeStream(text, context = {}) {
       return;
     }
   }
+
+  // "Make a note that ...", "send a report that ..." (his-reports.js, the owner Nov 28): code keeps
+  // it and says what was kept. The voice model said "Done. I've noted that." and nothing was kept.
+  // Only his own line said to ΠAN: not while interpreting, not in the dictation window, not with
+  // others in the talk unless he named ΠAN.
+  if (!interpreting && !claudeQuiet && context.wearer !== false
+    && (callsPanInLine(text) || talking || context.addressed_now || (part?.others ?? 0) === 0)) {
+    const kept = voiceSave(text, context);
+    if (kept) {
+      console.log(`[routeStream] his ${kept.saved || 'unsaved'} ${kept.saved === 'note' ? 'note' : 'report'} request: ${kept.response.slice(0, 60)}`);
+      try { recordTiming({ turn: context.turn_id, device: context.device_id, stage: 'path', path: 'his_save' }); } catch {}
+      insertRouterEvent(text, kept.intent, kept.response, context);
+      yield { type: 'chunk', text: kept.response };
+      yield { type: 'done', result: withProsody(kept) };
+      return;
+    }
+  }
+  // He asked for something kept or set later and no code did it above (a reminder, a list): the
+  // model's reply is held whole and checked, so it never claims a save it did not do (honestReply).
+  const claimCheck = !interpreting && asksForAction(text);
 
   // #NEW-1: intent-gated memory lookup (mirror of handleUnified). Pure
   // conversation never touches FTS5/vector; only explicit recall sniff does.
@@ -4249,7 +4286,7 @@ answer an earlier question, and do not narrate what the context blocks mention.`
   // The background line (what he is doing right now) changes by the minute and no hub rule uses it.
   // For SELF the extra line (his name) goes in front of his own line, so his question is read last.
   const hubParts = (prompt, kind, extra) => {
-    const mid = hubMiddle(prompt).filter((part) => part !== situationLine);
+    const mid = hubMiddle(prompt).filter((part) => part !== situationLine).map((part) => hubHistory(part, kind));
     if (kind === 'SELF' && extra && mid.length) mid.splice(mid.length - 1, 0, extra); else mid.push(extra);
     return mid;
   };
@@ -4678,7 +4715,7 @@ answer an earlier question, and do not narrate what the context blocks mention.`
       // A word already out of the speaker cannot be taken back; a held one
       // costs nothing. So nothing is emitted until the gate opens.
       // A bracketed placeholder ([AMBIENT], OmniΠ's [CAMERA]) is never spoken.
-      if (gate === 'open' && held.length > lastLen && !held.startsWith('[')) {
+      if (gate === 'open' && held.length > lastLen && !held.startsWith('[') && !claimCheck) {
         // lastLen still advances by the RAW length, so the stream position stays
         // correct; only what gets spoken is filtered.
         const end = releasableEnd(held);
@@ -4725,6 +4762,15 @@ answer an earlier question, and do not narrate what the context blocks mention.`
     if (/[{}]/.test(held)) {
       console.warn(`[routeStream] BRACE-IN-REPLY held=${JSON.stringify(held.slice(0, 200))}`);
       console.warn(`[routeStream] BRACE-IN-REPLY raw=${JSON.stringify(String(fullBuf).slice(0, 600))}`);
+    }
+    // Held whole (claimCheck): a reply that says it kept or set something no code did is replaced.
+    if (claimCheck && lastLen === 0 && held && !held.startsWith('[')) {
+      const honest = honestReply(text, held);
+      if (honest !== held) {
+        console.log(`[routeStream] the model claimed a save no code did: ${JSON.stringify(held.slice(0, 80))} -> honest line`);
+        held = honest;
+        spokenReply = honest;
+      }
     }
     if (gate === null) {
       // The model never emitted a parseable intent. That is broken output,
@@ -4839,7 +4885,7 @@ answer an earlier question, and do not narrate what the context blocks mention.`
         console.log(`[routeStream] statement to PAN, re-asked the cloud model: ${JSON.stringify(r.slice(0, 80))}`);
         if (r && !r.startsWith('[')) {
           const c = trailingQuestionCut(r, 'query');
-          const reply = speakable(c >= 0 ? r.slice(0, c) : r).trim();
+          const reply = honestReply(text, speakable(c >= 0 ? r.slice(0, c) : r).trim());
           if (reply) {
             yield { type: 'done', result: withProsody({ ...parsed, intent: 'query', response: reply, addressed: 0.5, hold_ms: ADDRESSED_HOLD_MS, importance: 0.3 }) };
             return;
@@ -4966,6 +5012,7 @@ answer an earlier question, and do not narrate what the context blocks mention.`
         if (c >= 0) reply = reply.slice(0, c).trim();
       }
       if (reply.startsWith('[')) reply = '';   // a placeholder is never spoken
+      if (claimCheck && lastLen === 0) reply = honestReply(text, reply);   // not spoken yet: no made up save
       yield { type: 'done', result: withProsody({ ...parsed, addressed, response: reply }) };
     } else {
       yield { type: 'done', result: withProsody({ intent: 'query', response: "I didn't catch that — could you try again?", importance: 0.4 }) };
