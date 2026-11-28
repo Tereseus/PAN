@@ -3,7 +3,7 @@ import { createHash } from 'crypto';
 import { db, insert, all, get, logEvent, allScoped, getScoped } from './db.js';
 import { claude, askAIStream, getConfiguredModel, getModelForCaller } from './claude.js';
 import { askAIWithFallback, askAIStreamWithFallback, readChain } from './llm-fallback.js';
-import { buildToolBlocks, plainClockAnswer, plainMoonAnswer } from './tools.js';
+import { buildToolBlocks, plainClockAnswer } from './tools.js';
 import { outLoud, keepFigures } from './sums.js';
 import { lookupNotes, searchQuery, DEFAULT_ENGINE, ENGINES } from './web-lookup.js';
 import { wikiNotes } from './library/zim.js';
@@ -4482,15 +4482,6 @@ answer an earlier question, and do not narrate what the context blocks mention.`
       console.log('[routeStream] the time somewhere, from the clock, no model');
       notePath('clock');
       yield JSON.stringify({ intent: 'query', addressed: 0.9, response: clockSay });
-      return;
-    }
-    // "When is the next full moon": worked out by code (moon.js, tools.js plainMoonAnswer). The hub
-    // model made a date up (Nov 28).
-    const moonSay = !claudeQuiet && !interpreting ? plainMoonAnswer(text, weatherBlock) : '';
-    if (moonSay) {
-      console.log('[routeStream] the moon phase, worked out by code, no model');
-      notePath('moon');
-      yield JSON.stringify({ intent: 'query', addressed: 0.9, response: moonSay });
       return;
     }
     if (translatePrompt && !claudeQuiet) { notePath('translate'); yield* interpretStream(translatePrompt, localOneOff, oneOffLang?.code || null); return; }
