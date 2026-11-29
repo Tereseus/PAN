@@ -36,7 +36,7 @@ private data class SettingsPage(val key: String, val title: String, val about: S
 private val SETTINGS_PAGES = listOf(
     SettingsPage("guide", "How to use ΠAN", "What ΠAN does and how to use it, with pictures", Icons.Default.Info),
     SettingsPage("connection", "This device", "Its name, and how it reaches ΠAN", Icons.Default.Phone),
-    SettingsPage("voice", "Voice and sounds", "How ΠAN talks, its smart model, where it reads reminders out, tones and vibration", Icons.Default.Notifications),
+    SettingsPage("voice", "Voice and sounds", "How ΠAN talks, where it reads reminders out, tones and vibration", Icons.Default.Notifications),
     SettingsPage("accessories", "Accessories", "Glasses, headphones, a watch", Icons.Default.Star),
     SettingsPage("privacy", "Privacy", "Incognito, the lock on Memory, what each device may use, the Data Dividend", Icons.Default.Lock),
     SettingsPage("diagnostics", "Diagnostics", "How your hub is doing: speed, models, errors", Icons.Default.Build),
@@ -116,6 +116,9 @@ fun SettingsScreen(
         ) {
             // The first screen: one row per group. Each opens its own page, so nothing is a long scroll.
             if (page.isEmpty()) {
+                // How ΠAN works: the smart model, hub and phone cards (TierCards.kt, task 1131).
+                // Owner's devices only; draws nothing until the hub answers.
+                TierCards(viewModel, snackbarHostState)
                 Card(modifier = Modifier.fillMaxWidth()) {
                     SETTINGS_PAGES.forEachIndexed { i, entry ->
                         if (i > 0) HorizontalDivider()
@@ -273,8 +276,8 @@ fun SettingsScreen(
             // This device's own name for ΠAN (util/PanName.kt, task 1082).
             PanNameField()
             HorizontalDivider()
-            // The big model hard problems go to (SmartModel.kt, task 1091). Draws its own line.
-            SmartModelSection(viewModel, snackbarHostState)
+            // The smart model is picked on its card in How ΠAN works now (TierCards.kt, task 1131);
+            // SmartModel.kt's section is no longer shown here.
             // Personality (PAN voice/character — empty = default/off)
             Text("Personality", style = MaterialTheme.typography.titleMedium)
             Text(

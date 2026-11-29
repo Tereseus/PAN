@@ -1,0 +1,67 @@
+// node --test service/src/__tests__/tiers.test.js
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { tierSpeeds, shortName, benchFor, hubRows } from '../tiers.js';
+
+const NOW = Date.UTC(2026, 10, 28, 20);
+const L = (o) => JSON.stringify(o);
+const steps = (turn, at, tier, first_out_ms) => L({ at, turn, stage: 'steps', steps: [], parts: { tier, first_out_ms } });
+const phone = (turn, at, first_ms) => L({ at, turn, stage: 'phone', first_ms });
+
+test('his speed per step: the phone clock when sent, else the hub clock', () => {
+  const lines = [
+    steps('a', NOW - 1000, 'hub', 2000), phone('a', NOW - 900, 3000),
+    steps('b', NOW - 800, 'hub', 4000),
+    steps('c', NOW - 700, 'cloud', 5000), phone('c', NOW - 600, 6000),
+  ];
+  const s = tierSpeeds(lines, NOW);
+  assert.deepEqual(s.hub, { avg_ms: 3500, turns: 2 });
+  assert.deepEqual(s.smart, { avg_ms: 6000, turns: 1 });
+  assert.equal(s.phone, null);
+});
+
+test('bench turns, old turns and broken lines are left out; only the last 30 count', () => {
+  const lines = ['not json', '', L({ at: NOW, turn: 'x', stage: 'steps', bench: true, parts: { tier: 'hub', first_out_ms: 99999 } }),
+    steps('old', NOW - 20 * 86_400_000, 'hub', 99999)];
+  for (let i = 0; i < 40; i++) lines.push(steps(`t${i}`, NOW - 100_000 + i, 'hub', i < 10 ? 50_000 : 1000));
+  assert.deepEqual(tierSpeeds(lines, NOW).hub, { avg_ms: 1000, turns: 30 });
+});
+
+test('a turn with no first word or no step is not counted', () => {
+  const s = tierSpeeds([steps('a', NOW, 'hub', null), steps('b', NOW, null, 1200), phone('c', NOW, 900)], NOW);
+  assert.equal(s.hub, null);
+});
+
+test('model names in a few words', () => {
+  assert.equal(shortName('ollama:pan-gemma-r4:latest'), 'Gemma r4');
+  assert.equal(shortName('pan-gemma-r4:latest'), 'Gemma r4');
+  assert.equal(shortName('ollama:gemma4:e2b'), 'Gemma e2b');
+  assert.equal(shortName('reader:syrinx-lfm-r24:latest'), 'Syrinx r24');
+  assert.equal(shortName('qwen3-embedding:0.6b'), 'Qwen3');
+  assert.equal(shortName('pan-granite-r2-q4:latest'), 'Granite r2');
+  assert.equal(shortName(''), '');
+});
+
+test('bench lines come from the table, else "not benched yet"', () => {
+  const t = { steward: { 'pan-gemma-r4': '88% right · 5.3 s' } };
+  assert.equal(benchFor('steward', 'ollama:pan-gemma-r4:latest', t), '88% right · 5.3 s');
+  assert.equal(benchFor('steward', 'ollama:gemma4:e2b', t), 'not benched yet');
+  assert.equal(benchFor('dream', 'ollama:gemma4:e2b', t), 'not benched yet');
+});
+
+test('the hub rows are read from the settings and the job models, nothing made up', () => {
+  const set = { voice_student_model: 'reader:syrinx-lfm-r24:latest', voice_world_model: 'ollama:pan-gemma-r4:latest',
+    guardian_model: 'pan-gemma-r4:latest', sensitivity_model: 'pan-gemma-r4:latest', embedding_model: 'qwen3-embedding:0.6b' };
+  const jobs = { dream: 'ollama:gemma4:e2b', 'smart-steward': 'ollama:pan-gemma-r4:latest', consolidation: 'ollama:pan-gemma-r4:latest', 'task-reconcile': 'ollama:pan-gemma-r4:latest' };
+  const rows = hubRows((k) => set[k] || '', (c) => jobs[c]);
+  assert.deepEqual(rows.map((r) => r.label), ['Talks', 'Answers', 'Services', 'Voice ID', 'Memory search']);
+  const svc = rows[2].group;
+  assert.deepEqual(svc.map((r) => r.label), ['Dream cycle', 'Steward', 'Memory filing', 'Task check', 'Safety scan', 'Privacy level']);
+  assert.equal(svc[0].name, 'Gemma e2b');
+  assert.equal(svc[0].bench, 'not benched yet');
+  assert.equal(rows[0].name, 'Syrinx r24');
+  assert.equal(rows[4].name, 'Qwen3');
+  assert.equal(hubRows(() => '', () => '')[1].name, 'none set');
+  assert.equal(hubRows((k) => (k === 'voice_world_model' ? 'bench=ollama:phi4-mini:3.8b' : ''), () => '')[1].name, 'off');
+  assert.equal(shortName('ollama:phi4-mini:3.8b'), 'Phi 4 mini');
+});

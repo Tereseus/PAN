@@ -68,4 +68,61 @@ router.post('/apply', ownerOnly, async (req, res) => {
   res.json({ ok: true, set: plan.set, missing: plan.missing, voice: plan.voice, restart: 'voice_student_model' in plan.set || 'photo_reader' in plan.set });
 });
 
+// THE CARDS (task 1131, the owner Nov 28): Settings > How ΠAN works on the app. What runs on the hub
+// now, its bench line, and his own average speed per step from his real turns (tiers.js).
+// GET /api/v1/setup/models/tiers -> { ok, speeds: { phone, hub, smart }, hub: { rows }, test }
+router.get('/tiers', ownerOnly, async (req, res) => {
+  try {
+    const { tierSpeeds, timingLines, hubRows } = await import('../tiers.js');
+    const { timingFilesFor } = await import('../voice-timing.js');
+    const { getModelForCaller } = await import('../llm.js');
+    const now = Date.now();
+    const files = [...timingFilesFor(now), ...timingFilesFor(now - 14 * 86_400_000)];
+    const speeds = tierSpeeds(timingLines(files), now);
+    const s = savedSettings(KEYS);
+    const plain = (k) => String(s[k] ?? '').replace(/^"|"$/g, '').trim();
+    res.json({ ok: true, speeds, hub: { rows: hubRows(plain, (c) => getModelForCaller(c)) }, test: tierTest });
+  } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
+});
+
+// The hub card's Test: three made-up questions through this hub's own turn path as bench turns
+// (nothing kept), after he has been quiet 90 s. Runs in the background; GET reads how it is going.
+// POST /api/v1/setup/models/tiers/test { tier: 'hub' } -> { ok, test } (409 while one runs)
+// GET  /api/v1/setup/models/tiers/test -> { ok, test: { running, waiting, done, of, avg_ms, at } }
+let tierTest = null;
+router.post('/tiers/test', ownerOnly, async (req, res) => {
+  if (String(req.body?.tier || 'hub') !== 'hub') return res.status(400).json({ ok: false, error: 'only the hub has this test; the smart model has its own' });
+  if (tierTest?.running) return res.status(409).json({ ok: false, test: tierTest });
+  const { TEST_LINES } = await import('../tiers.js');
+  const base = `http://127.0.0.1:${req.socket.localPort}`;
+  const t = tierTest = { running: true, waiting: false, done: 0, of: TEST_LINES.length, avg_ms: null, at: Date.now() };
+  res.json({ ok: true, test: t });
+  const firsts = [];
+  try {
+    for (const text of TEST_LINES) {
+      while (Date.now() - (globalThis.__panLastVoiceAt || 0) < 90_000) { t.waiting = true; await new Promise((r) => setTimeout(r, 15_000)); }
+      t.waiting = false;
+      const t0 = Date.now();
+      let first = null;
+      try {
+        const r = await fetch(`${base}/api/v1/query/stream`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Device-Name': 'tiers' },
+          body: JSON.stringify({ text, bench: true }), signal: AbortSignal.timeout(60_000),
+        });
+        const dec = new TextDecoder();
+        for await (const part of r.body) {
+          if (first == null && /"type":"chunk"/.test(dec.decode(part, { stream: true }))) first = Date.now() - t0;
+        }
+      } catch (e) { console.warn(`[tiers test] ${e.message}`); }
+      if (first != null) firsts.push(first);
+      t.done++;
+    }
+  } finally {
+    t.avg_ms = firsts.length ? Math.round(firsts.reduce((a, b) => a + b, 0) / firsts.length) : null;
+    t.running = false; t.waiting = false; t.at = Date.now();
+    console.log(`[tiers test] hub: ${firsts.length} of ${t.of} answered, first word ${t.avg_ms} ms on average`);
+  }
+});
+router.get('/tiers/test', ownerOnly, (req, res) => res.json({ ok: true, test: tierTest }));
+
 export default router;

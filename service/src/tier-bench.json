@@ -1,0 +1,13 @@
+{
+  "about": "ΠAN bench numbers shown on the phone, hub and smart model cards (Settings > How ΠAN works, task 1131). From docs/SPEEDS.md, Nov 2026. Keyed by row, then by a piece of the model id. Update the same day a bench changes.",
+  "talks": { "syrinx-lfm-r24": "knows when it is meant 98% · 0.8 s", "syrinx-lfm-r15": "talk bench 63% · 0.9 s" },
+  "answers": { "pan-gemma-r4": "86% right · 1.0 s", "pan-granite-r2": "88% right · 0.8 s", "pan-phi": "88% right · 1.4 s" },
+  "dream": {},
+  "steward": { "pan-gemma-r4": "88% right · 5.3 s", "gemma4:e2b": "84% right · 5.7 s", "gemma4:e4b": "88% right · 13.3 s" },
+  "memory": { "pan-gemma-r4": "98% of facts kept · 35 s", "gemma4:e2b": "75% of facts kept · 39 s" },
+  "tasks": {},
+  "scan": { "pan-gemma-r4": "84% right · 3.0 s", "gemma4:e2b": "87% right · 3.2 s", "gemma4:e4b": "84% right · 9.1 s" },
+  "privacy": { "pan-gemma-r4": "88% right · 1.8 s", "gemma4:e2b": "83% right · 1.9 s", "gemma4:e4b": "90% right · 5.8 s" },
+  "voiceid": { "campplus": "best on the speaker bench" },
+  "search": { "qwen3-embedding": "0.5 s a search" }
+}
