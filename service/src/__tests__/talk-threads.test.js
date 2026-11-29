@@ -58,5 +58,5 @@ test('a model reply cut to a topic name, or nothing', async () => {
 test('names keep their acronyms', async () => {
   const { cleanName } = await import('../talk-threads.js');
   assert.equal(cleanName('GPS navigation failure'), 'GPS navigation failure');
-  assert.equal(cleanName("AI's travel dilemma"), "AI's travel dilemma");
+  assert.equal(cleanName("AI's favorite movie"), "AI's favorite movie");
 });
