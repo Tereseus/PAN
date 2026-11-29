@@ -306,7 +306,22 @@ private fun OpenMemory(viewModel: MemoryViewModel, lockOn: Boolean) {
 
 @Composable
 private fun MemoryCard(item: MemoryItem, showDate: Boolean, viewModel: MemoryViewModel, onDelete: () -> Unit) {
-    Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.fillMaxWidth()) {
+    // Tap a talk for how it was answered: where (phone, hub, cloud), which model, how long he
+    // waited (the hub's /dashboard/api/mem/how, the same rows as a tapped reply on Home).
+    var open by remember(item.id) { mutableStateOf(false) }
+    var how by remember(item.id) { mutableStateOf<List<String>?>(null) }
+    LaunchedEffect(open) {
+        if (!open || how != null) return@LaunchedEffect
+        val r = viewModel.hub("GET", "/dashboard/api/mem/how?id=${item.id}")
+        val detail = r?.takeIf { it.first == 200 }?.second?.optJSONObject("detail")
+        how = when {
+            r == null || r.first != 200 -> listOf("ΠAN could not reach your hub just now.")
+            detail == null -> listOf("No timing was kept for this one.")
+            else -> dev.pan.app.ui.home.ReplyParts.fromDetail(detail).ifEmpty { listOf("No timing kept for this one.") }
+        }
+    }
+    Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceVariant,
+        modifier = Modifier.fillMaxWidth().then(if (item.kind == "talk") Modifier.clickable { open = !open } else Modifier)) {
         Row(modifier = Modifier.padding(start = 14.dp, top = 10.dp, bottom = 10.dp, end = 2.dp)) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(timeWords(item, showDate), style = MaterialTheme.typography.labelSmall,
@@ -330,6 +345,15 @@ private fun MemoryCard(item: MemoryItem, showDate: Boolean, viewModel: MemoryVie
                 }
                 if (item.heard.isNullOrBlank() && item.said.isNullOrBlank() && item.photo != null) {
                     Text("A picture", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                if (open) {
+                    Spacer(Modifier.height(6.dp))
+                    (how ?: listOf("Looking")).forEach {
+                        Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    item.device?.takeIf { it.isNotBlank() }?.let {
+                        Text("From: $it", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                 }
             }
             IconButton(onClick = onDelete) {

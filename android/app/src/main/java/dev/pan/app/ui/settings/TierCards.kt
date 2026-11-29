@@ -47,8 +47,8 @@ import org.json.JSONObject
 
 /*
  * How ΠAN works (task 1131, the owner Nov 28): three cards for the three steps a question climbs,
- * the smart model on top, then the hub, then the phone. Front: what the step does, how smart (out
- * of 7) and how fast for him (his own average from his real turns, else our test, said as such).
+ * the smart model on top, then the hub, then the phone. Front: what the step does, how often it is
+ * right (the bench of what runs there now) and how fast for him (his own average from his real turns, else our test, said as such).
  * Tap to turn it over. Back: one line per part with one arrow; a line opens to show what runs
  * there with its ΠAN bench score. Regular people pick only the smart model; the phone and hub
  * lines are what runs there (switching them is developer work, task 1132). The hub reads the
@@ -65,7 +65,7 @@ private data class TierOpt(val name: String, val meta: String, val on: Boolean, 
 /** One line on a card's back, or a group of lines (Services). */
 private data class TierLine(val label: String, val now: String, val opts: List<TierOpt> = emptyList(), val group: List<TierLine> = emptyList())
 private data class TierInfo(
-    val key: String, val name: String, val color: Color, val smart: Int, val line: String, val backLine: String,
+    val key: String, val name: String, val color: Color, val score: String, val scoreNote: String, val line: String, val backLine: String,
     val speed: String, val speedNote: String, val lines: List<TierLine>,
 )
 
@@ -91,6 +91,13 @@ private fun hubLine(o: JSONObject): TierLine {
     }
     val name = o.optString("name")
     return TierLine(o.optString("label"), name, listOf(TierOpt(name, o.optString("bench"), true)))
+}
+
+/** "86% right" or "20 of 20 right" in a bench line, as a percent, or null. */
+private fun benchPercent(bench: String?): Int? {
+    val b = bench ?: return null
+    Regex("""(\d+)%""").find(b)?.let { return it.groupValues[1].toInt() }
+    return Regex("""(\d+) of (\d+)""").find(b)?.let { m -> val n = m.groupValues[2].toInt(); if (n > 0) m.groupValues[1].toInt() * 100 / n else null }
 }
 
 /** "about 6.5 s" in our bench line for a smart model, as milliseconds, or null. */
@@ -168,17 +175,26 @@ internal fun TierCards(viewModel: SettingsViewModel, snackbar: SnackbarHostState
     val hubRows = t.optJSONObject("hub")?.optJSONArray("rows")
     val hubLines = if (hubRows == null) emptyList() else (0 until hubRows.length()).map { hubLine(hubRows.getJSONObject(it)) }
 
+    // How often each step is right, from the bench of what runs there now, so a better model shows
+    // a better number (the owner, Nov 29: rising bars read like phone signal). The phone answers
+    // only fixed jobs by itself, so it says which.
+    val ownPct = benchPercent(pickedChoice?.optString("own"))
+    val ourPct = benchPercent(pickedChoice?.optString("bench"))
+    val hubPct = hubRows?.let { r -> (0 until r.length()).map { r.getJSONObject(it) }.firstOrNull { it.optString("label") == "Answers" } }
+        ?.optString("bench")?.let(::benchPercent)
+
     val cards = listOf(
-        TierInfo("smart", "Smart model", SMART_C, 7, "Advice, writing, long explanations, hard problems.",
+        TierInfo("smart", "Smart model", SMART_C, (ownPct ?: ourPct)?.let { "$it% right" } ?: "not tested yet",
+            if (ownPct != null) "your test" else if (ourPct != null) "our test" else "", "Advice, writing, long explanations, hard problems.",
             "It sees only the question, with your names and places taken out. Nothing else about you.",
             smartSpeed?.let { secs(it.optLong("avg_ms")) } ?: ownSmart?.let { secs(it) } ?: ourSmart?.let { secs(it) } ?: "not timed yet",
             if (smartSpeed != null) "your average" else if (ownSmart != null) "your test" else if (ourSmart != null) "our test" else "",
             listOf(TierLine("Using", pickedName, smartOpts))),
-        TierInfo("hub", "Your hub at home", HUB_C, 3, "Knows your voice, keeps your memory, answers most things.",
+        TierInfo("hub", "Your hub at home", HUB_C, hubPct?.let { "$it% right" } ?: "not tested yet", if (hubPct != null) "our test" else "", "Knows your voice, keeps your memory, answers most things.",
             "Everything about you stays here.",
             speedOf("hub")?.let { secs(it.optLong("avg_ms")) } ?: "not timed yet",
             if (speedOf("hub") != null) "your average" else "", hubLines),
-        TierInfo("phone", "Your phone", PHONE_C, 1, "Hears you and talks back, interprets languages live.",
+        TierInfo("phone", "Your phone", PHONE_C, "timers, the time, interpreting", "", "Hears you and talks back, interprets languages live.",
             "Works on its own, even with no hub nearby: on the road, abroad, offline.",
             phoneAvg?.let { secs(it.first) } ?: phoneTest?.let { secs(it.first) } ?: "not timed yet",
             if (phoneAvg != null) "your average" else if (phoneTest != null) "voice test" else "", phoneLines(ctx)),
@@ -188,8 +204,8 @@ internal fun TierCards(viewModel: SettingsViewModel, snackbar: SnackbarHostState
     Text("Harder questions go higher. Tap a step to see what runs there.",
         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        cards.forEachIndexed { i, c ->
-            TierCard(c, Modifier.padding(start = (i * 14).dp),
+        cards.forEach { c ->
+            TierCard(c, Modifier,
                 test = {
                     when (c.key) {
                         "hub" -> TestRow(c.color,
@@ -293,13 +309,10 @@ private fun Front(c: TierInfo) {
     Column(Modifier.padding(16.dp)) {
         Text(c.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
         Spacer(Modifier.height(10.dp))
-        Row(verticalAlignment = Alignment.Bottom) {
-            Text("SMARTER", Modifier.width(72.dp), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, letterSpacing = 1.sp)
-            Row(horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.Bottom) {
-                for (i in 0 until 7) Box(Modifier.width(7.dp).height((6 + i * 2.3).dp).clip(RoundedCornerShape(2.dp))
-                    .background(if (i < c.smart) c.color else Color(0xFF2A323C)))
-            }
-            Text("  ${c.smart} of 7", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(if (c.key == "phone") "BY ITSELF" else "RIGHT", Modifier.width(72.dp), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, letterSpacing = 1.sp)
+            Text(c.score, style = MaterialTheme.typography.bodyMedium)
+            if (c.scoreNote.isNotBlank()) Text("  ${c.scoreNote}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Spacer(Modifier.height(8.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {

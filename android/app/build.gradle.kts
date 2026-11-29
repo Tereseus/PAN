@@ -17,8 +17,8 @@ android {
         applicationId = "dev.pan.app"
         minSdk = 31
         targetSdk = 34
-        versionCode = 204
-        versionName = "0.5.75"
+        versionCode = 205
+        versionName = "0.5.76"
         ndk {
             // Phones are arm64 â€” ship only that ABI. Drops the x86/x86_64/armeabi-v7a
             // copies of sherpa-onnx (Piper), onnxruntime, and gojni (Tailscale): ~100 MB.
@@ -58,6 +58,8 @@ android {
 }
 
 dependencies {
+    // zstd, to make an update from the hub's small patch and the build already installed (BSD 2-Clause; 1.5.7-20 and later need compileSdk 37)
+    implementation("com.github.luben:zstd-jni:1.5.7-12@aar")
     // Compose
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.material3)

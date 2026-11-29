@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { all, get, run, insert, DB_PATH, allScoped, getScoped, runScoped, insertScoped, getOllamaUrl } from '../db.js';
 import { getAtlasData } from '../steward.js';
+import { timingFilesFor } from '../voice-timing.js';
 import { panNotify } from '../pan-notify.js';
 // screen-watcher and webcam-watcher status shown in Intuition panel, not Services
 import { getFindings, updateFinding, scout } from '../scout.js';
@@ -1467,6 +1468,39 @@ router.get('/api/mem', (req, res) => {
     res.json({ items, total: items.length, date });
   } catch (err) {
     res.status(500).json({ error: err.message, items: [] });
+  }
+});
+
+// How a kept talk was answered (the owner, Nov 29: tapping one should show where it came from and
+// how fast). The talk's event holds its turn id; the turn's timing lines (voice-timing.js) hold the
+// rest. The answer has the shape the phone's Home breakdown reads (ReplyParts.fromDetail):
+// { parts, phone, first_ms, done_ms, path }. detail is null for a talk from before turn ids.
+//   GET /dashboard/api/mem/how?id=N
+router.get('/api/mem/how', (req, res) => {
+  try {
+    const e = getScoped(req, `SELECT id, event_type, data, created_at FROM events WHERE org_id = :org_id AND id = :id`, { ':id': parseInt(req.query.id) || 0 });
+    if (!e || e.event_type !== 'RouterCommand') return res.status(404).json({ ok: false, error: 'no such talk' });
+    let d = {}; try { d = JSON.parse(e.data); } catch {}
+    const turn = String(d.turn_id || d.context?.turn_id || '');
+    const device = d.device_id || d.context?.device_id || null;
+    if (!turn) return res.json({ ok: true, device, detail: null });
+    const at = new Date(String(e.created_at).replace(' ', 'T')).getTime() || Date.now();
+    const needle = `"turn":${JSON.stringify(turn)}`;
+    const detail = {};
+    for (const f of timingFilesFor(at)) {
+      if (!existsSync(f)) continue;
+      for (const line of readFileSync(f, 'utf8').split('\n')) {
+        if (!line.includes(needle)) continue;
+        let r; try { r = JSON.parse(line); } catch { continue; }
+        if (r.stage === 'steps' && r.parts) detail.parts = r.parts;
+        else if (r.stage === 'phone') { detail.phone = r; if (Number.isFinite(r.first_ms)) detail.first_ms = r.first_ms; if (Number.isFinite(r.done_ms)) detail.done_ms = r.done_ms; }
+        else if (r.stage === 'path' && r.path) detail.path = r.path;
+        else if (r.stage === 'speech' && Number.isFinite(r.max_gap_ms)) detail.speak_pause_max_ms = r.max_gap_ms;
+      }
+    }
+    res.json({ ok: true, device, detail: Object.keys(detail).length ? detail : null });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
   }
 });
 

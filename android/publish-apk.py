@@ -20,7 +20,7 @@ What it does, in order:
   5. With --car: tells that head unit to update now (ssh <name> ~/pan-update.sh).
 
 The hub serves a patch at /apk/latest?patch_from=<code> (server.js). The car unit uses them
-(android/car/pan-update.sh). The phones still download the whole build.
+(android/car/pan-update.sh), and the phone app does too from 0.5.76 (UpdateChecker.patchedApk).
 
 Needs ssh and scp to the hub, and zstd as a library: Git for Windows ships libzstd.dll, which is
 what this looks for first. Set ZSTD_DLL to point at another one.

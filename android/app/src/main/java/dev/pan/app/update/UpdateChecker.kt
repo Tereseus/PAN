@@ -92,6 +92,8 @@ class UpdateChecker @Inject constructor(
         val apkPath: String,
         val sha256: String,
         val apkSize: Long,
+        /** Builds the hub has a small patch from (/apk/latest?patch_from=<code>). */
+        val patches: Set<Int> = emptySet(),
     )
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -148,6 +150,7 @@ class UpdateChecker @Inject constructor(
                 apkPath = json.optString("apkUrl", "/apk/latest"),
                 sha256 = json.optString("sha256"),
                 apkSize = json.optLong("apkSize", 0L),
+                patches = json.optJSONArray("patches")?.let { a -> (0 until a.length()).map { a.optInt(it) }.toSet() } ?: emptySet(),
             )
         }
     }
@@ -171,7 +174,17 @@ class UpdateChecker @Inject constructor(
             // route the manifest came over is usually the link.
             val bulkBase = remoteAccessManager.getTailnetOnlyBaseUrl()
             if (bulkBase != null) logShipper.info("update", "Downloading over Tailscale")
-            val apkFile = downloadApk(context, (bulkBase ?: m.base) + m.apkPath, m.versionCode, m.apkSize, keepUrl = bulkBase != null)
+            // Only what changed first (the owner, Nov 29: "why do I have to download the whole
+            // thing?"). The hub makes a patch from each of its last few builds, about 0.2 MB
+            // between two in a row against 74 MB for the whole file. Anything wrong with it, and
+            // the whole build is downloaded as before.
+            var apkFile = patchedApk(context, m, bulkBase ?: m.base, keepUrl = bulkBase != null)
+            if (apkFile != null && m.sha256.isNotEmpty() && !sha256(apkFile).equals(m.sha256, ignoreCase = true)) {
+                logShipper.info("update", "The patched build did not match the hub's sha256, downloading the whole build")
+                apkFile.delete()
+                apkFile = null
+            }
+            if (apkFile == null) apkFile = downloadApk(context, (bulkBase ?: m.base) + m.apkPath, m.versionCode, m.apkSize, keepUrl = bulkBase != null)
             if (apkFile == null) {
                 logShipper.info("update", "Update check: download failed for version ${m.versionCode}")
                 return Result.Error("download failed")
@@ -209,6 +222,56 @@ class UpdateChecker @Inject constructor(
             logShipper.info("update", "Update check error: ${e.message}")
             return Result.Error(e.message ?: "unknown")
         }
+    }
+
+    /**
+     * The new build made from the hub's patch and the build this phone has installed, or null
+     * (no patch from this build, a download or memory problem). The caller checks sha256.
+     */
+    private fun patchedApk(context: Context, m: Manifest, base: String, keepUrl: Boolean): File? {
+        if (BuildConfig.VERSION_CODE !in m.patches || m.apkSize <= 0 || m.apkSize > Int.MAX_VALUE) return null
+        val dir = File(context.cacheDir, "updates").apply { mkdirs() }
+        val file = File(dir, "pan-${m.versionCode}.apk")
+        // A whole build finished on an earlier try: downloadApk reuses it
+        if (file.exists() && file.length() == m.apkSize) return null
+        return runCatching {
+            val t = System.currentTimeMillis()
+            val req = Request.Builder().url("$base/apk/latest?patch_from=${BuildConfig.VERSION_CODE}")
+                .apply { if (keepUrl) header(dev.pan.app.di.NetworkModule.KEEP_URL, "1") }
+                .build()
+            val patch = okHttpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) throw IOException("patch HTTP ${resp.code}")
+                resp.body?.bytes() ?: throw IOException("empty patch")
+            }
+            // The installed file is the exact build the hub made the patch from. Both builds are
+            // 327 MB: the old one is mapped in place as zstd's dictionary and the patch is
+            // written straight into the mapped new file, so neither is held in memory (on the PC,
+            // 202 to 204: 1.4 s, 11 MB of heap).
+            val part = File(dir, "pan-${m.versionCode}.apk.part").apply { delete() }
+            java.io.RandomAccessFile(context.applicationInfo.sourceDir, "r").use { oldFile ->
+                java.io.RandomAccessFile(part, "rw").use { newFile ->
+                    val oc = oldFile.channel
+                    val ob = oc.map(java.nio.channels.FileChannel.MapMode.READ_ONLY, 0, oc.size())
+                    val nb = newFile.channel.map(java.nio.channels.FileChannel.MapMode.READ_WRITE, 0, m.apkSize)
+                    val pb = java.nio.ByteBuffer.allocateDirect(patch.size).put(patch).also { it.flip() }
+                    com.github.luben.zstd.ZstdDictDecompress(ob, true).use { dict ->
+                        com.github.luben.zstd.ZstdDecompressCtx().use { d ->
+                            d.loadDict(dict)
+                            val n = d.decompressDirectByteBuffer(nb, 0, m.apkSize.toInt(), pb, 0, patch.size)
+                            if (n.toLong() != m.apkSize) throw IOException("patch gave $n bytes, not ${m.apkSize}")
+                        }
+                    }
+                    nb.force()
+                }
+            }
+            if (!part.renameTo(file)) { part.delete(); throw IOException("could not rename") }
+            logShipper.info("update", "Made ${m.versionName} from a ${patch.size / 1000} KB patch in ${System.currentTimeMillis() - t} ms")
+            file
+        }.onFailure {
+            Log.w(TAG, "patch failed: ${it.message}")
+            logShipper.info("update", "No patch used (${it.javaClass.simpleName}: ${it.message}), downloading the whole build")
+            file.delete()
+        }.getOrNull()
     }
 
     private fun downloadApk(context: Context, url: String, versionCode: Int, expectedSize: Long, keepUrl: Boolean = false): File? {

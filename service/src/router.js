@@ -29,7 +29,7 @@ import * as messageMode from './message-mode.js';
 import * as layingOut from './intuition/laying-out.js';
 import { cleanName as cleanPanName, mapName as mapPanName, callsOwnName, nameLine as panNameLine } from './pan-name.js';
 // The smart model: the person's own terminal (task 1091), picked in Settings (smart-model-pick.js).
-import { smartModel } from './smart-model-pick.js';
+import { smartModel, smartModelMissing, noSmartModelLine } from './smart-model-pick.js';
 import { projectTurn, projectAnswerModel, projectReply } from './projects.js';
 import { recordTiming, step } from './voice-timing.js';
 import { noteAnswer } from './turn-parts.js';
@@ -4575,6 +4575,15 @@ answer an earlier question, and do not narrate what the context blocks mention.`
     // login through the hub's Claude terminal (the sdk provider, claude -p), the owner Nov 26. Only
     // the problem goes, names anonymized (anonymizeForAI), no memory and no talk. The local voice
     // model got 4 of 5 laid-out problems wrong on the layout bench. Falls back to the usual chain.
+    // No smart model to ask (he said not now, or Claude is not signed in): said plainly, never a
+    // guess from the voice model (board 1128; the guide and Setup promise it).
+    const noSmart = laidOut && !claudeQuiet ? smartModelMissing() : null;
+    if (noSmart) {
+      console.log(`[routeStream] a laid-out problem, no smart model (${noSmart}) - said plainly`);
+      notePath('no_smart_model');
+      yield JSON.stringify({ intent: 'query', addressed: 0.9, response: noSmartModelLine(noSmart) });
+      return;
+    }
     if (laidOut && !claudeQuiet) {
       console.log(`[routeStream] a problem laid out over ${laidOut + 1} lines - ${smartModel()} works it out, not ${studentModel || 'the voice model'}`);
       notePath('problem');

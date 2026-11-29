@@ -9,17 +9,55 @@ import { readFileSync } from 'fs';
 import { get, run, getOllamaUrl } from './db.js';
 import { terminalsHere } from './cli-models.js';
 import { ownLine, testMinutes } from './smart-model-test.js';
+import { checkSmartModel } from './smart-model.js';
 
 export const DEFAULT_SMART_MODEL = 'anthropic:claude-sonnet-5-5';
 
-/** The person's pick, read per turn; Claude when nothing is picked. */
-export function smartModel() {
+// "Not now" on the smart model screen (Setup, the phone's cards) saves this.
+export const NO_SMART_MODEL = 'none';
+
+function savedPick() {
   try {
     const row = get("SELECT value FROM settings WHERE key = 'smart_model'");
-    const v = row ? String(row.value).replace(/^"|"$/g, '').trim() : '';
-    if (v) return v;
-  } catch {}
-  return DEFAULT_SMART_MODEL;
+    return row ? String(row.value).replace(/^"|"$/g, '').trim() : '';
+  } catch { return ''; }
+}
+
+/** The person's pick, read per turn; Claude when nothing (or "not now") is picked. */
+export function smartModel() {
+  const v = savedPick();
+  return v && v !== NO_SMART_MODEL ? v : DEFAULT_SMART_MODEL;
+}
+
+// Whether Claude is signed in comes from smart-model.js, which starts the Claude program: its
+// answer is kept here and asked again in the background every ten minutes, never on a turn.
+let claudeState = null;
+let claudeAt = 0;
+function refreshClaude() {
+  if (Date.now() - claudeAt < 10 * 60_000) return;
+  claudeAt = Date.now();
+  checkSmartModel().then((v) => { claudeState = v?.state || null; }).catch(() => {});
+}
+
+/**
+ * Null when there is a smart model to ask. Else why not: 'skipped' (he said not now) or
+ * 'signed_out' / 'missing' (Claude is picked but not signed in, or not there). Board 1128.
+ */
+export function smartModelMissing() {
+  const v = savedPick();
+  if (v === NO_SMART_MODEL) return 'skipped';
+  if (smartModel().startsWith('anthropic:')) {
+    refreshClaude();
+    if (claudeState === 'signed_out' || claudeState === 'missing') return claudeState;
+  }
+  return null;
+}
+
+/** What ΠAN says, instead of guessing, when a turn needs the smart model and there is none. */
+export function noSmartModelLine(why) {
+  if (why === 'signed_out') return "That one needs your smart model, and Claude isn't signed in on your computer. You can sign in again from Settings, at the top.";
+  if (why === 'missing') return "That one needs your smart model, and the Claude program on your computer is missing. Running Setup again on your computer puts it back.";
+  return "That one needs a smart model, and you haven't added one yet. You can add one in Settings, at the top.";
 }
 
 // Antigravity's own default model took 12 to 16 s on the trains problem; its flash model about 9 s
@@ -98,6 +136,10 @@ export function benchLine(id) {
 /** Saves the pick if this hub offers it. Returns the saved id, or null for a choice it does not have. */
 export async function setSmartModel(id) {
   const want = String(id || '').trim();
+  if (want === NO_SMART_MODEL) {
+    run("INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES ('smart_model', :v, datetime('now','localtime'))", { ':v': want });
+    return want;
+  }
   const choices = await smartModelChoices();
   if (!choices.some((c) => c.id === want)) return null;
   run("INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES ('smart_model', :v, datetime('now','localtime'))", { ':v': want });
