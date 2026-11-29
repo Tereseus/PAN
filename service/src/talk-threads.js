@@ -1,0 +1,369 @@
+// Talk threads (board 1143, the owner Nov 29): every topic in a talk is a small thread of its own,
+// kept on the hub, so "back to the boat name" brings that whole topic back, however long ago it was.
+// The phone sends only its last 40 lines (20 exchanges), and in a real conversation (about nine
+// topics a call, about twelve turns each, Switchboard) that is the current topic and the one before.
+//
+// A thread: a name, ΠAN's own words there (the first sentence of each reply, kept by code), what was
+// left open, when it started and was last talked about, pointers to its lines (the RouterCommand
+// event ids, never copies of the words) and one vector (the mean of its exchanges' vectors).
+//
+// Where a topic ends is read by rules first (intuition/conversation.js stems: his new line shares no
+// word with the topic's last lines), then the vector: an exchange close in meaning to the thread
+// stays in it. All vector work runs in the background after the reply, never on the turn; the only
+// cost on a turn is finding a thread, and only for a line that reaches back (reachesBack).
+//
+// His threads are kept in the table talk_threads (main database, per org). Bench turns (a device
+// id ending -bench) keep theirs in memory, per device, and never touch his tables.
+
+import { run, all, insert } from './db.js';
+import { embedBatch, cosineSimilarity, toBlob, fromBlob } from './memory/embeddings.js';
+import { contentStems, topicLabel } from './intuition/conversation.js';
+
+const GAP_MS = 30 * 60_000;      // a talk that went quiet this long starts a new thread
+const SAME_COS = Number(process.env.TT_SAME ?? 0.5);           // an exchange this close to the thread's mean stays in it
+const RECENT_LINES = 6;          // the thread's last lines whose words a new line is checked against
+const LOCAL_EX = Number(process.env.TT_LOCAL ?? 3); // the last exchanges a new one is compared with
+const FIND_MIN = 0.5;            // below this no thread is close enough to bring back
+const W_MEAN = Number(process.env.TT_W_MEAN ?? 0.4);   // the thread as a whole vs its closest exchange
+const W_WORDS = Number(process.env.TT_W_WORDS ?? 0.15); // his topic words found in the thread
+const W_CARD = Number(process.env.TT_W_CARD ?? 0.5);    // the thread's own words as one vector
+const DAY_MS = 18 * 3600_000;    // "today's" threads, searched first
+const KEEP_RAM = 60;             // threads per org kept in memory
+const BENCH_MAX = 400;           // bench talks kept in memory at once
+
+const clip = (s, n) => { const t = String(s || '').replace(/\s+/g, ' ').trim(); return t.length > n ? t.slice(0, n - 1).replace(/\s+\S*$/, '') + '…' : t; };
+const firstSentence = (s) => clip(String(s || '').trim().split(/(?<=[.!?])\s+/)[0], 160);
+
+// ── Lines that reach back ──────────────────────────────────────────────────
+// By form: he points at what ΠAN said or picked, or goes back to a topic by name. "strong" lines are
+// almost always about this talk; "weak" ones ("who came up with ...") also fit a world question, so
+// they only count when a thread really matches.
+const STRONG = new RegExp([
+  String.raw`\b(?:you|u|my ai|my assistant|pan)\s+(?:just\s+|already\s+|earlier\s+|originally\s+|first\s+)?(?:said|say|told|picked|pick|chose|choose|named|suggested|recommended|mentioned|wanted|came up with|come up with|went with|gave|promised|landed on|settled on|decided|offered|proposed)\b`,
+  String.raw`\bwhat (?:did|was it|were|was that|was the) (?:you|it|thing|one|name|place|idea)\b`,
+  String.raw`\bback to (?:the|that|our|my|your)\b`,
+  String.raw`\bagain\s*[?.!]*\s*$`,
+  String.raw`\b(?:remind me|earlier|before|a while ago|last time)\b.{0,60}\b(?:you|we)\b`,
+  String.raw`\b(?:you|we)\b.{0,60}\b(?:earlier|before|a while ago)\b`,
+  String.raw`\b(?:we|did we|have we) (?:land|landed|settle|settled|decide|decided|agree|agreed|go with|went with|pick|picked|say|said)\b`,
+  String.raw`\bthe one you\b`,
+].join('|'), 'i');
+const WEAK = /\bwho (?:came up with|suggested|picked|named|chose|thought of|said|recommended)\b|\bwhat was (?:that|the)\b/i;
+
+/** 'strong' | 'weak' | null: does his line reach back to something said earlier? */
+export function reachesBack(text) {
+  const t = String(text || '');
+  if (STRONG.test(t)) return 'strong';
+  if (WEAK.test(t)) return 'weak';
+  return null;
+}
+
+// ── Stores ─────────────────────────────────────────────────────────────────
+// A store: { threads: [...newest last], current, queue: Promise }. A thread in memory carries its
+// lines (bench) or loads them from the events by id (his), plus the exchange vectors seen this run.
+const orgStores = new Map();
+const benchStores = new Map();
+
+let schemaReady = false;
+function ensureSchema() {
+  if (schemaReady) return;
+  run(`CREATE TABLE IF NOT EXISTS talk_threads (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    org_id TEXT NOT NULL DEFAULT 'org_personal',
+    device TEXT,
+    name TEXT NOT NULL DEFAULT '',
+    claims TEXT NOT NULL DEFAULT '[]',
+    open_items TEXT NOT NULL DEFAULT '[]',
+    event_ids TEXT NOT NULL DEFAULT '[]',
+    vector BLOB,
+    n INTEGER NOT NULL DEFAULT 0,
+    started_at INTEGER NOT NULL,
+    last_at INTEGER NOT NULL
+  )`);
+  run('CREATE INDEX IF NOT EXISTS idx_talk_threads_org_last ON talk_threads (org_id, last_at)');
+  schemaReady = true;
+}
+
+function newThread(ex, bench) {
+  return { id: null, bench, name: '', claims: [], open: [], eventIds: [], lines: [], vecSum: null, n: 0,
+    exVecs: [], started_at: ex.at, last_at: ex.at, device: ex.device || null };
+}
+
+function orgStore(orgId) {
+  let st = orgStores.get(orgId);
+  if (st) return st;
+  st = { threads: [], current: null, queue: Promise.resolve(), loaded: false };
+  orgStores.set(orgId, st);
+  return st;
+}
+function benchStore(device) {
+  let st = benchStores.get(device);
+  if (st) return st;
+  if (benchStores.size >= BENCH_MAX) benchStores.delete(benchStores.keys().next().value);
+  st = { threads: [], current: null, queue: Promise.resolve(), loaded: true, bench: true };
+  benchStores.set(device, st);
+  return st;
+}
+
+// His threads from the last day, read once per run so a Craft swap does not start them over.
+function loadToday(orgId, st) {
+  if (st.loaded) return;
+  st.loaded = true;
+  try {
+    ensureSchema();
+    const rows = all(`SELECT * FROM talk_threads WHERE org_id = :org AND last_at >= :since ORDER BY last_at ASC LIMIT ${KEEP_RAM}`,
+      { ':org': orgId, ':since': Date.now() - DAY_MS });
+    for (const r of rows) st.threads.push(fromRow(r));
+    st.current = st.threads[st.threads.length - 1] || null;
+  } catch (e) { console.warn('[threads] load:', e.message); }
+}
+
+function fromRow(r) {
+  const parse = (s) => { try { return JSON.parse(s); } catch { return []; } };
+  const vec = r.vector ? fromBlob(r.vector) : null;
+  return { id: r.id, bench: false, name: r.name, claims: parse(r.claims), open: parse(r.open_items), eventIds: parse(r.event_ids),
+    lines: null, vecSum: null, cardVec: vec, cardDirty: false, n: r.n || 0, exVecs: [], started_at: r.started_at, last_at: r.last_at, device: r.device };
+}
+
+function saveThread(orgId, th) {
+  if (th.bench) return;
+  try {
+    ensureSchema();
+    const v = { ':org': orgId, ':device': th.device, ':name': th.name, ':claims': JSON.stringify(th.claims), ':open': JSON.stringify(th.open),
+      ':ids': JSON.stringify(th.eventIds.slice(-400)), ':vec': th.cardVec ? toBlob(th.cardVec) : th.vecSum ? toBlob(mean(th)) : null, ':n': th.n, ':l': th.last_at };
+    if (th.id) run(`UPDATE talk_threads SET name = :name, claims = :claims, open_items = :open, event_ids = :ids, vector = :vec, n = :n, last_at = :l, device = :device WHERE id = :id AND org_id = :org`, { ...v, ':id': th.id });
+    else th.id = insert(`INSERT INTO talk_threads (org_id, device, name, claims, open_items, event_ids, vector, n, started_at, last_at) VALUES (:org, :device, :name, :claims, :open, :ids, :vec, :n, :s, :l)`, { ...v, ':s': th.started_at }) || null;
+  } catch (e) { console.warn('[threads] save:', e.message); }
+}
+
+const mean = (th) => th.vecSum.map((x) => x / Math.max(1, th.n));
+
+/** The thread in words, for its one vector: its name, his lines, and what ΠAN said there. */
+function cardText(th) {
+  return clip([th.name, ...(th.hisLines || []).slice(0, 8), ...th.claims.slice(0, 6)].join(' | '), 1800);
+}
+// Threads whose words changed get their vector again, a few in one call.
+async function freshCards(list, timeoutMs) {
+  const dirty = list.filter((t) => t.cardDirty || !t.cardVec);
+  for (let i = 0; i < dirty.length; i += 64) {
+    const part = dirty.slice(i, i + 64);
+    const vecs = await embedBatch(part.map(cardText), timeoutMs);
+    if (!vecs) return;
+    part.forEach((t, k) => { t.cardVec = vecs[k]; t.cardDirty = false; });
+  }
+}
+
+// ── Adding an exchange ─────────────────────────────────────────────────────
+function recentStems(th) {
+  const lines = th.lines ? th.lines.slice(-RECENT_LINES).map((l) => l.text) : [...(th.hisLines || []).slice(-3), ...th.claims.slice(-3)];
+  return contentStems(lines.join(' '));
+}
+
+/** Does this exchange belong to the thread that is going on? Rules first, then the vector. */
+function staysIn(th, ex, vec) {
+  if (!th || ex.at - th.last_at > GAP_MS) return false;
+  const his = contentStems(ex.his);
+  if (his.size < 2) return true;                                 // "why?", "okay", "which one"
+  const recent = recentStems(th);
+  if ([...his].some((s) => recent.has(s))) return true;          // a word of the topic comes back
+  // Against the thread's last few exchanges, not its whole mean: a long thread's mean turns generic
+  // and swallowed every topic after it (offline, threshold 0.45: one thread for a 137 line talk).
+  const lastFew = th.exVecs.slice(-LOCAL_EX);
+  const whole = lastFew.length ? lastFew[0].map((_, i) => lastFew.reduce((a, v) => a + v[i], 0) / lastFew.length) : th.vecSum ? mean(th) : th.cardVec;
+  if (vec && whole) return cosineSimilarity(vec, whole) >= SAME_COS;
+  return false;
+}
+
+function addTo(th, ex, vec) {
+  if (th.lines) th.lines.push({ who: 'User', text: ex.his, at: ex.at }, { who: 'PAN', text: ex.said, at: ex.at });
+  if (ex.eventId) th.eventIds.push(ex.eventId);
+  th.hisLines = [...(th.hisLines || []), ex.his].slice(-12);
+  const said = firstSentence(ex.said);
+  if (said && !th.claims.includes(said)) th.claims = [...th.claims, said].slice(-8);
+  th.open = /\?\s*$/.test(String(ex.said || '').trim()) ? [clip(ex.said.trim().split(/(?<=[.!?])\s+/).pop(), 140)] : [];
+  if (vec) {
+    th.vecSum = th.vecSum ? th.vecSum.map((x, i) => x + vec[i]) : vec.slice();
+    th.n += 1;
+    th.exVecs.push(vec);
+    if (th.exVecs.length > 60) th.exVecs.shift();
+  }
+  // The name settles over the thread's first few lines, his words first.
+  if ((th.hisLines.length <= 6) || !th.name) th.name = topicLabel(th.hisLines.slice(0, 6)) || topicLabel([said]) || th.name || 'this';
+  th.last_at = ex.at;
+  th.cardDirty = true;
+}
+
+function place(st, ex, vec, orgId) {
+  let th = st.current;
+  if (!staysIn(th, ex, vec)) {
+    th = newThread(ex, !!st.bench);
+    if (st.bench) th.lines = [];
+    st.threads.push(th);
+    if (st.threads.length > KEEP_RAM && !st.bench) st.threads.shift();
+    st.current = th;
+  } else if (th && !th.lines && st.bench) th.lines = [];
+  addTo(th, ex, vec);
+  saveThread(orgId, th);
+}
+
+/**
+ * One answered turn: his line and ΠAN's reply. Returns at once; the vector and the thread work run
+ * in the background, one turn after another per org (or per bench device).
+ */
+export function noteThreadTurn({ orgId = 'org_personal', device = null, his, said, eventId = null, at = Date.now(), bench = false }) {
+  const h = String(his || '').trim(), s = String(said || '').trim();
+  if (!h || !s || s.startsWith('[')) return;
+  const st = bench ? benchStore(device) : orgStore(orgId);
+  const ex = { his: h, said: s, at, eventId, device };
+  st.queue = st.queue.then(async () => {
+    if (!bench) loadToday(orgId, st);
+    const vecs = await embedBatch([`${h}\n${s}`], 15000);
+    place(st, ex, vecs?.[0] || null, orgId);
+    // The thread's own vector, again now its words changed: ready before he ever reaches back.
+    if (st.current && W_CARD > 0) { await freshCards([st.current], 15000); saveThread(orgId, st.current); }
+  }).catch((e) => console.warn('[threads] note:', e.message));
+}
+
+/**
+ * A bench talk fed in at once (POST /api/v1/threads/bench-ingest): the lines so far, User/PAN in
+ * turn, placed exactly as live turns would be, the vectors read in a few calls. Waits until done.
+ */
+export async function ingestBench(device, lines, at0 = Date.now() - 3600_000) {
+  if (!/-bench$/.test(String(device || ''))) throw new Error('bench devices only');
+  const st = benchStore(device);
+  const exs = [];
+  for (let i = 0; i + 1 < lines.length; i++) {
+    const [w1, t1] = lines[i], [w2, t2] = lines[i + 1];
+    if (w1 === 'User' && w2 === 'PAN') { exs.push({ his: t1, said: t2, at: at0 + exs.length * 20_000, device }); i++; }
+  }
+  // Only what this store has not seen yet (a talk is fed again before each of its jump-backs).
+  const seen = st.seenExchanges || 0;
+  const fresh = exs.slice(seen);
+  const vecs = [];
+  for (let i = 0; i < fresh.length; i += 64) {
+    const part = await embedBatch(fresh.slice(i, i + 64).map((e) => `${e.his}\n${e.said}`), 60000);
+    vecs.push(...(part || fresh.slice(i, i + 64).map(() => null)));
+  }
+  await st.queue;
+  fresh.forEach((ex, k) => place(st, ex, vecs[k], 'bench'));
+  st.seenExchanges = exs.length;
+  return { exchanges: exs.length, added: fresh.length, threads: st.threads.length };
+}
+
+// ── Finding a thread ───────────────────────────────────────────────────────
+function score(th, q, qStems) {
+  if (!th.vecSum && !th.cardVec) return 0;
+  const c = th.vecSum ? cosineSimilarity(q, mean(th)) : 0;
+  const card = th.cardVec ? cosineSimilarity(q, th.cardVec) : c;
+  const best = th.exVecs.length ? Math.max(...th.exVecs.map((v) => cosineSimilarity(q, v))) : c;
+  const words = contentStems([th.name, ...(th.hisLines || []), ...th.claims].join(' '));
+  const shared = qStems.size ? [...qStems].filter((s) => words.has(s)).length / qStems.size : 0;
+  return W_CARD * card + (1 - W_CARD) * (W_MEAN * c + (1 - W_MEAN) * best) + W_WORDS * shared;
+}
+
+// "back to", "what did you pick for": the reaching words say nothing about which topic.
+const REACH_WORDS = /\b(?:back to|what (?:did|was it|were|was that|was the)|you (?:just |earlier )?(?:said|picked|chose|named|suggested|wanted|came up with|went with|told me)|my ai|again|earlier|remind me|who (?:came up with|suggested|picked|named)|thing|stuff|one)\b/gi;
+
+/**
+ * The thread his line goes back to, or null. Today's threads first, then older ones of his. Bench
+ * devices search only their own talk. { thread, score, lines } with the lines read for the prompt.
+ */
+export async function findThread({ orgId = 'org_personal', device = null, text, bench = false, timeoutMs = 1500 }) {
+  const st = bench ? benchStores.get(device) : orgStore(orgId);
+  if (!st) return null;
+  if (!bench) loadToday(orgId, st);
+  const topicWords = String(text || '').replace(REACH_WORDS, ' ').replace(/\s+/g, ' ').trim() || String(text || '');
+  const vecs = await embedBatch([topicWords], timeoutMs);
+  const q = vecs?.[0];
+  if (!q) return null;
+  const qStems = contentStems(topicWords);
+  let pool = st.threads.filter((t) => bench || Date.now() - t.last_at <= DAY_MS);
+  if (W_CARD > 0) await freshCards(pool, Math.max(timeoutMs, 4000));
+  let best = null;
+  const pick = (list) => { for (const th of list) { const s = score(th, q, qStems); if (!best || s > best.score) best = { thread: th, score: s }; } };
+  pick(pool);
+  if (!bench && (!best || best.score < FIND_MIN)) {
+    try {
+      ensureSchema();
+      const older = all(`SELECT * FROM talk_threads WHERE org_id = :org AND last_at < :since ORDER BY last_at DESC LIMIT 500`,
+        { ':org': orgId, ':since': Date.now() - DAY_MS }).map(fromRow);
+      pick(older);
+    } catch (e) { console.warn('[threads] older:', e.message); }
+  }
+  if (!best || best.score < FIND_MIN) return best ? { thread: null, score: best.score } : null;
+  return { ...best, lines: pickLines(st, best.thread, q) };
+}
+
+// What to show from a found thread. A topic is sometimes cut in two where the talk drifted, so the
+// threads either side come along when they are short, and the exchanges closest to his line are
+// the ones shown (with the thread's first one), in the order they were said.
+function pickLines(st, th, q) {
+  const i = st.threads.indexOf(th);
+  const near = [th];
+  if (th.lines && i >= 0) {
+    for (const j of [i - 1, i + 1]) { const o = st.threads[j]; if (o && o.lines && o.n <= 4) near.push(o); }
+  }
+  near.sort((a, b) => a.started_at - b.started_at);
+  const exs = [];
+  for (const t of near) {
+    const lines = threadLines(t);
+    for (let k = 0; k + 1 < lines.length; k += 2) exs.push({ his: lines[k], said: lines[k + 1], vec: t.exVecs[k / 2] || null, first: k === 0 && t === th });
+  }
+  if (exs.length <= 6 || !exs.some((e) => e.vec)) return exs.slice(0, 3).concat(exs.length > 6 ? exs.slice(-3) : []).flatMap((e) => [e.his, e.said]);
+  const ranked = exs.map((e, k) => ({ k, s: e.vec ? cosineSimilarity(q, e.vec) : -1 })).sort((a, b) => b.s - a.s).slice(0, 4).map((r) => r.k);
+  const keep = new Set([...ranked, exs.findIndex((e) => e.first)]);
+  const out = [];
+  let last = -2;
+  for (let k = 0; k < exs.length; k++) {
+    if (!keep.has(k)) continue;
+    if (last >= 0 && k > last + 1) out.push(null);
+    out.push(exs[k].his, exs[k].said);
+    last = k;
+  }
+  return out;
+}
+
+// The thread's lines: in memory for a bench talk, read back from the events for his.
+function threadLines(th) {
+  if (th.lines) return th.lines;
+  if (!th.eventIds?.length) return [];
+  try {
+    const ids = th.eventIds.slice(-60).map(Number).filter(Number.isFinite).join(',');
+    const rows = all(`SELECT data, created_at FROM events WHERE id IN (${ids}) ORDER BY id ASC`);
+    const out = [];
+    for (const r of rows) {
+      let d = {}; try { d = JSON.parse(r.data); } catch {}
+      if (d.text) out.push({ who: 'User', text: String(d.text) });
+      if (d.result) out.push({ who: 'PAN', text: String(d.result) });
+    }
+    return out;
+  } catch { return []; }
+}
+
+/**
+ * The thread for the prompt: its name, its first and last lines (the pick is usually early, where
+ * it ended is late), and what ΠAN itself said there. About 300 words at most: the hub model reads
+ * about 165 a second.
+ */
+export function threadBlock(hit) {
+  if (!hit?.thread) return '';
+  const th = hit.thread;
+  const shown = (hit.lines || []).slice(0, 14);
+  const body = shown.map((l) => l ? `${l.who}: ${clip(l.text, 180)}` : '...').join('\n');
+  const said = th.claims.slice(0, 6).map((c) => `"${c}"`).join(' ');
+  return [`Earlier in this talk, about ${th.name || 'this'} (the PAN lines are yours, you said them):`, body,
+    said ? `What you said there yourself: ${said}` : ''].filter(Boolean).join('\n');
+}
+
+/** Today's threads, for GET /api/v1/threads (owner) and the tests. Never the lines themselves. */
+export function threadsNow(orgId = 'org_personal') {
+  const st = orgStore(orgId);
+  loadToday(orgId, st);
+  return st.threads.map((t) => ({ id: t.id, name: t.name, claims: t.claims, open: t.open, exchanges: t.n, started_at: t.started_at, last_at: t.last_at }));
+}
+
+/** For tests: forget a bench device's talk. */
+export function dropBench(device) { benchStores.delete(device); }
+
+/** For the offline check: a bench device's threads in order. */
+export function benchThreads(device) { return benchStores.get(device)?.threads || []; }

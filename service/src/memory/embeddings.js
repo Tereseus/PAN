@@ -434,4 +434,25 @@ async function embedForWrite(text) {
   return r.vec ?? null;
 }
 
-export { embed, embedQuery, embedForWrite, embedForWriteDetailed, cosineSimilarity, toBlob, fromBlob, resetOllamaStatus, EMBED_DIM, EMBED_MODEL };
+
+// Many texts in one call (Ollama /api/embed), for talk threads (talk-threads.js): a long talk's
+// lines read in the background, or a bench talk fed in at once. The real model only: null when it
+// is not there or too slow. Vectors come back normalised; cosine reads them the same either way.
+async function embedBatch(texts, timeoutMs = 20000) {
+  const list = (texts || []).map((t) => String(t || '').slice(0, 2000));
+  if (!list.length) return [];
+  try {
+    const { url, model } = await _resolveEmbedTarget();
+    const res = await fetch(`${url}/api/embed`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model, input: list, keep_alive: -1 }),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    return Array.isArray(data.embeddings) && data.embeddings.length === list.length ? data.embeddings : null;
+  } catch { return null; }
+}
+
+export { embedBatch, embed, embedQuery, embedForWrite, embedForWriteDetailed, cosineSimilarity, toBlob, fromBlob, resetOllamaStatus, EMBED_DIM, EMBED_MODEL };

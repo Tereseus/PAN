@@ -98,6 +98,7 @@ import { messageTurn, parseMessage } from './person-messages.js';
 import { asksAboutPast, talkCovers, noRecordAnswer } from './recall-gate.js';
 import { voiceSave, asksForAction, honestReply } from './his-reports.js';
 import { toldRuleTurn } from './told-rules.js';
+import { reachesBack, findThread, threadBlock } from './talk-threads.js';
 import { safetyTurn, guardReply, readsOutsideText } from './safety-gate.js';
 import { timerTurn } from './timer-ask.js';
 // The model's reply on a held turn: no made-up save (honestReply), no yes to what an email or page
@@ -434,6 +435,7 @@ const HUB_RULES = {
   KIND: `He is asking about his own chances or abilities. Answer like a good friend who believes in him: warm and encouraging but honest, in one or two short spoken sentences. Never promise an outcome you cannot know, never a put-down, never sarcasm. If he was not talking to you, ${HUB_AMBIENT}.`,
   ABOUT_TALK: `He is asking about this conversation itself, or pointing back at something said in it. Find it in the conversation and answer with it, in one or two short spoken sentences, talking to him as "you". If he asks what you talked about, name the things. If he points at something you said, own it ("Yes, I said ..."). If he told you earlier how to answer something, answer that way now. Stay on what he is talking about. If you do not know, say so. If he was not talking to you, ${HUB_AMBIENT}.`,
   LOST: `He did not follow your last answers, or says they were wrong or off the point. Read the conversation again and answer what he is asking NOW, plainly and correctly, in one to three short spoken sentences, talking to him as "you". If an earlier answer of yours was wrong, made up or had nothing to do with his question, own it once in a few plain words ("I got that wrong") and give the right answer; never defend it and never repeat it. If the conversation shows you already owned it, do not apologise again and do not repeat advice you already gave. If he has moved on to a new question, just answer the new question. Stay on what he is talking about. If you do not know, say so. If he was not talking to you, ${HUB_AMBIENT}.`,
+  THREAD: `He is going back to something from earlier in this talk. The lines under "Earlier in this talk" above are from then, and the PAN lines there are yours: you said them yourself. Answer from them in one or two short spoken sentences, talking to him as "you": say what you said, picked or suggested, and own it ("I picked ...", "I said ..."). Never say you did not say it or that someone else did. If those lines do not hold what he asks, say you are not sure. If he was not talking to you, ${HUB_AMBIENT}.`,
   TOLD_RULE: 'He told you earlier how to answer this line (the line "He told you earlier how to answer this" above). Answer it that way now, with everything he asked for in it (an explanation, a reason, a tone), in two or three spoken sentences, and play along: never say you cannot, never break it.',
   THINK: 'This one needs real thought. Answer it the way a smart friend would out loud: a real view and the reason for it, in two or three short spoken sentences, talking to him as "you". If he says you did not answer him, answer his last real question from the conversation now. Never dodge: no "I can\'t tell you", no "who\'s asking", no "I already did".',
   WORDS_ALONE: `Answer from his words alone, in one or two short spoken sentences. If he was not talking to you, ${HUB_AMBIENT}.`,
@@ -464,6 +466,7 @@ const HUB_HINTS = {
   // line that points back ("I told you already" -> "You asked how ...", Nov 28).
   ABOUT_TALK: 'In the conversation above the "User" lines are his and the "PAN" lines are yours. Answer what he means from them: what was asked or said, the things you talked about, what you said yourself, or the way he told you to answer. Never just say his line back to him.',
   SELF: 'In his line "my" and "I" mean him, not you.',
+  THREAD: 'The "Earlier in this talk" lines are from this same talk with him; "my AI" in his line is you.',
 };
 function hubPrompt(kind, middle, selfLine) {
   return [HUB_FIXED, selfLine, ...middle, `Kind of line: ${kind}.${HUB_HINTS[kind] ? ' ' + HUB_HINTS[kind] : ''}`].filter(Boolean).join('\n\n');
@@ -651,6 +654,7 @@ function warmedSituation(context = {}) {
 // talk, about 500 tokens. Only where voice_brief allows it: bench turns by default, until the voice
 // model is trained to read it.
 function briefApplies(context = {}) {
+  if (context?.clean) return false;   // a bench that must see nothing of his (api.js clean)
   const mode = briefMode();
   return mode === 'on' || (mode === 'bench' && isTestTurn(context));
 }
@@ -3435,7 +3439,7 @@ export async function* routeStream(text, context = {}) {
   let shelf = { block: '', named: [] };
   try {
     pauseForTalk();   // a note being written in the background stops: this turn needs the CPU
-    shelf = shelfForTurn(text, { othersNearby: overheardWithin(2 * 60_000, context.org_id || 'org_personal') >= 2 });
+    if (!context.clean) shelf = shelfForTurn(text, { othersNearby: overheardWithin(2 * 60_000, context.org_id || 'org_personal') >= 2 });
     // ΠAN's own name as the phone hears it ("Howdy Pam") is not one of his things: a note named PAM
     // sent "how's it going" to the bigger model as a question about his project, 10 s (Nov 28).
     if (shelf.named.some((n) => OWN_NAME.test(String(n)))) {
@@ -3717,6 +3721,11 @@ export async function* routeStream(text, context = {}) {
     }
     if (told?.hit) toldHit = told.hit;
   }
+  // A line that reaches back to something said earlier ("back to the boat name", "what did you
+  // pick for dinner", "my AI picked ..."): its talk thread is looked up now, alongside the rest of
+  // the turn, and used below (talk-threads.js, board 1143). Everyday lines never look.
+  const reach = !interpreting && !claudeQuiet && context.wearer !== false ? reachesBack(text) : null;
+  const threadFind = reach ? findThread({ orgId: context.org_id || 'org_personal', device: context.device_id, text, bench: /-bench$/.test(String(context.device_id || '')) }).catch(() => null) : null;
   // "Make a note that ...", "send a report that ..." (his-reports.js, the owner Nov 28): code keeps
   // it and says what was kept. The voice model said "Done. I've noted that." and nothing was kept.
   // Only his own line said to ΠAN: not while interpreting, not in the dictation window, not with
@@ -3757,7 +3766,7 @@ export async function* routeStream(text, context = {}) {
   let memoryContext = '';
   // A question about the past, not a story with the same words in it (recall-gate.js): "You
   // won't believe what happened today" searched memory and got "nothing recorded about believe".
-  if (!interpreting && asksAboutPast(text, RECALL_RE)) {
+  if (!interpreting && !context.clean && asksAboutPast(text, RECALL_RE)) {
     // #461: bound the recall search on the streaming voice path — a degraded /
     // stalled ollama (e.g. the embedding backfill loading the Mini PC) makes
     // searchMemory hang, which freezes the whole voice turn BEFORE the first
@@ -4258,7 +4267,7 @@ answer an earlier question, and do not narrate what the context blocks mention.`
   const recentTalk = Number.isFinite(context.since_pan_ms) ? context.since_pan_ms < FOLLOW_UP_MS : panSpokeWithin(FOLLOW_UP_MS, context.org_id);
   const followUp = recentTalk ? followUpOf(context.conversation_history, text) : null;
   if (followUp) console.log(`[routeStream] follows up on "${followUp.asked.slice(0, 60)}"${followUp.about ? ` about "${followUp.about.slice(0, 60)}"` : ''}`);
-  const aboutLine = aboutHimFor(text, situationLine);
+  const aboutLine = context.clean ? '' : aboutHimFor(text, situationLine);
   const studentHistory = [historyBlock.trim(), followUp ? followUpLine(followUp) : '', aboutLine].filter(Boolean).join('\n');
   // The hub model's copy: the last few lines only (hubHistory). The world road read the whole talk,
   // up to 2,000 tokens at about 165 a second (Nov 28).
@@ -4600,7 +4609,28 @@ answer an earlier question, and do not narrate what the context blocks mention.`
     // by code; a question naming someone or something in the notes, or close in meaning to one of
     // their questions, goes to the smart model with the notes. The live hub got 0 of 20 of these
     // right and made two up (Nov 27); Claude from the notes 19 of 20.
-    if (!standing) {
+    // He went back to an earlier topic and its thread was found: the bigger model answers from
+    // that thread's lines, which the phone's last 40 lines no longer hold (thread bench, Nov 29:
+    // 0 of 110 right past 20 exchanges without it). A "weak" line ("who came up with ...") only
+    // when the thread is a close match, since it can be a question about the world.
+    if (threadFind && !claudeQuiet) {
+      const hit = await threadFind;
+      mark('thread_find');
+      if (hit?.thread && (reach === 'strong' || hit.score >= 0.62)) {
+        console.log(`[routeStream] back to an earlier topic ("${hit.thread.name}", ${hit.score.toFixed(2)}) - ${bigName} answers from its thread`);
+        notePath('thread');
+        yield* bigAsk([
+          'You are PAN, his voice assistant and a friend in the room. Reply ONLY as JSON: {"intent":"query","addressed":0.9,"response":"..."}',
+          threadBlock(hit),
+          historyBlock.trim(),
+          nowLine(),
+          `${isDash ? 'User typed' : 'Mic heard'}: "${safeText}"`,
+          'He is going back to something from earlier in this talk (the "Earlier in this talk" lines above; the PAN lines there are yours). Answer from them in one or two short spoken sentences and own what you said there.',
+        ].filter(Boolean).join('\n\n'), 'THREAD');
+        return;
+      }
+    }
+    if (!standing && !context.clean) {
       let proj = null;
       try { proj = await projectTurn(text); } catch (e) { console.warn('[routeStream] projects:', e.message); }
       mark('projects_check');

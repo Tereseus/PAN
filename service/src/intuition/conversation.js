@@ -345,3 +345,10 @@ export function followUpLine(fu) {
   const clean = (s) => String(s).replace(/[\s.?!]+$/, '').slice(0, 160);
   return `(He is following up on the last thing he asked: ${clean(fu.asked)}${fu.about ? `, which was about: ${clean(fu.about)}` : ''}.)`;
 }
+
+// For talk threads (talk-threads.js, board 1143): the same stems and topic words, read over any lines.
+export { stems as contentStems };
+/** The topic words of some lines, the way the conversation's own topic is named. */
+export function topicLabel(texts, now = Date.now()) {
+  return topicOf((texts || []).map((text) => ({ text, at: now })), now).label;
+}

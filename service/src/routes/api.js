@@ -396,11 +396,16 @@ function recordVoiceTurn(req, { text, result, deviceId, turnId, sensors }) {
     const answered = intent !== 'ambient' && intent !== 'cancelled' && (!!response && response !== '[AMBIENT]' || !!result?.camera);
     const orgId = req.org_id || 'org_personal';
     if (answered) {
-      insertEvent(req, 'RouterCommand', JSON.stringify({
+      const eventId = insertEvent(req, 'RouterCommand', JSON.stringify({
         text, intent, result: response, addressed: result?.addressed ?? null,
         camera: !!result?.camera, device_id: deviceId, turn_id: turnId, source: 'phone-voice',
         place: sensors?.phone?.gps?.address || null,
       }));
+      // Talk threads (talk-threads.js, board 1143): the turn joins its topic's thread, in the
+      // background. Only his main memory: an incognito or other scope keeps no thread.
+      if (response && !response.startsWith('[') && (req.panScope || 'main') === 'main') {
+        import('../talk-threads.js').then(({ noteThreadTurn }) => noteThreadTurn({ orgId, device: deviceId, his: text, said: response, eventId: Number(eventId) || null })).catch(() => {});
+      }
     }
     import('../conv-state-watcher.js').then(async ({ noteUtterance, noteLook }) => {
       noteUtterance({ orgId, text, isFinal: true, source: answered ? 'him' : 'room', deviceId, distill: answered });
@@ -2610,6 +2615,9 @@ router.post('/query/stream', async (req, res) => {
         personality: typeof req.body.personality === 'string' ? req.body.personality : undefined,
         // App 0.5.61+: this device's own name for ΠAN (pan-name.js, task 1082), '' or left out = ΠAN.
         pan_name: typeof req.body.pan_name === 'string' ? req.body.pan_name : undefined,
+        // A bench that must not see anything of his (the thread bench, Nov 29: a reply named his
+        // game project): no brief, no notes on the shelf, no memory search, no project notes.
+        clean: !!bench && !person && req.body.clean === true,
         // App 0.4.73+: how long ago PAN last stopped talking. The bench records no turns, so
         // this is the only thing that tells a talk from a stray line there.
         since_pan_ms: Number.isFinite(req.body.since_pan_ms) ? req.body.since_pan_ms : undefined,
@@ -2649,6 +2657,11 @@ router.post('/query/stream', async (req, res) => {
             if (spoken && !spoken.startsWith('[') && !['ambient', 'cancelled'].includes(event.result?.intent)) noteSaid(tailKey, spoken);
           }
           if (!bench && !person && !forget) recordVoiceTurn(req, { text, result: event.result, deviceId, turnId, sensors: parsedSensors });
+          // A bench turn's own threads, in memory per bench device (talk-threads.js); never his.
+          if (bench && !person && !forget && /-bench$/.test(String(deviceId || ''))) {
+            const said = String(event.result?.response || '').trim();
+            if (said && !['ambient', 'cancelled'].includes(event.result?.intent)) import('../talk-threads.js').then(({ noteThreadTurn }) => noteThreadTurn({ device: deviceId, his: text, said, bench: true })).catch(() => {});
+          }
           // The turn for his next report, and a complaint filed when this line is one (his-reports.js).
           // After the reply has gone out; the diagnosis runs later in the background.
           if (!bench && !person && !forget && !voiceTestDevice(realId)) {
@@ -3103,6 +3116,26 @@ router.post('/voice/speech-timing', express.json({ limit: '64kb' }), (req, res) 
         lines, gaps, max_gap_ms: gaps.length ? Math.max(...gaps.map((g) => g.ms)) : null, build_ratio: n(b.build_ratio) });
     }
     res.json({ ok: true });
+  } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
+});
+
+// Talk threads (talk-threads.js, board 1143): every topic of a talk kept as a small thread.
+//   GET  /api/v1/talk-threads                today's threads: name, ΠAN's own words, what is open
+//   POST /api/v1/talk-threads/bench-ingest   { device: "<id>-bench", lines: [["User","..."],["PAN","..."]] }
+//        a bench talk's lines so far, placed as live turns would be (in memory, never his tables)
+router.get('/talk-threads', async (req, res) => {
+  try {
+    const { threadsNow } = await import('../talk-threads.js');
+    res.json({ ok: true, threads: threadsNow(req.org_id || 'org_personal') });
+  } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
+});
+router.post('/talk-threads/bench-ingest', async (req, res) => {
+  try {
+    const device = String(req.body?.device || '');
+    const lines = Array.isArray(req.body?.lines) ? req.body.lines.filter((l) => Array.isArray(l) && l.length === 2).map(([w, t]) => [String(w), String(t)]) : null;
+    if (!/-bench$/.test(device) || !lines) return res.status(400).json({ ok: false, error: 'give a device ending -bench and lines' });
+    const { ingestBench } = await import('../talk-threads.js');
+    res.json({ ok: true, ...(await ingestBench(device, lines)) });
   } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
 });
 
