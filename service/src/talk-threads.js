@@ -15,7 +15,8 @@
 // His threads are kept in the table talk_threads (main database, per org). Bench turns (a device
 // id ending -bench) keep theirs in memory, per device, and never touch his tables.
 
-import { run, all, insert } from './db.js';
+import { run, all, insert, get } from './db.js';
+import { recordTiming } from './voice-timing.js';
 import { embedBatch, cosineSimilarity, toBlob, fromBlob } from './memory/embeddings.js';
 import { contentStems, topicLabel } from './intuition/conversation.js';
 
@@ -81,11 +82,16 @@ function ensureSchema() {
     last_at INTEGER NOT NULL
   )`);
   run('CREATE INDEX IF NOT EXISTS idx_talk_threads_org_last ON talk_threads (org_id, last_at)');
+  // Nov 29: the model's name for a thread (named_n: how many exchanges it had when named, 0 = the
+  // word label still) and the turns in it, so their topic marks can carry the name.
+  for (const col of ["named_n INTEGER NOT NULL DEFAULT 0", "turn_ids TEXT NOT NULL DEFAULT '[]'"]) {
+    try { run(`ALTER TABLE talk_threads ADD COLUMN ${col}`); } catch { /* already there */ }
+  }
   schemaReady = true;
 }
 
 function newThread(ex, bench) {
-  return { id: null, bench, name: '', claims: [], open: [], eventIds: [], lines: [], vecSum: null, n: 0,
+  return { id: null, bench, name: '', namedN: 0, turnIds: [], claims: [], open: [], eventIds: [], lines: [], vecSum: null, n: 0,
     exVecs: [], started_at: ex.at, last_at: ex.at, device: ex.device || null };
 }
 
@@ -121,7 +127,7 @@ function loadToday(orgId, st) {
 function fromRow(r) {
   const parse = (s) => { try { return JSON.parse(s); } catch { return []; } };
   const vec = r.vector ? fromBlob(r.vector) : null;
-  return { id: r.id, bench: false, name: r.name, claims: parse(r.claims), open: parse(r.open_items), eventIds: parse(r.event_ids),
+  return { id: r.id, bench: false, name: String(r.name || '').replace(/^([a-z])(?=[A-Z])/, (c) => c.toUpperCase()), namedN: r.named_n || 0, turnIds: parse(r.turn_ids || '[]'), claims: parse(r.claims), open: parse(r.open_items), eventIds: parse(r.event_ids),
     lines: null, vecSum: null, cardVec: vec, cardDirty: false, n: r.n || 0, exVecs: [], started_at: r.started_at, last_at: r.last_at, device: r.device };
 }
 
@@ -130,9 +136,10 @@ function saveThread(orgId, th) {
   try {
     ensureSchema();
     const v = { ':org': orgId, ':device': th.device, ':name': th.name, ':claims': JSON.stringify(th.claims), ':open': JSON.stringify(th.open),
-      ':ids': JSON.stringify(th.eventIds.slice(-400)), ':vec': th.cardVec ? toBlob(th.cardVec) : th.vecSum ? toBlob(mean(th)) : null, ':n': th.n, ':l': th.last_at };
-    if (th.id) run(`UPDATE talk_threads SET name = :name, claims = :claims, open_items = :open, event_ids = :ids, vector = :vec, n = :n, last_at = :l, device = :device WHERE id = :id AND org_id = :org`, { ...v, ':id': th.id });
-    else th.id = insert(`INSERT INTO talk_threads (org_id, device, name, claims, open_items, event_ids, vector, n, started_at, last_at) VALUES (:org, :device, :name, :claims, :open, :ids, :vec, :n, :s, :l)`, { ...v, ':s': th.started_at }) || null;
+      ':ids': JSON.stringify(th.eventIds.slice(-400)), ':vec': th.cardVec ? toBlob(th.cardVec) : th.vecSum ? toBlob(mean(th)) : null, ':n': th.n, ':l': th.last_at,
+      ':nn': th.namedN || 0, ':turns': JSON.stringify((th.turnIds || []).slice(-200)) };
+    if (th.id) run(`UPDATE talk_threads SET name = :name, claims = :claims, open_items = :open, event_ids = :ids, vector = :vec, n = :n, last_at = :l, device = :device, named_n = :nn, turn_ids = :turns WHERE id = :id AND org_id = :org`, { ...v, ':id': th.id });
+    else th.id = insert(`INSERT INTO talk_threads (org_id, device, name, claims, open_items, event_ids, vector, n, started_at, last_at, named_n, turn_ids) VALUES (:org, :device, :name, :claims, :open, :ids, :vec, :n, :s, :l, :nn, :turns)`, { ...v, ':s': th.started_at }) || null;
   } catch (e) { console.warn('[threads] save:', e.message); }
 }
 
@@ -177,6 +184,7 @@ function staysIn(th, ex, vec) {
 function addTo(th, ex, vec) {
   if (th.lines) th.lines.push({ who: 'User', text: ex.his, at: ex.at }, { who: 'PAN', text: ex.said, at: ex.at });
   if (ex.eventId) th.eventIds.push(ex.eventId);
+  if (ex.turnId) th.turnIds = [...(th.turnIds || []), ex.turnId].slice(-200);
   th.hisLines = [...(th.hisLines || []), ex.his].slice(-12);
   const said = firstSentence(ex.said);
   if (said && !th.claims.includes(said)) th.claims = [...th.claims, said].slice(-8);
@@ -187,8 +195,8 @@ function addTo(th, ex, vec) {
     th.exVecs.push(vec);
     if (th.exVecs.length > 60) th.exVecs.shift();
   }
-  // The name settles over the thread's first few lines, his words first.
-  if ((th.hisLines.length <= 6) || !th.name) th.name = topicLabel(th.hisLines.slice(0, 6)) || topicLabel([said]) || th.name || 'this';
+  // Until the model names it (nameSoon), a word label from his first lines.
+  if (!th.namedN && ((th.hisLines.length <= 6) || !th.name)) th.name = topicLabel(th.hisLines.slice(0, 6)) || topicLabel([said]) || th.name || 'this';
   th.last_at = ex.at;
   th.cardDirty = true;
 }
@@ -210,17 +218,18 @@ function place(st, ex, vec, orgId) {
  * One answered turn: his line and ΠAN's reply. Returns at once; the vector and the thread work run
  * in the background, one turn after another per org (or per bench device).
  */
-export function noteThreadTurn({ orgId = 'org_personal', device = null, his, said, eventId = null, at = Date.now(), bench = false }) {
+export function noteThreadTurn({ orgId = 'org_personal', device = null, his, said, eventId = null, turnId = null, at = Date.now(), bench = false }) {
   const h = String(his || '').trim(), s = String(said || '').trim();
   if (!h || !s || s.startsWith('[')) return;
   const st = bench ? benchStore(device) : orgStore(orgId);
-  const ex = { his: h, said: s, at, eventId, device };
+  const ex = { his: h, said: s, at, eventId, turnId, device };
   st.queue = st.queue.then(async () => {
     if (!bench) loadToday(orgId, st);
     const vecs = await embedBatch([`${h}\n${s}`], 15000);
     place(st, ex, vecs?.[0] || null, orgId);
     // The thread's own vector, again now its words changed: ready before he ever reaches back.
     if (st.current && W_CARD > 0) { await freshCards([st.current], 15000); saveThread(orgId, st.current); }
+    if (st.current) nameSoon(st.current, orgId);
   }).catch((e) => console.warn('[threads] note:', e.message));
 }
 
@@ -247,7 +256,147 @@ export async function ingestBench(device, lines, at0 = Date.now() - 3600_000) {
   await st.queue;
   fresh.forEach((ex, k) => place(st, ex, vecs[k], 'bench'));
   st.seenExchanges = exs.length;
-  return { exchanges: exs.length, added: fresh.length, threads: st.threads.length };
+  // Named as live threads are, before the bench asks anything (a name is part of what is searched).
+  // A thread that passed 2 and 5 exchanges inside one feed is named once, at its size now.
+  const t0 = Date.now();
+  const jobs = st.threads.map((th) => nameSoon(th, 'bench')).filter(Boolean);
+  await Promise.all(jobs);
+  return { exchanges: exs.length, added: fresh.length, threads: st.threads.length, named: jobs.length, name_ms: Date.now() - t0 };
+}
+
+// ── Naming a thread ────────────────────────────────────────────────────────
+// The owner, Nov 29: the topic line on his phone read "yeah had pick" and "dates need somebody",
+// word bags from his lines. The hub model names a thread instead, the way a person would call the
+// topic, once it has 2 exchanges and again at 5. In the background only: after he has been quiet
+// 8 s and no turn is running, one call at a time, a few tokens. Bench threads are named the same way.
+const NAME_AT = [2, 5];
+const QUIET_NAME_MS = 8000;
+let nameQueue = Promise.resolve();
+const delay = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/** The hub model that names threads: voice_world_model (a bench device's own one first). */
+function namingModel(bench) {
+  const read = (k) => String(get(`SELECT value FROM settings WHERE key = '${k}'`)?.value || '').replace(/^"|"$/g, '').trim();
+  try {
+    const b = bench ? read('voice_world_model_bench') : '';
+    const w = read('voice_world_model');
+    // "bench=<model>": benchmark devices only, as the router reads it (worldModel)
+    const v = /^(?:ollama|reader):\S+$/.test(b) ? b : w.startsWith('bench=') && !bench ? '' : w.replace(/^bench=/, '');
+    return /^(?:ollama|reader):\S+$/.test(v) ? v : '';
+  } catch { return ''; }
+}
+
+async function waitQuiet() {
+  while (Date.now() - (globalThis.__panLastVoiceAt || 0) < QUIET_NAME_MS || (globalThis.__panTurnsRunning || 0) > 0) await delay(1000);
+}
+
+/** The model's words, cut to a short topic name, or '' when they are not one. */
+export function cleanName(raw) {
+  let t = String(raw || '').split('\n').map((l) => l.trim()).find(Boolean) || '';
+  t = t.replace(/^(?:topic|name|title)\s*:\s*/i, '').replace(/^["'“”‘’*\s]+|["'“”‘’*.!\s]+$/g, '').trim();
+  const words = t.split(/\s+/).filter(Boolean);
+  if (!words.length || words.length > 7 || t.length > 60 || /[{}[\]<>]|AMBIENT/i.test(t)) return '';
+  // "Dinner for tonight" -> "dinner for tonight", but GPS and AI stay as they are
+  return (/^[A-Z](?![A-Z])/.test(t) ? t.charAt(0).toLowerCase() + t.slice(1) : t).replace(/\s+/g, ' ');
+}
+
+function namePrompt(lines) {
+  const talk = lines.slice(0, 10).map((l) => `${l.who}: ${clip(l.text, 200)}`).join('\n');
+  return `Here is part of a conversation between a person (User) and PAN, his voice assistant.\n\n${talk}\n\n`
+    + 'What would a person call the topic of this part? Answer with a short noun phrase of 2 to 5 words, '
+    + 'in the language of the conversation, like "a gift for his sister", "fixing the bike brakes" or '
+    + '"the trip to the lake". Only the phrase, nothing else.';
+}
+
+async function nameNow(th, orgId) {
+  const lines = threadLines(th);
+  if (lines.length < 4) return;
+  const model = namingModel(th.bench);
+  if (!model) return;
+  const n = th.n;
+  await waitQuiet();
+  const t0 = Date.now();
+  let raw = '';
+  try {
+    const { askAIWithFallback } = await import('./llm-fallback.js');
+    raw = await askAIWithFallback(namePrompt(lines), { chain: [model], maxTokens: 16, temperature: 0, timeout: 30_000,
+      caller: 'thread-name', callerClass: 'background', _skipAnonymize: true });
+  } catch (e) { console.warn('[threads] name:', e.message); return; }
+  const name = cleanName(raw);
+  th.nameMs = Date.now() - t0;
+  if (!name) return;
+  th.bag = th.bag || th.name;
+  th.name = name;
+  th.namedN = Math.min(n, NAME_AT[NAME_AT.length - 1]);
+  th.cardDirty = true;
+  if (th.bench) return;
+  saveThread(orgId, th);
+  // The topic marks of its turns carry the name now: the phone keeps the newest mark per turn.
+  for (const turn of th.turnIds || []) {
+    try { recordTiming({ turn, device: th.device, stage: 'topic', topic: `th${th.id}`, label: name }); } catch {}
+  }
+  console.log(`[threads] named "${name}" at ${n} exchanges (${th.nameMs} ms)`);
+}
+
+/** Queues a name for the thread when it has just reached 2 or 5 exchanges. Returns the job. */
+function nameSoon(th, orgId) {
+  if (th.naming) return th.naming;
+  const due = NAME_AT.filter((k) => th.n >= k && (th.namedN || 0) < k);
+  if (!due.length) return null;
+  const job = nameQueue.then(() => nameNow(th, orgId)).catch(() => {}).finally(() => { th.naming = null; });
+  th.naming = job;
+  nameQueue = job;
+  return job;
+}
+
+/** The current thread's model name for the conversation state line, or null. */
+export function currentThreadName(orgId = 'org_personal', maxAgeMs = 15 * 60_000) {
+  const th = orgStores.get(orgId)?.current;
+  return th && th.namedN && Date.now() - th.last_at <= maxAgeMs ? th.name : null;
+}
+
+/**
+ * His voice turns from before threads existed, threaded now (POST /api/v1/talk-threads/rebuild,
+ * owner): the kept RouterCommand events of the last `hours`, oldest first, through noteThreadTurn
+ * as if they had just happened, named the same way. Turns already in a thread are skipped.
+ */
+export function rebuildFromEvents(orgId = 'org_personal', hours = 72) {
+  const st = orgStore(orgId);
+  loadToday(orgId, st);
+  const have = new Set(st.threads.flatMap((t) => t.eventIds || []));
+  const since = new Date(Date.now() - hours * 3600_000);
+  const stamp = new Date(since.getTime() - since.getTimezoneOffset() * 60_000).toISOString().slice(0, 19).replace('T', ' ');
+  const rows = all(`SELECT id, data, created_at FROM events WHERE event_type = 'RouterCommand' AND org_id = :org AND created_at >= :since ORDER BY id ASC LIMIT 2000`,
+    { ':org': orgId, ':since': stamp });
+  let added = 0;
+  for (const r of rows) {
+    if (have.has(r.id)) continue;
+    let d = {}; try { d = JSON.parse(r.data); } catch { continue; }
+    if (d.source !== 'phone-voice' || !d.text || !d.result) continue;
+    const at = new Date(String(r.created_at).replace(' ', 'T')).getTime() || Date.now();
+    noteThreadTurn({ orgId, device: d.device_id || null, his: d.text, said: d.result, eventId: r.id, turnId: d.turn_id || null, at });
+    added++;
+  }
+  return { events: rows.length, added };
+}
+
+/** For the phone's topic marks (GET /api/v1/voice/topics): turn id -> { topic, label } of his named threads. */
+export function namesForTurns(turns, orgId = 'org_personal') {
+  const st = orgStore(orgId);
+  loadToday(orgId, st);
+  const want = new Set((turns || []).filter(Boolean));
+  const out = {};
+  for (const th of st.threads) {
+    if (!th.namedN || !th.id) continue;
+    for (const t of th.turnIds || []) if (want.has(t)) out[t] = { topic: `th${th.id}`, label: th.name };
+  }
+  return out;
+}
+
+/** A bench device's threads with their names, for the bench's name check. */
+export function benchThreadNames(device) {
+  return (benchStores.get(device)?.threads || []).map((t) => ({ name: t.name, bag: t.bag || (t.namedN ? '' : t.name), named: !!t.namedN,
+    n: t.n, pan: (t.lines || []).filter((l) => l.who === 'PAN').map((l) => l.text), ms: t.nameMs || null }));
 }
 
 // ── Finding a thread ───────────────────────────────────────────────────────
@@ -359,7 +508,7 @@ export function threadBlock(hit) {
 export function threadsNow(orgId = 'org_personal') {
   const st = orgStore(orgId);
   loadToday(orgId, st);
-  return st.threads.map((t) => ({ id: t.id, name: t.name, claims: t.claims, open: t.open, exchanges: t.n, started_at: t.started_at, last_at: t.last_at }));
+  return st.threads.map((t) => ({ id: t.id, name: t.name, word_label: t.bag || (t.namedN ? '' : t.name), named: !!t.namedN, claims: t.claims, open: t.open, exchanges: t.n, turn_ids: t.turnIds || [], started_at: t.started_at, last_at: t.last_at }));
 }
 
 /** For tests: forget a bench device's talk. */

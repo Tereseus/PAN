@@ -46,3 +46,17 @@ test('a bench talk splits where the topic changes and keeps ΠAN\'s own words', 
 test('bench ingest refuses a device that is not a bench one', async () => {
   await assert.rejects(() => ingestBench('pixel-10-pro', [['User', 'hi'], ['PAN', 'hello']]));
 });
+
+test('a model reply cut to a topic name, or nothing', async () => {
+  const { cleanName } = await import('../talk-threads.js');
+  assert.equal(cleanName('"A name for the boat."'), 'a name for the boat');
+  assert.equal(cleanName('Topic: Dinner for tonight\nmore'), 'dinner for tonight');
+  assert.equal(cleanName('[AMBIENT]'), '');
+  assert.equal(cleanName('This conversation is about many different things that he wants to talk about today'), '');
+});
+
+test('names keep their acronyms', async () => {
+  const { cleanName } = await import('../talk-threads.js');
+  assert.equal(cleanName('GPS navigation failure'), 'GPS navigation failure');
+  assert.equal(cleanName("AI's travel dilemma"), "AI's travel dilemma");
+});

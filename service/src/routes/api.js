@@ -404,7 +404,7 @@ function recordVoiceTurn(req, { text, result, deviceId, turnId, sensors }) {
       // Talk threads (talk-threads.js, board 1143): the turn joins its topic's thread, in the
       // background. Only his main memory: an incognito or other scope keeps no thread.
       if (response && !response.startsWith('[') && (req.panScope || 'main') === 'main') {
-        import('../talk-threads.js').then(({ noteThreadTurn }) => noteThreadTurn({ orgId, device: deviceId, his: text, said: response, eventId: Number(eventId) || null })).catch(() => {});
+        import('../talk-threads.js').then(({ noteThreadTurn }) => noteThreadTurn({ orgId, device: deviceId, his: text, said: response, eventId: Number(eventId) || null, turnId })).catch(() => {});
       }
     }
     import('../conv-state-watcher.js').then(async ({ noteUtterance, noteLook }) => {
@@ -2202,7 +2202,10 @@ router.get('/voice/topics', async (req, res) => {
         } catch {}
       }
     }
-    res.json({ ok: true, topics: rows.map((r) => ({ turn: r.turn, at: r.at, topic: r.topic, label: r.label, new: !!r.new })) });
+    // A turn in a talk thread the hub model has named takes the thread's name (talk-threads.js).
+    let named = {};
+    try { named = (await import('../talk-threads.js')).namesForTurns(rows.map((r) => r.turn), req.org_id || 'org_personal'); } catch {}
+    res.json({ ok: true, topics: rows.map((r) => ({ turn: r.turn, at: r.at, topic: named[r.turn]?.topic || r.topic, label: named[r.turn]?.label || r.label, new: !!r.new })) });
   } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
 });
 
@@ -2660,7 +2663,7 @@ router.post('/query/stream', async (req, res) => {
           // A bench turn's own threads, in memory per bench device (talk-threads.js); never his.
           if (bench && !person && !forget && /-bench$/.test(String(deviceId || ''))) {
             const said = String(event.result?.response || '').trim();
-            if (said && !['ambient', 'cancelled'].includes(event.result?.intent)) import('../talk-threads.js').then(({ noteThreadTurn }) => noteThreadTurn({ device: deviceId, his: text, said, bench: true })).catch(() => {});
+            if (said && !['ambient', 'cancelled'].includes(event.result?.intent)) import('../talk-threads.js').then(({ noteThreadTurn }) => noteThreadTurn({ device: deviceId, his: text, said, bench: true, turnId })).catch(() => {});
           }
           // The turn for his next report, and a complaint filed when this line is one (his-reports.js).
           // After the reply has gone out; the diagnosis runs later in the background.
@@ -2720,9 +2723,13 @@ router.post('/query/stream', async (req, res) => {
     // bench: the phone is playing recorded test speech (evals/voicebench). Same loop,
     // nothing persisted. Don't remember (listen-mode.js): the same no-trace context, so every
     // writer that checks isBench() keeps nothing, with his real device and talk for the answer.
-    if (bench) await benchContext.run({ bench: true }, runTurn);
-    else if (forget) await benchContext.run({ bench: true, forget: true }, runTurn);
-    else await runTurn();
+    // Turns running now: background model work (talk-threads.js naming) waits for none.
+    globalThis.__panTurnsRunning = (globalThis.__panTurnsRunning || 0) + 1;
+    try {
+      if (bench) await benchContext.run({ bench: true }, runTurn);
+      else if (forget) await benchContext.run({ bench: true, forget: true }, runTurn);
+      else await runTurn();
+    } finally { globalThis.__panTurnsRunning = Math.max(0, (globalThis.__panTurnsRunning || 1) - 1); }
   } catch (err) {
     // An abort is not a failure: it means a newer utterance superseded this
     // turn. Saying "Something went wrong" there would speak an error at the
@@ -3125,8 +3132,20 @@ router.post('/voice/speech-timing', express.json({ limit: '64kb' }), (req, res) 
 //        a bench talk's lines so far, placed as live turns would be (in memory, never his tables)
 router.get('/talk-threads', async (req, res) => {
   try {
-    const { threadsNow } = await import('../talk-threads.js');
+    const { threadsNow, benchThreadNames } = await import('../talk-threads.js');
+    // ?device=<id>-bench: a bench talk's threads with both names (the bench's name check)
+    const device = String(req.query.device || '');
+    if (/-bench$/.test(device)) return res.json({ ok: true, threads: benchThreadNames(device) });
     res.json({ ok: true, threads: threadsNow(req.org_id || 'org_personal') });
+  } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
+});
+// POST /api/v1/talk-threads/rebuild { hours }: his kept voice turns from before threads existed,
+// threaded and named in the background (owner).
+router.post('/talk-threads/rebuild', async (req, res) => {
+  if (req.user?.role && req.user.role !== 'owner') return res.status(403).json({ ok: false, error: 'owner only' });
+  try {
+    const { rebuildFromEvents } = await import('../talk-threads.js');
+    res.json({ ok: true, ...rebuildFromEvents(req.org_id || 'org_personal', Math.min(24 * 14, Math.max(1, Number(req.body?.hours) || 72))) });
   } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
 });
 router.post('/talk-threads/bench-ingest', async (req, res) => {

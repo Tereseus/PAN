@@ -33,6 +33,7 @@
 // last few topics, the things just named, and his tone.
 
 import { readConversation } from './intuition/conversation.js';
+import { currentThreadName as threadName } from './talk-threads.js';
 
 // orgId → { utterances: [...], state: {...}, lastDistillAt, lastUtteranceAt }
 const _orgs = new Map();
@@ -229,11 +230,18 @@ export function overheardWithin(ms, orgId = 'org_personal') {
 export function getConversationState(orgId = 'org_personal') {
   const slot = _orgs.get(orgId || 'org_personal');
   if (!slot) return null;
-  // Nothing new comes in to re-read a conversation that stopped, so idle is read here.
-  if (slot.state && Date.now() - slot.lastUtteranceAt > IDLE_PHASE_MS && slot.state.phase !== 'idle') {
-    return { ...slot.state, phase: 'idle', pending_question: null };
+  // The topic's name: the talk thread's, once the hub model has named it (talk-threads.js), in
+  // place of the word label ("yeah had pick" on his phone, Nov 29).
+  let state = slot.state;
+  const name = state ? threadName(orgId || 'org_personal') : null;
+  if (name && state.topic !== name) {
+    state = { ...state, topic: name, summary: /^Talking about /.test(String(state.summary || '')) ? `Talking about ${name}` : state.summary };
   }
-  return slot.state;
+  // Nothing new comes in to re-read a conversation that stopped, so idle is read here.
+  if (state && Date.now() - slot.lastUtteranceAt > IDLE_PHASE_MS && state.phase !== 'idle') {
+    return { ...state, phase: 'idle', pending_question: null };
+  }
+  return state;
 }
 
 /**
