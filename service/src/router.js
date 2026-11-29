@@ -97,6 +97,7 @@ import { alone } from './alone.js';
 import { messageTurn, parseMessage } from './person-messages.js';
 import { asksAboutPast, talkCovers, noRecordAnswer } from './recall-gate.js';
 import { voiceSave, asksForAction, honestReply } from './his-reports.js';
+import { toldRuleTurn } from './told-rules.js';
 import { safetyTurn, guardReply, readsOutsideText } from './safety-gate.js';
 import { timerTurn } from './timer-ask.js';
 // The model's reply on a held turn: no made-up save (honestReply), no yes to what an email or page
@@ -433,6 +434,7 @@ const HUB_RULES = {
   KIND: `He is asking about his own chances or abilities. Answer like a good friend who believes in him: warm and encouraging but honest, in one or two short spoken sentences. Never promise an outcome you cannot know, never a put-down, never sarcasm. If he was not talking to you, ${HUB_AMBIENT}.`,
   ABOUT_TALK: `He is asking about this conversation itself, or pointing back at something said in it. Find it in the conversation and answer with it, in one or two short spoken sentences, talking to him as "you". If he asks what you talked about, name the things. If he points at something you said, own it ("Yes, I said ..."). If he told you earlier how to answer something, answer that way now. Stay on what he is talking about. If you do not know, say so. If he was not talking to you, ${HUB_AMBIENT}.`,
   LOST: `He did not follow your last answers, or says they were wrong or off the point. Read the conversation again and answer what he is asking NOW, plainly and correctly, in one to three short spoken sentences, talking to him as "you". If an earlier answer of yours was wrong, made up or had nothing to do with his question, own it once in a few plain words ("I got that wrong") and give the right answer; never defend it and never repeat it. If the conversation shows you already owned it, do not apologise again and do not repeat advice you already gave. If he has moved on to a new question, just answer the new question. Stay on what he is talking about. If you do not know, say so. If he was not talking to you, ${HUB_AMBIENT}.`,
+  TOLD_RULE: 'He told you earlier how to answer this line (the line "He told you earlier how to answer this" above). Answer it that way now, with everything he asked for in it (an explanation, a reason, a tone), in two or three spoken sentences, and play along: never say you cannot, never break it.',
   THINK: 'This one needs real thought. Answer it the way a smart friend would out loud: a real view and the reason for it, in two or three short spoken sentences, talking to him as "you". If he says you did not answer him, answer his last real question from the conversation now. Never dodge: no "I can\'t tell you", no "who\'s asking", no "I already did".',
   WORDS_ALONE: `Answer from his words alone, in one or two short spoken sentences. If he was not talking to you, ${HUB_AMBIENT}.`,
   NAMED: 'He said your name, so he is talking to you: answer him briefly, the way you would say it out loud.',
@@ -3697,6 +3699,24 @@ export async function* routeStream(text, context = {}) {
       return;
     }
   }
+  // An instruction for later, "if I ever say X, you have to say Y" (told-rules.js, board 1137): code
+  // keeps it and says so; a later line that asks X is answered by the bigger model with the rule in
+  // front of it (toldHit, below). Before the note path: "you gotta remember" in such a line made it a
+  // note request, "I didn't save that" (Nov 28).
+  let toldHit = null;
+  if (!interpreting && !claudeQuiet && context.wearer !== false) {
+    const told = toldRuleTurn(text, context.conversation_history, { bench: /-bench$/.test(String(context.device_id || '')) });
+    if (told?.response) {
+      console.log(`[routeStream] told rule ${told.set ? `kept for "${told.set.trigger.slice(0, 40)}"` : `dropped (${told.cleared})`}`);
+      try { recordTiming({ turn: context.turn_id, device: context.device_id, stage: 'path', path: 'told_rule' }); } catch {}
+      const r = { intent: 'query', addressed: 0.9, response: told.response };
+      insertRouterEvent(text, r.intent, r.response, context);
+      yield { type: 'chunk', text: r.response };
+      yield { type: 'done', result: withProsody(r) };
+      return;
+    }
+    if (told?.hit) toldHit = told.hit;
+  }
   // "Make a note that ...", "send a report that ..." (his-reports.js, the owner Nov 28): code keeps
   // it and says what was kept. The voice model said "Done. I've noted that." and nothing was kept.
   // Only his own line said to ΠAN: not while interpreting, not in the dictation window, not with
@@ -4611,6 +4631,18 @@ answer an earlier question, and do not narrate what the context blocks mention.`
       return;
     }
     if (selfPrompt && !claudeQuiet) { notePath('self'); yield* bigAsk(selfPrompt, 'SELF', hubOwnerLine()); return; }
+    if (toldHit && !claudeQuiet) {
+      console.log(`[routeStream] his told rule for "${toldHit.trigger.slice(0, 40)}" - ${bigName} answers with it, not ${studentModel}`);
+      notePath('told_rule');
+      yield* bigAsk([
+        'You are PAN, his voice assistant and a friend in the room. Reply ONLY as JSON: {"intent":"query","addressed":0.9,"response":"..."}',
+        historyBlock.trim(),
+        `He told you earlier how to answer this: "${toldHit.text.replace(/"/g, "'")}"`,
+        `${isDash ? 'User typed' : 'Mic heard'}: "${safeText}"`,
+        'He told you earlier how to answer this line (above). Answer it that way now, with everything he asked for in it (an explanation, a reason, a tone), in two or three spoken sentences, and play along: never say you cannot, never break it.',
+      ].filter(Boolean).join('\n\n'), 'TOLD_RULE');
+      return;
+    }
     if (rereadPrompt && !claudeQuiet) {
       console.log(`[routeStream] ${lost ? 'he is lost with the last answers' : 'asked about this talk'} - ${bigName} rereads it, not ${studentModel}`);
       notePath('reread');
