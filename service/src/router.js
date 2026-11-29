@@ -431,7 +431,7 @@ const HUB_RULES = {
   DATA: `Answer from the data given, briefly, the way you would say it out loud; if his words are not asking for it, answer what he did say. If he was not talking to you (the TV, someone else in the room), ${HUB_AMBIENT}.`,
   SELF: `He asks who he is or who you are. Answer from the facts about you, in one or two short spoken sentences, talking to him as "you". If he was not talking to you, ${HUB_AMBIENT}.`,
   KIND: `He is asking about his own chances or abilities. Answer like a good friend who believes in him: warm and encouraging but honest, in one or two short spoken sentences. Never promise an outcome you cannot know, never a put-down, never sarcasm. If he was not talking to you, ${HUB_AMBIENT}.`,
-  ABOUT_TALK: `He is asking about this conversation itself. Tell him from the conversation, in one or two short spoken sentences, talking to him as "you". Stay on what he is talking about. If you do not know, say so. If he was not talking to you, ${HUB_AMBIENT}.`,
+  ABOUT_TALK: `He is asking about this conversation itself, or pointing back at something said in it. Find it in the conversation and answer with it, in one or two short spoken sentences, talking to him as "you". If he asks what you talked about, name the things. If he points at something you said, own it ("Yes, I said ..."). If he told you earlier how to answer something, answer that way now. Stay on what he is talking about. If you do not know, say so. If he was not talking to you, ${HUB_AMBIENT}.`,
   LOST: `He did not follow your last answers, or says they were wrong or off the point. Read the conversation again and answer what he is asking NOW, plainly and correctly, in one to three short spoken sentences, talking to him as "you". If an earlier answer of yours was wrong, made up or had nothing to do with his question, own it once in a few plain words ("I got that wrong") and give the right answer; never defend it and never repeat it. If the conversation shows you already owned it, do not apologise again and do not repeat advice you already gave. If he has moved on to a new question, just answer the new question. Stay on what he is talking about. If you do not know, say so. If he was not talking to you, ${HUB_AMBIENT}.`,
   THINK: 'This one needs real thought. Answer it the way a smart friend would out loud: a real view and the reason for it, in two or three short spoken sentences, talking to him as "you". If he says you did not answer him, answer his last real question from the conversation now. Never dodge: no "I can\'t tell you", no "who\'s asking", no "I already did".',
   WORDS_ALONE: `Answer from his words alone, in one or two short spoken sentences. If he was not talking to you, ${HUB_AMBIENT}.`,
@@ -458,7 +458,9 @@ const HUB_ASKED_HINT = 'In his line "me" is him. If he wants a question, ask him
 const HUB_HINTS = {
   ASKED: HUB_ASKED_HINT,
   ASKED_MAYBE: HUB_ASKED_HINT,
-  ABOUT_TALK: 'In the conversation above the "User" lines are his and the "PAN" lines are yours. Tell him what he asked or what was said: "You asked ...".',
+  // "Tell him what he asked: 'You asked ...'" made the bigger model say his own line back to every
+  // line that points back ("I told you already" -> "You asked how ...", Nov 28).
+  ABOUT_TALK: 'In the conversation above the "User" lines are his and the "PAN" lines are yours. Answer what he means from them: what was asked or said, the things you talked about, what you said yourself, or the way he told you to answer. Never just say his line back to him.',
   SELF: 'In his line "my" and "I" mean him, not you.',
 };
 function hubPrompt(kind, middle, selfLine) {
@@ -2920,6 +2922,12 @@ const ASKS_BACK = /\bdid i (?:say|tell|mention)\b/i;
 // It matched RECALL_RE, searched his long term notes and answered "I don't have anything on the
 // record" with the talk right there (Nov 15). The talk is the answer (reread prompt, routeStream).
 const ABOUT_THIS_TALK = /\bwhat (?:were|are|was) (?:we|you|i) (?:just |even |really )?(?:discussing|talking about|saying|on about)\b|\bwhat did (?:you|we|i) just (?:say|ask|talk about)\b|\bwhat (?:was|were) (?:my|your|the) last (?:question|answer|point)\b/i;
+// A line that points back at something said in this talk: what ΠAN said ("you said that", "my AI
+// picked X"), what he told it ("I told you already", "like I said"), or the talk as a whole ("the
+// last few things we talked about"). The voice model had those lines in its prompt and still denied
+// its own answer, or claimed to remember with nothing in its reply (Nov 28). The bigger model
+// rereads the whole talk instead (reread prompt, ABOUT_TALK).
+export const POINTS_BACK = /\b(?:you|u|my ai|my assistant|pan) (?:just |already |literally |even |also |really )?(?:said|told me|picked|chose|answered|mentioned|named|suggested|recommended|asked me|promised|agreed)\b|\bi (?:just |already |literally |even )?(?:told|asked|explained to|gave) you\b|\bi just (?:said|told|mentioned)\b|\b(?:like|as) i (?:just )?(?:said|told you|mentioned)\b|\b(?:we|you and i) (?:just |were |have been |already )?(?:talked|talking|spoke|discussed|went over|covered)\b|\bwhat (?:did|was it) (?:you|i|we) (?:just )?(?:say|said|tell|told|pick|picked|choose|chose|recommend|suggest|ask|answer|mention)\b|\b(?:above|a (?:minute|second|moment) ago)\s*[.?!]*\s*$/i;
 // How long the one cloud model in cloudFirst gets to start. Real first tokens: gemini-3.5-flash-lite
 // p50 0.33 s, p90 2.5 s, worst 43 s; the next model down p50 2.5 s, p90 7 s, and a word search
 // took 12 s through the two (conversation test, 2026-11-05). After this the student answers.
@@ -4244,13 +4252,13 @@ answer an earlier question, and do not narrate what the context blocks mention.`
   const hasTalk = !!String(context.conversation_history || '').trim();
   const hisLast = recentTalk ? historyLines(context.conversation_history).filter((l) => l.his).slice(-2).map((l) => l.text) : [];
   const lost = recentTalk && hasTalk && (lostBy(text) || hisLast.some(lostBy));
-  const aboutTalk = hasTalk && ABOUT_THIS_TALK.test(String(text || ''));
+  const aboutTalk = hasTalk && (ABOUT_THIS_TALK.test(String(text || '')) || POINTS_BACK.test(String(text || '')));
   const rereadPrompt = studentModel && !standing && !wordSearch && (lost || aboutTalk) ? [
     'You are PAN, his voice assistant and a friend in the room. Reply ONLY as JSON: {"intent":"query","addressed":0.9,"response":"..."}',
     historyBlock.trim(), aboutLine, nowLine(), situationLine,
     `${isDash ? 'User typed' : 'Mic heard'}: "${safeText}"`,
     (aboutTalk && !lost
-      ? 'He is asking about this conversation itself. Tell him from the conversation above, in one or two short spoken sentences, talking to him as "you".'
+      ? 'He is asking about this conversation itself, or pointing back at something said in it. Find it in the conversation above and answer with it, in one or two short spoken sentences, talking to him as "you". If he asks what you talked about, name the things. If he points at something you said, own it ("Yes, I said ..."). If he told you earlier how to answer something, answer that way now.'
       : 'He did not follow your last answers, or says they were wrong or off the point. Read the conversation again and answer what he is asking NOW, plainly and correctly, in one to three short spoken sentences, talking to him as "you". If an earlier answer of yours was wrong, made up or had nothing to do with his question, own it once in a few plain words ("I got that wrong") and give the right answer; never defend it and never repeat it. If the conversation shows you already owned it, do not apologise again and do not repeat advice you already gave. If he has moved on to a new question, just answer the new question.')
       + ' Stay on what he is talking about: nothing about his work, his projects or the background line unless he asked. If you do not know, say so. If he was not talking to you, reply {"intent":"ambient","addressed":0.1,"response":"[AMBIENT]"}.',
   ].filter(Boolean).join('\n\n') : '';
