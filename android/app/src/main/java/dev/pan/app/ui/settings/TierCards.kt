@@ -106,6 +106,8 @@ internal fun TierCards(viewModel: SettingsViewModel, snackbar: SnackbarHostState
     var hubTest by remember { mutableStateOf<JSONObject?>(null) }
     var smartTest by remember { mutableStateOf<JSONObject?>(null) }
     var busy by remember { mutableStateOf(false) }
+    var phoneTest by remember { mutableStateOf(dev.pan.app.service.PhoneSpeed.lastTest(ctx)) }
+    var phoneTesting by remember { mutableStateOf(false) }
 
     suspend fun load() {
         if (!viewModel.ownersDevice()) return
@@ -156,7 +158,12 @@ internal fun TierCards(viewModel: SettingsViewModel, snackbar: SnackbarHostState
     if (ids.none { it.startsWith("cli:agy") }) smartOpts += TierOpt("Google", "Sign in on your hub", false, signIn = true)
     val pickedName = smartOpts.firstOrNull { it.on }?.name ?: "none"
     val smartSpeed = speedOf("smart")
-    val ourSmart = arr?.let { a -> (0 until a.length()).map { a.getJSONObject(it) }.firstOrNull { it.optString("id") == current }?.optString("bench") }?.let(::benchSeconds)
+    val pickedChoice = arr?.let { a -> (0 until a.length()).map { a.getJSONObject(it) }.firstOrNull { it.optString("id") == current } }
+    val ourSmart = pickedChoice?.optString("bench")?.let(::benchSeconds)
+    // His own test of the picked smart model on this hub (smart-model-test.js ownLine) beats ours.
+    val ownSmart = pickedChoice?.optString("own")?.let(::benchSeconds)
+    // The phone: his own turns the phone answered by itself, else the last Test of its voice.
+    val phoneAvg = dev.pan.app.service.PhoneSpeed.average(ctx)
 
     val hubRows = t.optJSONObject("hub")?.optJSONArray("rows")
     val hubLines = if (hubRows == null) emptyList() else (0 until hubRows.length()).map { hubLine(hubRows.getJSONObject(it)) }
@@ -164,8 +171,8 @@ internal fun TierCards(viewModel: SettingsViewModel, snackbar: SnackbarHostState
     val cards = listOf(
         TierInfo("smart", "Smart model", SMART_C, 7, "Advice, writing, long explanations, hard problems.",
             "It sees only the question, with your names and places taken out. Nothing else about you.",
-            smartSpeed?.let { secs(it.optLong("avg_ms")) } ?: ourSmart?.let { secs(it) } ?: "not timed yet",
-            if (smartSpeed != null) "your average" else if (ourSmart != null) "our test" else "",
+            smartSpeed?.let { secs(it.optLong("avg_ms")) } ?: ownSmart?.let { secs(it) } ?: ourSmart?.let { secs(it) } ?: "not timed yet",
+            if (smartSpeed != null) "your average" else if (ownSmart != null) "your test" else if (ourSmart != null) "our test" else "",
             listOf(TierLine("Using", pickedName, smartOpts))),
         TierInfo("hub", "Your hub at home", HUB_C, 3, "Knows your voice, keeps your memory, answers most things.",
             "Everything about you stays here.",
@@ -173,8 +180,8 @@ internal fun TierCards(viewModel: SettingsViewModel, snackbar: SnackbarHostState
             if (speedOf("hub") != null) "your average" else "", hubLines),
         TierInfo("phone", "Your phone", PHONE_C, 1, "Hears you and talks back, interprets languages live.",
             "Works on its own, even with no hub nearby: on the road, abroad, offline.",
-            speedOf("phone")?.let { secs(it.optLong("avg_ms")) } ?: "not timed yet",
-            if (speedOf("phone") != null) "your average" else "", phoneLines(ctx)),
+            phoneAvg?.let { secs(it.first) } ?: phoneTest?.let { secs(it.first) } ?: "not timed yet",
+            if (phoneAvg != null) "your average" else if (phoneTest != null) "voice test" else "", phoneLines(ctx)),
     )
 
     Text("How ΠAN works", style = MaterialTheme.typography.titleMedium)
@@ -212,9 +219,29 @@ internal fun TierCards(viewModel: SettingsViewModel, snackbar: SnackbarHostState
                                 }
                             }
                         }
-                        // The phone's own answers are not timed by ΠAN yet, so there is no honest test to offer.
-                        else -> Text("The phone's own answers are not timed yet.", style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        // The phone: how long ΠAN's voice here takes to build a short answer (the
+                        // service's PHONE_SPEED_TEST, nothing plays). His own phone turns are timed as
+                        // they happen (PhoneSpeed) and replace it on the front once there are any.
+                        else -> TestRow(c.color,
+                            when {
+                                phoneTesting -> "Testing"
+                                phoneTest != null -> "Last test: ${secs(phoneTest!!.first)} to build a short answer"
+                                else -> "Speed comes from a short test on this phone"
+                            }, enabled = !phoneTesting) {
+                            val before = phoneTest?.second ?: 0L
+                            phoneTesting = true
+                            ctx.startService(android.content.Intent(ctx, dev.pan.app.service.PanForegroundService::class.java)
+                                .setAction(dev.pan.app.service.PanForegroundService.PHONE_SPEED_TEST))
+                            scope.launch {
+                                repeat(40) {
+                                    delay(500)
+                                    val now = dev.pan.app.service.PhoneSpeed.lastTest(ctx)
+                                    if (now != null && now.second > before) { phoneTest = now; phoneTesting = false; return@launch }
+                                }
+                                phoneTesting = false
+                                snackbar.showSnackbar("ΠAN's voice is not ready on this phone yet.")
+                            }
+                        }
                     }
                 },
                 onPick = if (c.key != "smart") null else { opt ->

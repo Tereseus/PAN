@@ -344,6 +344,22 @@ class PiperTtsEngine(private val context: Context) {
         }
     }
 
+    /**
+     * The phone card's Test (TierCards.kt, task 1131): how long this voice takes to build a short
+     * answer's first clause, in ms. Nothing plays. null when the voice is not loaded.
+     */
+    suspend fun timeBuild(text: String): Long? {
+        val tts = offlineTts ?: return null
+        genLock.lock()
+        try {
+            val t0 = System.currentTimeMillis()
+            withContext(Dispatchers.IO) { synthesize(tts, text, "en", measure = false) }
+            return System.currentTimeMillis() - t0
+        } finally {
+            genLock.unlock()
+        }
+    }
+
     /** The first line takes far longer than the rest. Build one that nobody hears. */
     fun warm() {
         val tts = offlineTts ?: return

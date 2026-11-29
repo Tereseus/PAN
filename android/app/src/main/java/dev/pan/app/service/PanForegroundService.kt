@@ -53,6 +53,8 @@ import javax.inject.Inject
 class PanForegroundService : Service() {
 
     companion object {
+        /** The phone card's Test (TierCards.kt): time ΠAN's voice building a short answer here. */
+        const val PHONE_SPEED_TEST = "PHONE_SPEED_TEST"
         /** The assistant button (VoiceAssistActivity): the next line is for ΠAN. */
         const val ACTION_ADDRESS_PAN = "ADDRESS_PAN"
         /** A line typed (or fixed by hand) in the box on Home. Extra "text". */
@@ -852,7 +854,9 @@ class PanForegroundService : Service() {
                 if (from > 0L) {
                     voiceFrom = 0L
                     lastResponseMs.value = System.currentTimeMillis() - from
+                    if (phoneTurn) PhoneSpeed.record(this, System.currentTimeMillis() - from)
                 }
+                phoneTurn = false
             }
             interpreter.onLine = { line -> mainHandler.post { speakInterpreted(line) } }
             interpreter.onDraft = { say, voice, out -> if (!isMuted) tts.prepareLine(say, voice, out) }
@@ -1613,6 +1617,7 @@ class PanForegroundService : Service() {
         cancelInFlight()
         pendingTurn = null
         voiceFrom = line.stoppedAt
+        phoneTurn = true
         tts.interpreting = true
         tts.lineVoice = line.voice
         tts.lineLang = line.out
@@ -1682,6 +1687,9 @@ class PanForegroundService : Service() {
 
     // When he stopped talking on the turn being answered, for the card's stop to voice time.
     @Volatile private var voiceFrom = 0L
+    // The turn being answered was answered by the phone itself (an instant line, a line interpreted
+    // here): its wait goes into the phone card's average (PhoneSpeed) when the voice starts.
+    @Volatile private var phoneTurn = false
 
     private fun stoppedOr(fallback: Long): Long {
         val at = sttEngine.lastStopAt()
@@ -2131,6 +2139,8 @@ class PanForegroundService : Service() {
             panLog("Instant: $instantResponse")
             logToServer(text, "instant", instantResponse, "phone_instant")
             feedbackSounds.onCommandSent()
+            voiceFrom = stoppedOr(System.currentTimeMillis())
+            phoneTurn = true
             mainHandler.post { panSpeak(instantResponse) }
             addToHistory("User", text)
             addToHistory("PAN", instantResponse)
@@ -2395,6 +2405,7 @@ class PanForegroundService : Service() {
             // All AI goes through server (Cerebras/Gemini) via Tailscale — streaming mode
             val startTime = System.currentTimeMillis()
             voiceFrom = stoppedOr(startTime)
+            phoneTurn = false
             // He spoke again, so a held reply has been overtaken. This is the
             // cancel signal the hold is waiting on - no new mechanism needed,
             // a fresh utterance IS the evidence that the last one was not for us.
@@ -3435,6 +3446,15 @@ class PanForegroundService : Service() {
             } else {
                 val dir = java.io.File(getExternalFilesDir(null), "aecdump")
                 serviceScope.launch(Dispatchers.IO) { panLog("TEST_AEC_DUMP: " + dev.pan.app.debug.AecDump.stop(dir)) }
+            }
+        }
+        // The phone card's Test (TierCards.kt): how long ΠAN's voice on this phone takes to build a
+        // short answer. Nothing plays. The card reads the result from PhoneSpeed.
+        if (intent?.action == PHONE_SPEED_TEST) {
+            serviceScope.launch {
+                val runs = (1..3).mapNotNull { tts.piper.timeBuild("It's half past three.") }
+                if (runs.isNotEmpty()) PhoneSpeed.saveTest(this@PanForegroundService, runs.sorted()[runs.size / 2])
+                panLog("Phone speed test: ${runs.joinToString()} ms")
             }
         }
         if (dev.pan.app.BuildConfig.DEBUG && intent?.action == "TEST_HUM") {
