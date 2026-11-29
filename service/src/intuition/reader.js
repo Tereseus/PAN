@@ -258,6 +258,12 @@ const Q_LIGHT = new RegExp([
   String.raw`\bwhat (?:do|did) you (?:mean|say)\b|^(?:what|how) about (?:it|that|this|you|me|now)\s*$|^(?:what|how|why) (?:now|so|then|else|next)\s*$|\b(?:what|who) (?:is|was|are) (?:that|this|it|he|she|they)\s*$|\bwhy (?:not|is that|was that|though)\s*$|\b(?:really|seriously|right|you sure|you think so|is that (?:right|true|so)|are you sure)\s*$`,
 ].join('|'));
 
+// A question about ΠAN itself: what it would want, pick or like. Not "would you recommend" or "do
+// you think": those ask for knowledge or judgment.
+const YOUR_OWN = /\b(?:would|could|do|did|will|if) you (?:(?:ever|still|really|rather|actually|personally) )?(?:want|wanna|like|love|hate|prefer|pick|choose|rather|live|be born|marry|become|feel|miss|wish|dream|enjoy|be)\b|\bwhere would you (?:go|live|be)\b/;
+// A question whose subject is him: "is my", "are my", "am I", "how big/old/tall ... my/I".
+const HIS_OWN = /^(?:how|what|who|where|which|when)(?:'s|s)?\b(?: \w+){0,2} (?:is|are|was|were|'s) my\b|^(?:what|who|where|which)(?:'s|s) my\b|\b(?:am i|was i)\b(?! (?:supposed|meant|allowed|able) to\b)|^how (?:big|small|old|tall|short|long|heavy|fat|thin|smart|strong|fast) (?:is|are|am|was) (?:my|i)\b/;
+
 /** His line is a whole question about the world (see above). */
 export function asksTheWorld(text) {
   const raw = String(text || '').toLowerCase().replace(/[‘’]/g, "'");
@@ -280,6 +286,14 @@ export function asksTheWorld(text) {
     // Their own past talk ("when was the first time we talked about genies") is memory, not the
     // world: it went to the web and the follow up with it (Nov 28).
     if (/\b(?:we|i|you) (?:ever |first |last |once )?(?:talked|spoke|said|discussed|mentioned|told|asked)\b/.test(c)) return false;
+    // ΠAN's own wish or taste ("if you could live anywhere, where would you go") is talk, not
+    // knowledge: such a line was searched on the web and answered by the bigger model, which sees
+    // only the last few lines, and the voice model then did not know it had said it (Nov 28).
+    if (/^if you (?:could|were|had|was|got) (?!tell|explain|give|show|find|look|check|help|send|say)\w+/.test(clauses[0].c) || YOUR_OWN.test(c)) return false;
+    // His own facts ("how tall am I", "what's my name") are in his talk and his memory, never on the
+    // web: the bigger model, with notes from a search, ignored what he had set up one line before
+    // (Nov 28).
+    if (HIS_OWN.test(c)) return false;
     return !Q_LIGHT.test(c);
   }
   return false;
