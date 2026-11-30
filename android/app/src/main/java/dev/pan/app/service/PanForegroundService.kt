@@ -277,7 +277,7 @@ class PanForegroundService : Service() {
         "music_playing" -> "Not for ΠAN: music was playing"
         "long_line_room" -> "Not for ΠAN: sounded like talk in the room"
         "not_addressed" -> "Not for ΠAN: sounded like you were talking to someone else"
-        "backchannel", "noise" -> "Not for ΠAN: nothing to answer"
+        "backchannel", "noise", "not_sure", "fault_unclear" -> "Not for ΠAN: nothing to answer"
         else -> "Not for ΠAN"
     }
 

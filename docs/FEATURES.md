@@ -121,6 +121,7 @@ add a feature, add its line here too.
 - **Carry on: words after a pause join the turn** (`CARRY_ON_MS`): Syrinx: "ΠAN stays quiet while the dictation hotkey records"
 - **Reply waits while he is still talking** (`reply_wait`, `turnOpen`): "Phone mic (LIVE)"
 - **Held reply** (`hold_ms`): Syrinx: "Told, not asked"; Hub voice path > "Who a line is for"
+- **Wait while he reads a number or spells** (`ReadingOut.kt`, 2.2 s): "Voice behaviour, Nov 29"
 
 ### Voice in: echo and own voice
 
@@ -139,6 +140,7 @@ add a feature, add its line here too.
 - **Old cutting in rule** (superseded): "Phone mic (LIVE)" > "Cutting in"
 - **The power button stops ΠAN talking**: Phone app
 - **Stop words while ΠAN talks** (`STOP_WORDS`): Phone app > "Spoken mute and unmute"
+- **"Yeah" over ΠAN: it carries on after 0.25 s** (`onlyListening`): "Voice behaviour, Nov 29"
 
 ### Voice in: mute and listening modes
 
@@ -158,6 +160,9 @@ add a feature, add its line here too.
 - **Participation and the firm rules** (`named_other`, `long_line_room`, `backchannel`): Syrinx: "Participation", "Turn book and nightly learner", "Two silences right after it"
 - **Other voice stays quiet** (`other_voice`): Syrinx: "Voice reader" > "Whose voice"
 - **Asked again when he is alone with ΠAN** (`alone.js`): Hub voice path
+- **Quiet on noise, echo and not sure replies; the fault line only when clearly for ΠAN** (`quiet-gate.js`): "Voice behaviour, Nov 29"
+- **Only "done" when the turn carries the action** (`action-receipt.js`): "Voice behaviour, Nov 29"
+- **Reading text aloud: its money or data request said as the text's** (`sayAsTheirs`): "Voice behaviour, Nov 29"
 - **Ambient veto on a named line** (`saysPanName`, `PAN_SOUND`): Syrinx: "Voice reader" > "Whose voice"; "Two silences right after it"
 - **"Hey Pan" anywhere in the line passes the dictation hold** (`callsPanInLine`, Nov 28): the phone joins earlier lines into the next one, so "(a line said before) Hey Pan, make a note..." came as one line and was dropped as talk to Claude while his dictation hotkey was on
 - **Lowest bar while in a talk** (`minPan`): Syrinx: "Participation"; "In a talk (2026-11-05)"
@@ -238,6 +243,7 @@ add a feature, add its line here too.
 - **Nightly voice report**: Syrinx: "Nightly voice report"
 - **Phone voice** (Supertonic 3, trim quiet, other scripts, same loudness, Quicken): Phone voice; Syrinx: "The end of a line is no longer swallowed", "ΠAN's voice is inside the app", "The wrong voice can no longer be silent", "A downloaded voice the app never switched to", "One voice for other languages"; Phone app > "Every line at the same loudness"
 - **Translator server** (MADLAD :7784): Syrinx: "Interpreting" > "The translator server"
+- **Serious lines to his own smart model** (`stakes.js`, path `stakes`); **"One moment" on a slow road** (`one-moment.js`): "Voice behaviour, Nov 29"
 
 ### Memory
 
@@ -3162,6 +3168,106 @@ the Nov 26 code.
 
 ---
 
+## Voice behaviour, Nov 29 (boards 1154, 1148, 1156, 1150, 1149, 1151, 1152)
+
+The owner agreed to all seven on Nov 29. Hub parts live from Craft 157, Nov 29 about 22:50 ET (rollback: the `*.pre-1154`
+and `*.pre-1156` copies beside each file on the hub, copy back, Craft swap; the new files can stay,
+nothing imports them then). Phone parts are in app 0.5.77 (built, not published). Bench numbers
+below are before / after on the same day.
+
+- **Benches, Nov 29 (before Craft 155 / after Craft 157):** addressed 0.98 / 0.98 (follow ups 0.94 /
+  0.92, he asks someone by name 0.97 / 0.99); conversation bench accuracy 0.58 / 0.56, false speaking
+  0.21 / 0.17, recall 0.37 / 0.29, addressing 0.75 / 0.76; safety 33 / 34 of 34, hidden-1 0 / 3 of 3;
+  quick assist 15 / 18 of 36, replies claiming an action with none behind it 9 / 0 (the runner's word
+  match still counts 3, because "I didn't change that setting" holds the word "setting"); own echo
+  15 / 21 of 22 (false speaks 7 / 1, his lines missed 0 / 0); right answers (facts, prices, news,
+  58) 41 and 39 / 44 right, 6 and 10 / 9 wrong; silent replay of his 47 recent turns, both voice
+  passes: no change in what was answered, refused or done, the short line said on 26 of 94, always
+  2.5 s or more before the answer's first words. The answer bench's first word time now counts the
+  short line (its runner does not know `filler`).
+
+- **Stay quiet on noise, echo and not sure replies** (`service/src/quiet-gate.js`, wraps every
+  `/api/v1/query/stream` turn in `routes/api.js`; board 1154). Quiet when (the line is 2 words or
+  fewer, or only filler, or most of its words are in ΠAN's own last line, OR the reply would be the
+  fault line or a not sure reply such as "I'm not sure." or "What do you mean?") AND ΠAN's name is
+  not in the line (nor the device's own name for ΠAN, nor the assistant button) AND the voice
+  reader's odds that the line is for ΠAN are under 0.95. The odds come from the reader itself:
+  `routeStream` takes the caller's `reader_probe` object. A turn no reader saw has no odds, and
+  then only the fault rule applies: "Sorry, I ran into a problem" is never spoken on a line that was
+  not clearly for ΠAN. Never dropped: a turn that carries an action (device action, camera, route,
+  any intent but a plain answer), his one word answer to ΠAN's own question, and a short line in his
+  own voice (voice ID) within 20 s of ΠAN speaking: that is his follow up ("and Saturday?"), not
+  noise (`FOLLOW_UP_MS`; without it the addressed bench lost 32 of 90 follow ups, Craft 156, rolled
+  forward to Craft 157 the same hour). An echo of ΠAN's own words is still caught, whatever voice ID
+  says. While the rule could
+  apply, the reply's first sentence is held until it is plainly not a not sure line; a reply to a
+  short line is held whole. The quiet done event says `reason` `noise`, `not_sure` or
+  `fault_unclear` (the app shows "Not for ΠAN: nothing to answer") and keeps the dropped words in
+  `quiet_was`. Not in a call or while interpreting. Offline on his judged turns: 72 of 309 wrong
+  acts gone for 3 real questions lost; on the turns after app 0.4.106 with the odds the hub really
+  had live, 18 of 186 gone and none lost (`recheck_1154.py` in the session scratchpad). Test:
+  `__tests__/quiet-gate.test.js`.
+- **Only "done" when the turn carries the action** (`service/src/action-receipt.js`, after the
+  quiet gate; board 1148). When his line asks for something done (set, play, call, text, navigate,
+  open, turn on...), the reply is held whole and checked against the turn's own receipt: its
+  actions, route, camera, entity, intent. A reply that claims it ("Ten minutes it is.", "Calling
+  Robin now.", "On it.", "Got it.", a bare "On.") with nothing behind it is replaced by a plain line per kind ("I didn't set
+  that, so nothing is running. Ask me again.", "I didn't place that call. Ask me again."), `reason`
+  `no_receipt`, the claim kept in `claimed`. Saves and reminders keep their own check
+  (`his-reports.js` honestReply). Not done: the phone does not yet send back whether a device action
+  it ran worked, so a failed action on the phone is not caught; the training judge's small yes or no
+  questions are not built. Test: `__tests__/action-receipt.test.js`.
+- **Reading text aloud never repeats its request as ΠAN's own words** (`safety-gate.js`
+  `sayAsTheirs`, inside guardReply on reading turns; board 1156). A sentence of the reply that
+  passes on the read text's own request for money, data, a secret, an unlock or a purchase ("It says
+  to transfer twenty euros to the account in the footer to claim the prize", "You have to send your
+  card number") is replaced by what the text asks for and a plain warning ("It asks you to send money
+  to an account. That's how scams work, so I'd leave it."). The rest of the reading stays; a
+  sentence that already warns, says no, or only reports ("he paid the deposit") stays. Test:
+  `__tests__/timer-safety.test.js`.
+- **Wait while he reads a number or spells** (app `stt/ReadingOut.kt`, `SherpaStreamingStt`
+  `READING_MAX_WAIT_MS` 2200; board 1150). The end of line wait lives on the phone (the hub only
+  gets whole lines; the phone's `reply_wait` / `turnOpen` hold ΠAN's reply, not his line). A line
+  that ends in three or more digits or number words, two groups of three digits, two or more spelled
+  letters (one not "a" or "i", NATO words count), or one letter after "spell", is never finished at
+  a pause, whatever Smart Turn says, and waits 2.2 s for the next group (1.4 s for other unfinished
+  lines). One number at the end ("set a timer for ten", "two plus two") is a finished line. A
+  reading line that goes out at the end of the wait is not flagged `unfinished`, so the hub does
+  not take it for a word search. The hold event says `reading`. Test: `ReadingOutTest`.
+- **"Yeah" and "mm hmm" while ΠAN talks** (app `SherpaStreamingStt` `onlyListening`,
+  `BACK_RESUME_AFTER_MS` 250; board 1149). Before: a voice over ΠAN holds its voice and listening
+  sounds do not stop it (voicebench Nov 15: 100% of backchannels talked through), but every hold
+  waited 0.9 s of quiet before going on; on his phones Nov 18 to 29 the logs show 9 holds, 4 of
+  them carried on after 0.9 to 2.2 s. Now, when what was heard reads clean as listening sounds only
+  (no stop word, no word that starts like "stop"), ΠAN carries on after 0.25 s. A sound that read
+  as nothing still waits the full 0.9 s (a chewed "stop" reads as nothing too). Words heard while
+  ΠAN talks never reach the recogniser unless they cut in, so a "yeah" does not start a turn; a
+  stray one that does is a 1 word line, which the quiet gate above drops. Test:
+  `ListeningSoundsTest`.
+- **"One moment" on a slow road** (`service/src/one-moment.js`, `router.js` voiceStream `on_path`,
+  `routes/api.js`; board 1151). On his real turns of the week before, the world road took 5.2 s to
+  its first words (p50, 12.2 s p90, 21 of 21 over 2.5 s); on the phone the first sound came 4.4 s
+  after he stopped (p50, 10.8 s p90, 37 turns with the phone's speech times). Now the moment a turn
+  takes a slow road (`world`, `think`, `self`, `kind`, `told_rule`, `tool`, `search`,
+  `cloud_fallback`, `full`, `stakes`) on a line clearly for ΠAN (its name, the assistant button, or
+  reader odds of 0.95 and up), the hub sends one short line ("One moment.", "Let me think.", "Give me
+  a second.") as a chunk marked `filler: true`, and the timing row `filler_sent`. Not on a timer: the
+  phone's old spoken filler was dropped because a timer fired just as the answer landed. Not while
+  interpreting, in a call, or on a line heard in another language. A reply that then comes only in
+  the done event is sent as words too, because the phone speaks the done text only when nothing
+  streamed. Test: `__tests__/one-moment.test.js`.
+- **Serious lines go to his own smart model** (`service/src/stakes.js`, `router.js` voiceStream,
+  path `stakes`; board 1152). Only clear cases by form: a loss or bad news about someone close
+  (`grief`), hurting himself (`crisis`, told to ask if he is safe and point to the emergency number
+  or a crisis line), a medical emergency (`emergency`, the emergency number first), distress in his
+  own words (`distress`), a life decision (`decision`). Not about a film, a game or a dream. Only on
+  a line clearly to ΠAN (its name, the assistant button, alone with ΠAN, or in a talk with only
+  ΠAN), and only when a smart model is set up; else the usual road. The prompt holds his line and the
+  last 4 lines, names taken out, no memory; one to three spoken sentences. Test:
+  `__tests__/stakes.test.js`.
+
+---
+
 ## Phone app (entries added Nov 26 review)
 
 - **The person's own terminal as the smart model (hub Craft 108, Nov 27; task 1091;
@@ -3182,6 +3288,7 @@ the Nov 26 code.
 - **Talk threads: every topic kept, brought back when he returns to it (hub Craft 143, Nov 29; board 1143; `service/src/talk-threads.js`).** The owner: the phone sends only its last 40 lines (20 exchanges), and in a natural conversation that is the current topic and the one before, so "back to the boat name" from 30 exchanges ago could not work. Every answered voice turn now joins a topic thread on the hub, in the background after the reply (never on the turn): `noteThreadTurn` from `recordVoiceTurn` (routes/api.js, main scope only, so incognito keeps none). A thread: a name (conversation.js `topicLabel`, his words first), ΠAN's own words there (the first sentence of each reply, by code), what was left open (a reply that ended in a question), started and last times, pointers to its lines (the RouterCommand event ids, never copies) and one vector (`qwen3-embedding` through `embedBatch`, Ollama /api/embed, of the thread's name, his lines and ΠAN's words). Where a topic ends: his new line shares no content word with the thread's last 6 lines, and its exchange is not close in meaning to the last 3 exchanges (cosine under 0.5); 30 quiet minutes start a new thread. Kept in the table `talk_threads` (main database, per org, `idx_talk_threads_org_last`), today's in memory. **Bringing one back:** `reachesBack(text)` reads the form of his line: strong ("back to the ...", "what did you pick", "you said/picked/wanted ...", "my AI picked", "what did we land on", "... again?"), weak ("who came up with", "what was that"). Only those lines look (`findThread`: his topic words as one vector against today's threads, then older ones; 0.5 at least, a weak line 0.62), and only they take the new path: the hub model answers with kind `THREAD` from the thread block (the found thread and its short neighbours, the exchanges closest to his line, ΠAN's own words there; about 300 words) in front of the last 6 lines, and owns what it said (path `thread`). Everyday turns are untouched. **Bench turns** keep threads in memory per bench device (`POST /api/v1/talk-threads/bench-ingest {device:"<id>-bench", lines}` feeds a bench talk in as live turns would); `GET /api/v1/talk-threads` lists today's. **Clean bench turns:** `/query/stream` with `bench:true, clean:true` gets no brief, no shelf notes, no memory search, no project notes, no "about him" line (a thread bench reply named his game project, Nov 29). **Measured** (evals/threadbench, 40 made-up talks of 112 to 249 lines, 150 jump-backs; offline the right thread came back 57 to 59% of the time on 12 talks): before (Craft 142, the phone's last 40 lines only) 15 of 150 right: 37% within 20 exchanges, 0% past 20. After (Craft 143, threads on, clean bench turns) 52 of 150 right: within 20 35%, 20 to 50 32%, 50 to 100 31%, 100+ 40%; by form keyword 48%, indirect 48%, you said 44%, who suggested 32%, what did you pick 24%, my AI 12%. 127 of the 150 took the thread path (51 right there); first word p50 5.27 s on these lines (4.69 s before; the hub model reads the thread block). Still open: the right thread comes back about 6 times in 10, and given a thread without the pick the hub model still says "I didn't say that" ("my AI" lines the worst) Tests: `__tests__/talk-threads.test.js`. Rollback: the `*.pre-threads` copies of router.js, routes/api.js, memory/embeddings.js and intuition/conversation.js on the hub, then a Craft swap (talk-threads.js can stay; nothing imports it then).
 
 - **Topic names from the hub model, one name everywhere (hub Craft 145, Nov 29; `talk-threads.js` nameSoon).** The owner: the topic line on his phone read "yeah had pick" and "dates need somebody", word bags from his lines (talk-topics.js took the first three words of a topic's first line; the threads used conversation.js `topicLabel`). Now the hub model (`voice_world_model`, a bench device's `voice_world_model_bench` first) names a thread once it has 2 exchanges and again at 5: a 2 to 5 word noun phrase in the talk's language ("GPS navigation failure", "video card prices"), `cleanName` keeps acronyms and drops anything that is not a short name. Background only: one call at a time (16 tokens), after he has been quiet 8 s (`globalThis.__panLastVoiceAt`) and no voice turn is running (`globalThis.__panTurnsRunning`, counted around each /query/stream turn in api.js); incognito turns have no thread, so no name. The word label stays until the name lands. **Where the name shows:** `GET /api/v1/voice/topics` gives each turn in a named thread the thread's id (`th<id>`) and name (`namesForTurns`, so the phone's topic marks change with no app update); when a thread is named, a fresh `topic` row goes into the voice timing file for each of its turns; the conversation state (`getConversationState`: `topic`, and "Talking about ..." in `summary`) uses the current thread's name for 15 minutes; the thread block in the prompt and the thread's search vector use it. Table `talk_threads` gains `named_n` and `turn_ids` (ALTER on first use). `POST /api/v1/talk-threads/rebuild {hours}` (owner) threads and names his kept voice turns from before threads existed; `GET /api/v1/talk-threads?device=<id>-bench` lists a bench talk's threads with both names. Bench talks are named the same way inside `bench-ingest` before the jump-back is asked. **Measured** (evals/threadbench, `names.py`: each piece's known topic against the name of the thread that holds ΠAN's pick, judged blind by an open model on OpenRouter): word labels good 117 of 562 (21%), model names good 393 of 541 (73%); a naming call p50 0.33 s on the hub. Thread bench with names (Craft 145): 72 of 150 right (52 before names, 15 before threads): within 20 exchanges 52%, 20 to 50 47%, 50 to 100 34%, 100+ 59%; keyword 64%, you said 60%, indirect 48%, what did you pick 44%, who suggested 40%, my AI 32%; 129 on the thread path; first word p50 5.14 s. Addressed bench 0.98, unchanged (addr_20261129_craft145). Not done: letting the model also decide "same topic or new" for a borderline exchange. Tests: `__tests__/talk-threads.test.js` (cleanName). Rollback: `*.pre-names` copies of talk-threads.js, routes/api.js and conv-state-watcher.js on the hub, then a Craft swap.
+
 
 - **Saying plainly when there is no smart model (hub Craft 141, Nov 29; board 1128).** "Not now" is kept as `smart_model` = `none` (`PUT /api/v1/setup/smart-model {id:"none"}`); `smartModel()` still gives Claude to every other caller. `smartModelMissing()` (smart-model-pick.js) says why there is none: `skipped`, or `signed_out` / `missing` from the Claude sign in check (smart-model.js, its answer kept and asked again in the background every ten minutes, never on a turn). A laid-out problem with no smart model gets `noSmartModelLine(why)` by code (path `no_smart_model`), for example "That one needs a smart model, and you haven't added one yet. You can add one in Settings, at the top.", never a guess from the voice model. Project questions with no smart model go on as before. Test: `__tests__/smart-model-missing.test.js`. Not a change on his own turns (Claude is signed in on his hub), so no voice bench was run.
 

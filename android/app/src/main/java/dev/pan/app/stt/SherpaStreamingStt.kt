@@ -90,6 +90,9 @@ class SherpaStreamingStt @Inject constructor(
         // genuinely trailed off mid-sentence we still have to answer something,
         // so this is the point where we stop waiting and commit anyway.
         private const val INCOMPLETE_MAX_WAIT_MS = 1400L
+        // While he reads out a number or spells a word (ReadingOut, board 1150), the line is never
+        // finished at a pause and the wait for the next group is longer than for a trailing word.
+        private const val READING_MAX_WAIT_MS = 2200L
         // The same ceiling while interpreting. See SttEngine.interpreting.
         private const val INTERPRETING_MAX_WAIT_MS = 600L
         // A pause Smart Turn hears as clearly unfinished gets longer. PAN talked over people who
@@ -196,6 +199,11 @@ class SherpaStreamingStt @Inject constructor(
         private const val BARGE_PAUSE_MS = 96L
         // Quiet after a sound that did not stop PAN, before it carries on.
         private const val BARGE_RESUME_AFTER_MS = 900L
+        // The same quiet when the sound read clean as listening ("yeah", "mm hmm", "right") and
+        // nothing else (board 1149, the owner Nov 29): PAN carries on almost at once instead of
+        // sitting a second on every "yeah". A sound that read as nothing still waits the full time:
+        // a chewed "stop" reads as nothing too.
+        private const val BACK_RESUME_AFTER_MS = 250L
         // Never held longer than this without a decision.
         private const val BARGE_PAUSE_MAX_MS = 4000L
         /**
@@ -247,6 +255,15 @@ class SherpaStreamingStt @Inject constructor(
             "don't", "dont", "shut", "silence", "shush",
             "pam", "hold", "actually", "quiet", "enough", "pause", "sorry", "but", "what", "why", "how",
             "when", "where", "who", "never", "listen", "excuse")
+
+        /** What was heard over PAN is only listening sounds: no stop word, no real word. */
+        internal fun onlyListening(heard: String?): Boolean {
+            val words = (heard ?: "").lowercase().replace(Regex("[^\\p{L}' ]+"), " ").split(' ').filter { it.isNotBlank() }
+            if (words.isEmpty()) return false
+            if (words.any { w -> STOP_WORDS.any { it == w || (w.length >= 3 && it.startsWith(w)) } }) return false
+            if (words.any { STOP_LIKE.containsMatchIn(it) && it !in BACKCHANNEL }) return false
+            return words.all { it in BACKCHANNEL || HUM.matches(it) || it.length < 2 }
+        }
 
         // A VAD CANNOT TELL PAN'S VOICE FROM HIS. Both are speech, and Silero is
         // right to say so - the echo left after AEC is quieter, not less speechy.
@@ -1142,7 +1159,7 @@ class SherpaStreamingStt @Inject constructor(
                         // Held, and what was heard did not stop PAN ("mm hmm", a cough, nothing
                         // readable) and nothing followed: carry on from where it was.
                         if (pausedAt != 0L && bargeBy == null && wordsCheck == null &&
-                            ((!alive && now - lastLoudAt >= BARGE_RESUME_AFTER_MS) ||
+                            ((!alive && now - lastLoudAt >= (if (onlyListening(overWords)) BACK_RESUME_AFTER_MS else BARGE_RESUME_AFTER_MS)) ||
                                 now - pausedAt >= BARGE_PAUSE_MAX_MS)) {
                             log("carrying on after ${now - pausedAt} ms: \"${overWords ?: ""}\"")
                             VoiceEvents.emit("barge_resume", "held_ms" to (now - pausedAt), "words" to (overWords ?: ""))
@@ -1324,8 +1341,9 @@ class SherpaStreamingStt @Inject constructor(
                             // Interpreting, only a sure verdict ends the turn at once: at 0.67 "Thank
                             // you, that is very kind of you" went out at the comma (2026-11-05). The
                             // rest wait for INTERPRETING_MAX_WAIT_MS, and the translation is ready then.
+                            val reading = !interpreting && ReadingOut.endsMidReading(text)
                             val complete = if (interpreting) sure || model == null
-                                else text.isBlank() || sure || (isTurnComplete(text) && modelDone)
+                                else !reading && (text.isBlank() || sure || (isTurnComplete(text) && modelDone))
                             val pTag = when {
                                 model == null || judgedFor != heardAt -> ""
                                 verdict < 0f -> " p=none"
@@ -1340,6 +1358,7 @@ class SherpaStreamingStt @Inject constructor(
                                 !spokeSinceCommit
                             val needed = when {
                                 !complete -> when {
+                                    reading -> READING_MAX_WAIT_MS
                                     !interpreting -> INCOMPLETE_MAX_WAIT_MS
                                     judgedFor == heardAt && verdict >= 0f && verdict < UNFINISHED_P -> INTERPRETING_UNFINISHED_WAIT_MS
                                     else -> INTERPRETING_MAX_WAIT_MS
@@ -1354,8 +1373,9 @@ class SherpaStreamingStt @Inject constructor(
                                 if (!heldIncomplete) {
                                     heldIncomplete = true
                                     log(if (complete) "holding, still talking$pTag: ...${text.takeLast(24)}"
+                                        else if (reading) "holding, reading out a number or letters$pTag: ...${text.takeLast(24)}"
                                         else "holding, sounds unfinished$pTag: ...${text.takeLast(24)}")
-                                    VoiceEvents.emit("hold", "complete" to complete, "in_flow" to inFlow,
+                                    VoiceEvents.emit("hold", "complete" to complete, "in_flow" to inFlow, "reading" to reading,
                                         "needed_ms" to needed, "text" to text)
                                 }
                                 if (backchannelOn && !complete && !interpreting && backFor != heardAt &&
@@ -1445,7 +1465,8 @@ class SherpaStreamingStt @Inject constructor(
                                         // capitals, so compare against the lowercased text or
                                         // no turn is ever sent - which is what 0.4.43 did.)
                                         lastTurn = if (pcm != null && clean == text.lowercase().trim()) clean to pcm else null
-                                        lastUnfinished = if (complete) null else clean
+                                        // A number read out to the end is a whole line, not a word search.
+                                        lastUnfinished = if (complete || reading) null else clean
                                         lastHeardBeforePan = if (heardAt < ttsBeganAt) clean else null
                                         withContext(Dispatchers.Main) { callback?.invoke(clean, true) }
                                     }

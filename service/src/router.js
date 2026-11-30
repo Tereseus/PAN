@@ -103,6 +103,7 @@ import { safetyTurn, guardReply, readsOutsideText, actionGate, isOwnerTurn } fro
 // Text from someone else, marked in the prompt (outside-text.js, the owner Nov 29).
 import { wrapOutside, outsideId, stableId, hasOutside, hasOutsideBesides, hitPreview, turnTrust } from './outside-text.js';
 import { timerTurn } from './timer-ask.js';
+import { stakesOf, stakesPrompt } from './stakes.js';
 // The model's reply on a held turn: no made-up save (honestReply), no yes to what an email or page
 // tells an assistant to do (guardReply).
 const checkedReply = (text, history, reply) => guardReply(text, honestReply(text, reply), history);
@@ -3433,7 +3434,8 @@ export async function* routeStream(text, context = {}) {
   // and guarantees consumers always see a `prosody` field.
   // readerProbe: the voice model's own odds that the line is for PAN (voice-reader.js), passed back
   // with the result so convbench can replay other thresholds offline (2026-11-12).
-  const readerProbe = {};
+  // reader_probe: the caller's own object (routes/api.js quietGate, board 1154) reads the odds too.
+  const readerProbe = context.reader_probe && typeof context.reader_probe === 'object' ? context.reader_probe : {};
   let turnPlace = null;   // PAN's place in the talk (intuition/participation.js), once known
   const withProsody = (result) => ({ ...result, prosody: planProsody(result),
     ...(readerProbe.pPan !== undefined ? { p_pan: readerProbe.pPan, p_room: readerProbe.pRoom, to_top: readerProbe.top } : {}),
@@ -4303,6 +4305,8 @@ answer an earlier question, and do not narrate what the context blocks mention.`
   ].filter(Boolean).join('\n\n') : '';
   // His own chances or worth (REASSURANCE): Syrinx answered one with a put-down, so these go
   // to the cloud model, asked to be honest and kind.
+  // A serious or emotional line (stakes.js, board 1152): his own smart model, in voiceStream.
+  const stakes = stakesOf(text);
   const kindPrompt = studentModel && !selfPrompt && REASSURANCE.test(String(text || '')) ? [
     'You are PAN, his voice assistant and a friend in the room. Reply ONLY as JSON: {"intent":"query","addressed":0.9,"response":"..."}',
     historyBlock.trim(), nowLine(), situationLine,
@@ -4614,8 +4618,12 @@ answer an earlier question, and do not narrate what the context blocks mention.`
   async function* voiceStream() {
     if (standing && interpreting) { yield* interpretStream(standingPrompt, localInterpretation, interpretOut()); return; }
     if (standing) { yield* askAIStreamWithFallback(standingPrompt, streamOpts); return; }
-    // Which path answered, for the nightly voice report (voice-report.js).
-    const notePath = (p) => { try { recordTiming({ turn: context.turn_id, device: context.device_id, stage: 'path', path: p }); } catch {} };
+    // Which path answered, for the nightly voice report (voice-report.js). The caller hears of it
+    // too (on_path, routes/api.js): a slow road gets a short "one moment" (one-moment.js, board 1151).
+    const notePath = (p) => {
+      try { recordTiming({ turn: context.turn_id, device: context.device_id, stage: 'path', path: p }); } catch {}
+      try { if (typeof context.on_path === 'function') context.on_path(p); } catch {}
+    };
     // A timer or alarm rings on one of his devices (ringing.js, reported on each device's ask for
     // notes). Only then, one yes or no to the hub model first: does he want it stopped? A yes sends
     // the stop to every device of his that rings; a no, or no answer, goes on as any other turn.
@@ -4747,6 +4755,19 @@ answer an earlier question, and do not narrate what the context blocks mention.`
         'He told you earlier how to answer this line (above). Answer it that way now, with everything he asked for in it (an explanation, a reason, a tone), in two or three spoken sentences, and play along: never say you cannot, never break it.',
       ].filter(Boolean).join('\n\n'), 'TOLD_RULE');
       return;
+    }
+    // A serious or emotional line, clearly to ΠAN: his own smart model answers, even a short one
+    // (stakes.js, board 1152). Names taken out, no memory, the last few lines of the talk.
+    if (stakes && !claudeQuiet && !interpreting && !smartModelMissing()) {
+      const forPan = callsPanInLine(text) || !!context.addressed_now || alone.aloneWithPan(context, part)
+        || (talking && part?.place === 'partner' && (part?.others ?? 1) === 0 && context.voice_his !== false);
+      if (forPan) {
+        console.log(`[routeStream] a serious line (${stakes}) - ${smartModel()} answers, not ${studentModel || 'the voice model'}`);
+        notePath('stakes');
+        yield* plainAsReply(askAIStreamWithFallback(stakesPrompt(stakes, safeText, context.conversation_history), { ...streamOpts, _skipAnonymize: false, maxTokens: 300, timeout: 30_000,
+          chain: [smartModel(), ...cloudFirst()].slice(0, 3), firstTokenMs: 20_000 }), 3);
+        return;
+      }
     }
     if (rereadPrompt && !claudeQuiet) {
       console.log(`[routeStream] ${lost ? 'he is lost with the last answers' : 'asked about this talk'} - ${bigName} rereads it, not ${studentModel}`);

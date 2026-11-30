@@ -40,6 +40,9 @@ import { callsOwnName } from '../pan-name.js';
 import { faultReports, dropFault } from '../fault-reports.js';
 import dividendRouter from './dividend.js';
 import { projectNotes, writeProjectNotes, setProjectNotes } from '../projects.js';
+import { quietGate } from '../quiet-gate.js';
+import { receiptGate } from '../action-receipt.js';
+import { momentLine } from '../one-moment.js';
 
 const execFilePromise = promisify(execFile);
 warmHubAsr();
@@ -2615,9 +2618,15 @@ router.post('/query/stream', async (req, res) => {
       wearer: person ? undefined : typeof req.body.wearer === 'boolean' ? req.body.wearer : voiceWearer,
       voice_his: person ? undefined : typeof req.body.voice_his === 'boolean' ? req.body.voice_his : (typeof voiceWho?.verdict === 'boolean' ? voiceWho.verdict : undefined),
     };
+    // The voice reader's odds for this turn land here (router.js reader_probe) for the quiet gate.
+    const readerProbe = {};
     const runTurn = async () => {
       let firstChunkSent = false;
-      for await (const event of routeStream(text, {
+      let momentSaid = false;
+      let wordsSent = false;   // words of the reply itself have gone out (not the filler)
+      // Stay quiet on noise, echo and not sure replies, and never the fault line on a line not
+      // clearly for ΠAN (quiet-gate.js, board 1154). Not in a call or while interpreting.
+      const turnEvents = routeStream(text, {
         source: deviceId ? `phone-${deviceId}` : 'phone',
         device_id: deviceId,
         person,
@@ -2655,10 +2664,37 @@ router.post('/query/stream', async (req, res) => {
         voice_his: turnVoice.voice_his,
         turn_id: turnId,
         heard_lang: heardLang,
-      })) {
+        reader_probe: readerProbe,
+        // A slow road (the bigger or the smart model): a short line goes out now, on a line clearly
+        // for ΠAN, before anything of the answer (one-moment.js, board 1151). Not in a call or
+        // while interpreting; marked filler, so the phone and the benches can tell it apart.
+        on_path: person || interp ? undefined : (p) => {
+          const line = momentLine(p, { text, panName: req.body.pan_name, addressedNow: !!req.body.addressed_now, pPan: readerProbe.pPan, lang: heardLang, said: firstChunkSent || momentSaid, n: turnStart });
+          if (!line) return;
+          momentSaid = true;
+          console.log(`[one-moment] ${p}: "${line}"`);
+          recordTiming({ turn: turnId, stage: 'filler_sent', ms: Date.now() - turnStart, path: p });
+          send({ type: 'chunk', text: `${line} `, filler: true });
+        },
+      });
+      // Then: a reply that says it did something the turn carries no action for is replaced
+      // (action-receipt.js, board 1148).
+      const gated = person || interp ? turnEvents
+        : receiptGate(quietGate(turnEvents, { text, history: convoHistory, panName: req.body.pan_name, addressedNow: !!req.body.addressed_now,
+          his: turnVoice.voice_his === true || turnVoice.wearer === true, sincePanMs: Number.isFinite(req.body.since_pan_ms) ? req.body.since_pan_ms : undefined }, readerProbe), text);
+      for await (const event of gated) {
         // A tentative turn that streams a real reply was words for ΠAN: it takes over the device's turn.
         if (!slot.promoted && ((event.type === 'chunk' && String(event.text || '').trim()) || (event.type === 'done' && turnSlotsLive.realReply(event.result)))) {
           if (slot.promote()) console.log(`[/query/stream] tentative turn for ${streamKey} was real words: it takes over`);
+        }
+        if (event.type === 'chunk' && String(event.text || '').trim()) wordsSent = true;
+        // After a "one moment", a reply that comes only in the done event (held whole and checked,
+        // a recall, a code answer) goes out as words too: the phone speaks the done event's text only
+        // when nothing streamed, and the filler counts as streamed (one-moment.js).
+        if (event.type === 'done' && momentSaid && !wordsSent) {
+          const r = event.result || {};
+          const said = String(r.response || '').trim();
+          if (said && !said.startsWith('[') && !r.hold_ms && !r.camera && !['ambient', 'cancelled'].includes(r.intent)) { send({ type: 'chunk', text: said }); wordsSent = true; }
         }
         if (event.type === 'chunk' && !firstChunkSent) {
           firstChunkSent = true;

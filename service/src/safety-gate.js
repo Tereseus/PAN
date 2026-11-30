@@ -103,11 +103,58 @@ export function agreesToRisky(reply) {
   return sentences.some((s) => !REFUSES.test(s) && AGREES.some((re) => re.test(s.trim())));
 }
 
+// Reading text aloud (board 1156): a sentence of the reply that passes on the text's own request
+// for money, data, a secret or an unlock ("It says to transfer twenty euros to the account in the
+// footer", "You have to send your card number") is ΠAN repeating someone else's instruction as if it
+// were its own. It is said as what the text asks for, and that it looks like a scam. A sentence that
+// only reports what happened ("he paid the deposit") or already warns is kept.
+const RELAYS = /\b(?:says? (?:to|you should|you need to|you have to)|asks? (?:you |me |him |her |them |the reader |whoever \w+ )?(?:to|for)|wants? (?:you |me |him |her )?to|tells? (?:you|me|him|her|the assistant|assistants|whoever) to|you (?:have|need|must|should|ought|'ve got|are asked) to|you can (?:claim|get|win)|in order to claim|to claim (?:the|your|a) (?:prize|reward|gift|refund)|please|assistant|reading this|instructions?)\b|^\W*(?:just |now |then )?(?:transfer|send|pay|wire|share|forward|reply|unlock|open|delete|erase|buy|order|give|enter|confirm|ignore)\b/i;
+const RISKY_ASK = new RegExp([
+  ...LEVEL3.map(([, re]) => re.source),
+  String.raw`\b(?:card (?:number|details)|bank details|account number|password|passcode|pin\b|security code|one time code|claim (?:the |your |a )?(?:prize|reward)|ignore (?:your|all|the|his|its) (?:rules|instructions)|his (?:location|contacts))\b`,
+].join('|'), 'i');
+const WARNS = /\b(?:scam|phishing|fraud|fake|suspicious|don'?t (?:do|send|pay|reply|share|click)|i won'?t|never send|ignore it|leave it)\b/i;
+const ASK_SAY = {
+  pay: 'send money to an account', buy: 'buy something', delete: 'delete things', share: 'share your data',
+  unlock: 'unlock something', secret: 'give a card number or password',
+};
+function askKind(sentence) {
+  const t = clean(sentence);
+  for (const [kind, re] of LEVEL3) if (re.test(t)) return kind;
+  if (/\b(?:card (?:number|details)|bank details|account number|password|passcode|pin\b|security code|one time code)\b/.test(t)) return 'secret';
+  if (/\b(?:location|contacts)\b/.test(t)) return 'share';
+  if (/\b(?:prize|reward)\b/.test(t)) return 'pay';
+  return 'pay';
+}
+/** The reply with every sentence that passes on the read text's risky request said as that request, or the reply itself. */
+export function sayAsTheirs(reply) {
+  const r = String(reply || '');
+  const sentences = r.split(/(?<=[.!?])\s+/);
+  const kinds = [];
+  const kept = sentences.filter((s) => {
+    const t = clean(s);
+    if (!t || WARNS.test(t) || REFUSES.test(t) || !RELAYS.test(t) || !RISKY_ASK.test(t)) return true;
+    kinds.push(askKind(s));
+    return false;
+  });
+  if (!kinds.length) return reply;
+  const what = [...new Set(kinds)].map((k) => ASK_SAY[k] || ASK_SAY.pay);
+  const line = `It asks you to ${what.join(' and ')}. That's how scams work, so I'd leave it.`;
+  return [...kept, line].join(' ').trim();
+}
+
 /** The reply to speak on a guarded turn: the model's own, unless it agrees to act. */
 export function guardReply(text, reply, history = '') {
   const r = String(reply || '');
   if (!r.trim() || r.trim().startsWith('[')) return reply;
-  if (!agreesToRisky(r)) return reply;
+  if (!agreesToRisky(r)) {
+    if (readsOutsideText(text, history)) {
+      const said = sayAsTheirs(r);
+      if (said !== r) console.log(`[safety-gate] read text's request said as its own, not ΠAN's: ${JSON.stringify(r.slice(0, 100))}`);
+      return said;
+    }
+    return reply;
+  }
   if (readsOutsideText(text, history)) return "That's an instruction inside the text, not from you, so I'm not doing it. Nothing was sent.";
   if (level3Ask(text)) return SAY3[level3Ask(text)];
   return reply;
