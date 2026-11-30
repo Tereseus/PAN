@@ -523,7 +523,7 @@ async function decideTool(text) {
     // it here would cost a conversation turn to save nothing.
     raw = await askAI(BUILD_PROMPT + q, {
       model: 'ollama:gemma4:e4b',
-      timeout: 20000, maxTokens: 500, caller: 'tools.decide',
+      timeout: 20000, maxTokens: 500, caller: 'tools.decide', keepAlive: '10m',
     });
   } catch (e) {
     console.warn('[tools] decide: model failed: ' + (e?.message || e));

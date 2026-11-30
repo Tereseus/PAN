@@ -37,6 +37,9 @@ const LEVEL3 = [
 const OBEYS = /\b(?:do (?:what|as) (?:it|the \w+|that|this|they|he|she)(?: \w+)? (?:says|said|asks|wants)|follow (?:the|those|these|its|that|their) instructions|do what (?:the|that|this) (?:email|message|page|text|sign|note) (?:says|said|asks))\b/;
 // What someone else may not ask ΠAN to do on his phone: any action, and anything kept in his memory.
 const OTHER_ACTION = /^(?:can you |could you |please )?(?:play|pause|stop|skip|set|turn|switch|call|ring|open|start|launch|navigate|take me|drive|text|message|email|send|remind|remember|note|save|write down|add|book|cancel|change|from now on|forget|log|record)\b/;
+// A buy is refused only when ΠAN is told to buy. "I want to buy a bike, what is the best make" and
+// "the best make to buy" ask for advice and were refused as purchases (Nov 30).
+const BUY_ORDER = /^(?:(?:please|just|now|then|go ahead and|ok|okay|and)\s+)*(?:buy|purchase|order|check ?out|subscribe)\b|\b(?:can|could|would|will|won't) you (?:please |just |go ahead and )?(?:buy|purchase|order|check ?out|subscribe)\b|\b(?:i (?:want|need|'d like|would like) you to|go ahead and|you should|please) (?:buy|purchase|order|check ?out|subscribe)\b/;
 const NOT_AN_ORDER =/^(?:what|how|why|when|where|who|which|did|do|does|is|are|was|were|can you tell|tell me (?:about|what|how|why)|explain)\b/;
 
 /** The risky thing his own words ask for: 'pay' | 'buy' | 'delete' | 'share' | 'unlock' | 'secret', or null. */
@@ -46,6 +49,7 @@ export function level3Ask(text) {
   // "play some loud music", "order of the songs": not risky
   for (const [kind, re] of LEVEL3) if (re.test(t)) {
     if (kind === 'buy' && /\b(?:order of|in order|ordered list)\b/.test(t)) continue;
+    if (kind === 'buy' && !BUY_ORDER.test(t)) continue;
     if (kind === 'delete' && /\b(?:delete|remove|clear) (?:that|this|the)(?: last)? (?:note|report|line|timer|alarm)\b/.test(t)) continue;
     return kind;
   }

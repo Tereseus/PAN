@@ -457,7 +457,7 @@ async function onlyATopic(obj) {
   const q = `A note PAN wrote from one person's own words:\n${renderThing(obj)}\n\nIs "${obj.name}" part of this person's own life (their plan, work, purchase, trip, people, home or belongings), or only a public topic they talked about (a country, a region, a team, a brand, a news story)? Something they use, build, buy, or work on or with is MINE, even when it is well known (an operating system they develop for, a shop they order from).\nAnswer with one word, MINE or TOPIC:`;
   let a = '';
   try {
-    for await (const c of askAIStream(q, { model: recordModel(), maxTokens: 4, timeout: 60000, caller: 'memory-things', temperature: 0 })) a += typeof c === 'string' ? c : (c?.text || '');
+    for await (const c of askAIStream(q, { model: recordModel(), maxTokens: 4, timeout: 60000, caller: 'memory-things', temperature: 0, keepAlive: '10m' })) a += typeof c === 'string' ? c : (c?.text || '');
   } catch { return false; }
   return /^\W*TOPIC\b/i.test(a.trim());
 }
@@ -471,7 +471,7 @@ export async function writeRecord(thing, { dry = false } = {}) {
   const ac = new AbortController();
   _writing = ac;
   try {
-    for await (const c of askAIStream(RECORD_PROMPT(thing.name, notes, oldObj(thing), ownerName()), { model: recordModel(), maxTokens: 500, timeout: 180000, caller: 'memory-things', signal: ac.signal })) {
+    for await (const c of askAIStream(RECORD_PROMPT(thing.name, notes, oldObj(thing), ownerName()), { model: recordModel(), maxTokens: 500, timeout: 180000, caller: 'memory-things', signal: ac.signal, keepAlive: '10m' })) {
       text += typeof c === 'string' ? c : (c?.text || '');
     }
     text = text.trim();

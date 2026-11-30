@@ -242,14 +242,14 @@ export function lostBy(text) {
 // training rounds could not teach it to tell which ones it does not know. The reading is by form,
 // not by subject: a miss in either direction costs speed, never a wrong path (the bigger model can
 // also tell the time).
-const Q_FILLER = /^(?:(?:so|and|but|okay|ok|all right|alright|well|then|like|um+|uh+|er+|hey|yeah|yes|no|wait|now|right|hmm+|oh|pan|i mean|you know|tell me|i wonder|i was wondering|do you know|can you tell me|could you tell me|can you explain|could you explain|explain)\b[\s,]*)+/;
+const Q_FILLER = /^(?:(?:so|and|but|okay|ok|all right|alright|well|then|like|um+|uh+|er+|hey|yeah|yes|no|wait|now|right|hmm+|oh|pan|i mean|you know|tell me|i wonder|i was wondering|do you know|can you tell me|could you tell me|can you explain|could you explain|explain|i asked(?: you)?|i(?:'m| am) (?:asking|wondering)(?: you)?|you (?:didn't|did not|never|still (?:didn't|haven't)|haven't) (?:tell|told|answer|answered|say|said)(?: me)?(?: that| though| yet)*)\b[\s,]*)+/;
 const Q_START = /^(?:how|why|what|when|where|who|which|whose|whats|what's|hows|how's|whos|who's)\b|^(?:is|are|was|were|does|did|can|could|should|would|will|has|isn't|aren't|doesn't|didn't|won't|wouldn't|shouldn't|can't)\s+[a-z']+\b|^do(?:n't)?\s+(?:you (?:think|reckon|believe|know (?:how|why|what|when|where|who|if|whether))|people|they|we|i|most|all|some|[a-z]+s)\b|^have\s+(?:you|they|people|we|i)\b|^(?:how come|what if|what about)\b/;
 // Things the voice model is tested on, or that other parts of the turn answer.
 const Q_LIGHT = new RegExp([
   String.raw`\bwhat(?:'s| is|s)? (?:the )?(?:time|date|day)\b(?! of (?:the )?(?:year|month|season|week|day)\b| is (?:the )?best\b)|\bwhat (?:time|day|month|year) is it\b|\bis it (?:still )?(?:morning|night|late|early|dark|light)\b`,
   String.raw`\b(?:weather|forecast|rain(?:ing|y)?|snow(?:ing)?|sunrise|sunset|sun (?:come|comes|go|goes|set|sets|rise|rises)|temperature|degrees|jacket|umbrella|(?:cold|hot|warm|dark|light|windy) (?:out|outside))\b`,
   String.raw`\bwhere (?:am i|are we|were we)\b|\bwhat (?:am|was) i (?:doing|working on|looking at|up to|saying)\b|\bon my (?:screen|desktop|laptop|computer|phone|monitor)s?\b`,
-  String.raw`^how(?:'s|'| is| are|s)? (?:is )?(?:it going|you\b(?: (?:doing|feeling|holding up|today|tonight|this (?:morning|evening)))*|things|everything|your (?:day|night))(?:\s+[a-z']+){0,2}\s*$|^how(?:'s|'| is|s)? (?:is )?it going\b|\bwhat(?:'s| is|s) (?:up|new|going on|happening)\b|\bhow (?:was|is) your\b`,
+  String.raw`^how(?:'s|'| is| are|s)? (?:is )?(?:it going|you\b(?: (?:doing|feeling|holding up|today|tonight|this (?:morning|evening)))*|things|everything|your (?:day|night))(?:\s+[a-z']+){0,2}\s*$|^how(?:'s|'| is|s)? (?:is )?it going\b(?! to\b)|\bwhat(?:'s| is|s) (?:up|new|going on|happening)\b|\bhow (?:was|is) your\b`,
   String.raw`\b(?:can|could|do|did|will|would|are|were) you (?:hear|there|listening|awake|still|okay|ok|ready|with me|working|getting|recording|get that|catch)\b|\bis (?:this|it|that) (?:thing )?(?:on|working|recording)\b`,
   String.raw`^(?:can|could|will|would|won't) you\b|^(?:can|could|should|shall|may) (?:i|we) (?:get|have|see|hear|ask|say|tell|try|go|start|stop)\b`,
   String.raw`\bdo you (?:like|love|hate|enjoy|want|prefer|have a|remember|know (?:me|who i|my|what i)|mind|feel|get (?:it|me|that)|understand|see what)\b|\bwhat(?:'s| is| are)? your (?:favou?rite|name)\b|\bwhat do you (?:like|want|prefer|feel)\b|\b(?:are|were) you (?:a|an|real|alive|human|happy|sad|bored|tired|sure|serious|kidding|joking)\b`,
@@ -262,7 +262,7 @@ const Q_LIGHT = new RegExp([
 // you think": those ask for knowledge or judgment.
 const YOUR_OWN = /\b(?:would|could|do|did|will|if) you (?:(?:ever|still|really|rather|actually|personally) )?(?:want|wanna|like|love|hate|prefer|pick|choose|rather|live|be born|marry|become|feel|miss|wish|dream|enjoy|be)\b|\bwhere would you (?:go|live|be)\b/;
 // A question whose subject is him: "is my", "are my", "am I", "how big/old/tall ... my/I".
-const HIS_OWN = /^(?:how|what|who|where|which|when)(?:'s|s)?\b(?: \w+){0,2} (?:is|are|was|were|'s) my\b|^(?:what|who|where|which)(?:'s|s) my\b|\b(?:am i|was i)\b(?! (?:supposed|meant|allowed|able) to\b)|^how (?:big|small|old|tall|short|long|heavy|fat|thin|smart|strong|fast) (?:is|are|am|was) (?:my|i)\b/;
+const HIS_OWN = /^(?:is|are|was|were|does|did|has|have) my\b|^(?:how|what|who|where|which|when)(?:'s|s)?\b(?: \w+){0,2} (?:is|are|was|were|'s) my\b|^(?:what|who|where|which)(?:'s|s) my\b|\b(?:am i|was i)\b(?! (?:supposed|meant|allowed|able) to\b)|^how (?:big|small|old|tall|short|long|heavy|fat|thin|smart|strong|fast) (?:is|are|am|was) (?:my|i)\b/;
 
 /** His line is a whole question about the world (see above). */
 export function asksTheWorld(text) {
@@ -279,7 +279,9 @@ export function asksTheWorld(text) {
     if (!Q_START.test(c)) c = c.replace(/^(?:at|in|on|for|to|by|from|with|about|of|around|after|before) (?=(?:what|which|who|whom|how)\b)/, '');
     if (!Q_START.test(c) && clauses[i].asked) c = c.slice(Math.max(0, c.search(/\b(?:how|why|what|when|where|who|which)\b/)));
     if (!Q_START.test(c)) continue;
-    if ((c.match(/[a-z0-9']+/g) || []).length < 3) return false;
+    // "What are the best running shoes? How's it going?": a short or light last question does not hide
+    // the real one before it; the voice model answered only the greeting (Nov 30).
+    if ((c.match(/[a-z0-9']+/g) || []).length < 3) continue;
     // "When you do image analysis, you don't show the timing": no question mark and a main clause
     // after the comma is him telling, not asking. It was searched on the web (Nov 28).
     if (!clauses[i].asked && /^(?:\W*(?:so|and|but|well|okay|ok|hey|pan|pam)[\s,]+)*(?:when|if|while|whenever) (?:you|i|we|it|they|pan|the \w+)\b[^,]*,\s*(?:you|i|we|it|they|pan|that|there)\b/.test(clauses[i].raw)) return false;
@@ -294,7 +296,7 @@ export function asksTheWorld(text) {
     // web: the bigger model, with notes from a search, ignored what he had set up one line before
     // (Nov 28).
     if (HIS_OWN.test(c)) return false;
-    return !Q_LIGHT.test(c);
+    if (!Q_LIGHT.test(c)) return true;
   }
   return false;
 }

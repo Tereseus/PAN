@@ -149,7 +149,7 @@ async function judgeOne(prompt) {
   const { askAI } = await import('./llm.js');
   for (const model of JUDGE_MODELS) {
     try {
-      const out = await askAI(prompt, { model, timeout: 30000, maxTokens: 120, caller: 'voice-report', _skipAnonymize: true });
+      const out = await askAI(prompt, { model, timeout: 30000, maxTokens: 120, caller: 'voice-report', _skipAnonymize: true, keepAlive: '5m' });
       const j = JSON.parse(String(out).match(/\{[\s\S]*\}/)?.[0] || 'null');
       if (j) return { ...j, judge: model };
     } catch {}

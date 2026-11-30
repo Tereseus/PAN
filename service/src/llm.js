@@ -348,7 +348,7 @@ function stripFence(text) {
   return m ? m[1] : text;
 }
 
-async function* callOllamaStream(prompt, ollamaModel, maxTokens, signal, usageOut = null, temperature = null) {
+async function* callOllamaStream(prompt, ollamaModel, maxTokens, signal, usageOut = null, temperature = null, keepAlive = null) {
   const perModelOllama = getCustomModelConfig(ollamaModel);
   // The CONFIGURED host, before any health rerouting. The guard has to repair
   // THIS one. getOllamaUrl() already ends in pickHealthyOllama(), so asking it
@@ -374,7 +374,8 @@ async function* callOllamaStream(prompt, ollamaModel, maxTokens, signal, usageOu
         // embedding model and analyzeImage pins the vision model. Chat was the
         // only unpinned one and the only latency-critical one. It is not about
         // load time - see guardModelOnGpu below for what it actually prevents.
-        keep_alive: -1,
+        // A caller that runs now and then passes its own (askAI keepAlive).
+        keep_alive: keepAlive ?? -1,
         // temperature: only when the caller sets one (the hub's spoken answers, router.js HUB_TEMPERATURE).
         options: { num_predict: maxTokens, ...(typeof temperature === 'number' ? { temperature } : {}) },
       }),
@@ -650,7 +651,7 @@ async function _resolveModelLive(provider, modelId) {
 // #986 batch 2: accept an external `signal` (AbortSignal) so callers (router /chat/stream,
 // /cancel endpoint) can abort the in-flight fetch mid-stream. The internal
 // timeout controller still fires, and either abort source short-circuits the fetch.
-export async function* askAIStream(rawPrompt, { model, timeout = 20000, maxTokens = 300, caller = 'unknown', _skipAnonymize = false, source, device_id, signal: externalSignal = null, readerOpts, temperature = null } = {}) {
+export async function* askAIStream(rawPrompt, { model, timeout = 20000, maxTokens = 300, caller = 'unknown', _skipAnonymize = false, source, device_id, signal: externalSignal = null, readerOpts, temperature = null, keepAlive = null } = {}) {
   const prompt = withOutsideRule(_skipAnonymize ? rawPrompt : anonymizeForAI(rawPrompt));
   if (!model) model = getModelForCaller(caller);
   const startedAt = Date.now(); // #471: t0 for ai_usage.latency_ms
@@ -691,11 +692,11 @@ export async function* askAIStream(rawPrompt, { model, timeout = 20000, maxToken
       } catch (e) {
         if (any || controller.signal.aborted) throw e;
         console.warn(`[llm] hub model server: ${e.message} - Ollama answers this one`);
-        for await (const chunk of callOllamaStream(prompt, model.replace('ollama:', ''), maxTokens, controller.signal, streamUsage, temperature)) yield chunk;
+        for await (const chunk of callOllamaStream(prompt, model.replace('ollama:', ''), maxTokens, controller.signal, streamUsage, temperature, keepAlive)) yield chunk;
       }
     } else if (model.startsWith('ollama:')) {
       streamUsage = { input_tokens: 0, output_tokens: 0 };
-      for await (const chunk of callOllamaStream(prompt, model.replace('ollama:', ''), maxTokens, controller.signal, streamUsage, temperature)) {
+      for await (const chunk of callOllamaStream(prompt, model.replace('ollama:', ''), maxTokens, controller.signal, streamUsage, temperature, keepAlive)) {
         yield chunk;
       }
     } else if (model.startsWith('openrouter:')) {
@@ -815,7 +816,7 @@ async function callOpenAICompat(prompt, messages, config, maxTokens, signal) {
 
 // --- Main Interface ---
 
-export async function askAI(rawPrompt, { model, timeout = 15000, maxTokens = 300, caller = 'unknown', _skipAnonymize = false, source, device_id } = {}) {
+export async function askAI(rawPrompt, { model, timeout = 15000, maxTokens = 300, caller = 'unknown', _skipAnonymize = false, source, device_id, keepAlive } = {}) {
   const prompt = withOutsideRule(_skipAnonymize ? rawPrompt : anonymizeForAI(rawPrompt));
   if (!model) model = getModelForCaller(caller);
   const startedAt = Date.now(); // #471: t0 for ai_usage.latency_ms
@@ -907,8 +908,10 @@ export async function askAI(rawPrompt, { model, timeout = 15000, maxTokens = 300
             // gemma4 and qwen3 think by default; the flag is what keeps local fast.
             think: false,
             // Pinned for the same reason as the streaming path above: it keeps
-            // the model from reloading onto the CPU during a low-VRAM window.
-            keep_alive: -1,
+            // the model from reloading onto the CPU during a low-VRAM window. A caller that runs
+            // once a day passes its own (voice-report's judge, 9.8 GB, sat loaded all day and
+            // pushed the live models out to disk, Nov 30).
+            keep_alive: keepAlive ?? -1,
             options: { num_predict: maxTokens },
           }),
           signal: controller.signal,

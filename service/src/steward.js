@@ -55,6 +55,31 @@ function httpGet(url, { timeout = 2000 } = {}) {
   });
 }
 
+// ΠAN's own model servers (voice reader :7786, photo reader :7787, hub model :7788). On Nov 29 a swap
+// found all three slow to answer /health within 2 s, started fresh copies, and Windows let each new
+// copy take the same port while the old one lived on: three dead copies (from Nov 10, 22 and 28) held
+// memory until 34 GB sat in the page file and the hub model took 19 to 44 s to say a word (Nov 30).
+// So: ask twice, with more time, before calling one dead, and end whatever runs on the port first.
+function readerHealth(port) {
+  const ask = () => httpGet(`http://127.0.0.1:${port}/health`, { timeout: 5000 });
+  return ask().catch(() => new Promise((r) => setTimeout(r, 3000)).then(ask));
+}
+async function endReadersOnPort(port) {
+  if (process.platform !== 'win32') return;
+  const ps = `Get-CimInstance Win32_Process -Filter "Name='llama-server.exe'" | Where-Object { $_.CommandLine -like '*--port ${port} *' } | ForEach-Object { $_.ProcessId }`;
+  const psFile = join(process.env.TEMP || process.env.TMP || 'C:\\Windows\\Temp', `pan-end-port-${port}.ps1`);
+  try {
+    writeFileSync(psFile, ps);
+    const out = await runPowerShellFile(psFile, 15000);
+    for (const pid of String(out || '').split(/\s+/).filter((x) => /^\d+$/.test(x))) {
+      try {
+        await execFileAsync('taskkill', ['/F', '/PID', pid], { windowsHide: true, timeout: 5000, killSignal: 'SIGKILL' });
+        console.log(`[Steward] Ended the old model server on :${port} (pid ${pid}) before starting a new one`);
+      } catch (e) { console.warn(`[Steward] Could not end pid ${pid} on :${port}: ${e.message}`); }
+    }
+  } catch (e) { console.warn(`[Steward] endReadersOnPort ${port}: ${e.message}`); }
+}
+
 // Run a PowerShell script with a hard wall-clock timeout that ACTUALLY kills
 // the process. execSync's `timeout` option is unreliable on Windows when
 // PowerShell stalls in COM init (observed 180+ second hangs during heavy
@@ -213,6 +238,7 @@ function startVoiceReader() {
       const file = (await r.json()).modelfile?.match(/^FROM (.+)$/m)?.[1]?.trim();
       if (!file || !existsSync(file)) throw new Error(`no model file for ${READER_MODEL}`);
       // 8 threads: one per core. --prio 1 is AboveNormal, what Ollama gives its own runners.
+      await endReadersOnPort(READER_PORT);
       spawn(READER_EXE, ['--model', file, '--port', String(READER_PORT), '--host', '127.0.0.1', '-c', '4096', '-t', '8', '-ngl', '0', '-np', '1',
         '--swa-full', '-cms', '8', '--cache-ram', '256', '--prio', '1', '--no-webui', '-lv', '2'], {
         detached: true,
@@ -224,7 +250,7 @@ function startVoiceReader() {
       console.error('[Steward] Failed to launch the voice reader:', err.message);
     }
   };
-  httpGet(`http://127.0.0.1:${READER_PORT}/health`, { timeout: 2000 }).then((body) => {
+  readerHealth(READER_PORT).then((body) => {
     try {
       if (JSON.parse(body || '{}').status === 'ok') {
         console.log(`[Steward] Voice reader already serving on :${READER_PORT} — reusing`);
@@ -252,6 +278,7 @@ function startHubLlm() {
       if (!file || !existsSync(file)) throw new Error(`no model file for ${HUB_LLM_MODEL}`);
       // One slot, so the next turn finds the last one's prompt start; --swa-full keeps it for a
       // model with sliding window attention (Gemma). --jinja: the model's own chat template.
+      await endReadersOnPort(HUB_LLM_PORT);
       spawn(READER_EXE, ['--model', file, '--port', String(HUB_LLM_PORT), '--host', '127.0.0.1', '-c', '6144', '-t', '8', '-ngl', '0', '-np', '1',
         '--swa-full', '-cms', '8', '--cache-ram', '256', '--prio', '1', '--jinja', '--no-webui', '-lv', '2'], {
         detached: true,
@@ -263,7 +290,7 @@ function startHubLlm() {
       console.error('[Steward] Failed to launch the hub model server:', err.message);
     }
   };
-  httpGet(`http://127.0.0.1:${HUB_LLM_PORT}/health`, { timeout: 2000 }).then((body) => {
+  readerHealth(HUB_LLM_PORT).then((body) => {
     try {
       if (JSON.parse(body || '{}').status === 'ok') {
         console.log(`[Steward] Hub model server already serving on :${HUB_LLM_PORT} — reusing`);
@@ -286,6 +313,7 @@ function startPhotoReader() {
       const r = await fetch(`${getConfiguredOllamaUrl()}/api/show`, { method: 'POST', body: JSON.stringify({ model: PHOTO_READER_MODEL }), signal: AbortSignal.timeout(5000) });
       const files = modelFiles((await r.json()).modelfile);
       if (!files || !existsSync(files.file) || !existsSync(files.projector)) throw new Error(`no model and image files for ${PHOTO_READER_MODEL}`);
+      await endReadersOnPort(PHOTO_READER_PORT);
       spawn(READER_EXE, photoReaderArgs({ ...files, model: PHOTO_READER_MODEL }), {
         detached: true,
         stdio: ['ignore', log, log],
@@ -297,7 +325,7 @@ function startPhotoReader() {
       console.error('[Steward] Failed to launch the photo reader:', err.message);
     }
   };
-  httpGet(`http://127.0.0.1:${PHOTO_READER_PORT}/health`, { timeout: 2000 }).then((body) => {
+  readerHealth(PHOTO_READER_PORT).then((body) => {
     try {
       if (JSON.parse(body || '{}').status === 'ok') {
         console.log(`[Steward] Photo reader already serving on :${PHOTO_READER_PORT} — reusing`);
@@ -1847,9 +1875,15 @@ async function reapOrphanOllamaRunners() {
   _ollamaReapLastRun = now;
   try {
     const ps = `$out = @()
+$listen = @(Get-NetTCPConnection -State Listen -LocalPort ${READER_PORT},${PHOTO_READER_PORT},${HUB_LLM_PORT} -ErrorAction SilentlyContinue | ForEach-Object { $_.OwningProcess })
 Get-CimInstance Win32_Process -Filter "Name='llama-server.exe' OR Name='ollama_llama_server.exe' OR (Name='ollama.exe' AND CommandLine LIKE '%runner%')" | ForEach-Object {
   $r = $_
-  if ($r.CommandLine -like '*--port ${READER_PORT} *' -or $r.CommandLine -like '*--port ${PHOTO_READER_PORT} *' -or $r.CommandLine -like '*--port ${HUB_LLM_PORT} *') { return }
+  if ($r.CommandLine -like '*--port ${READER_PORT} *' -or $r.CommandLine -like '*--port ${PHOTO_READER_PORT} *' -or $r.CommandLine -like '*--port ${HUB_LLM_PORT} *') {
+    # ΠAN's own server: kept while it holds its port; a copy that lost the port to a newer one is dead weight.
+    if ($listen -contains $r.ProcessId -or $r.CreationDate -gt (Get-Date).AddMinutes(-10)) { return }
+    $out += [pscustomobject]@{ pid = $r.ProcessId; ppid = $r.ParentProcessId; parent = 'PAN (lost its port)'; started = $r.CreationDate.ToString('yyyy-MM-dd HH:mm'); mb = [math]::Round($r.PageFileUsage / 1KB) }
+    return
+  }
   $p = Get-CimInstance Win32_Process -Filter "ProcessId=$($r.ParentProcessId)"
   if (-not $p -or $p.Name -ne 'ollama.exe' -or $p.CreationDate -gt $r.CreationDate) {
     $out += [pscustomobject]@{ pid = $r.ProcessId; ppid = $r.ParentProcessId; parent = $(if ($p) { $p.Name } else { '' }); started = $r.CreationDate.ToString('yyyy-MM-dd HH:mm'); mb = [math]::Round($r.PageFileUsage / 1KB) }

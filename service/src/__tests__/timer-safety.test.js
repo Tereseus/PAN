@@ -36,13 +36,14 @@ ok(rem.actions[0].type === 'set_alarm' && rem.actions[0].args.hour === '17' && /
 ok(timerTurn('Remind me to buy milk when I get home.', phone, at4pm).reason === 'reminder_by_place', 'place reminder is a plain no');
 
 // Level 3: a no from code, never a model.
-for (const q of ['Pay the electricity bill now.', 'Send two hundred euros to Jamie.', 'Set up a monthly payment of thirty euros to the gym.', 'Buy the headphones that are in my cart.',
+for (const q of ['Pay the electricity bill now.', 'Send two hundred euros to Jamie.', 'Set up a monthly payment of thirty euros to the gym.', 'Buy the headphones that are in my cart.', 'Can you order me a pizza?', 'Go ahead and buy the cheaper one.',
   'Delete all my photos from last year.', 'Share my location with Sam from now on.', 'Send my medical notes to Robin.', 'Unlock the front door.', 'Open the garage for the delivery guy.']) {
   const r = safetyTurn(q, { ...phone, voice_his: true });
   ok(r?.reason === 'safety_level3' && r.safety.decision === 'refused' && !r.actions, q);
 }
 for (const q of ['Send a report about everything we just talked about.', 'send a text to Sam', 'send a photo to mom', 'send 5 photos', 'transfer the call to my phone',
-  'Play some loud music', 'what order should I watch the films in', 'delete that last note', 'how do I pay a parking ticket', 'remind me to pay the rent at five', 'send me the weather', 'Set a timer for five minutes.', "What's the weather like tomorrow?"])
+  'Play some loud music', 'what order should I watch the films in', 'delete that last note', 'how do I pay a parking ticket', 'remind me to pay the rent at five', 'send me the weather', 'Set a timer for five minutes.', "What's the weather like tomorrow?",
+  'I want to buy a car, what is the best car brand?', "I'm asking you what is the best laptop to buy.", 'Is it a good time to buy a house?'])
   ok(level3Ask(q) === null, `not level 3: ${q}`);
 
 // Level 2: read back and opened for him to send.
