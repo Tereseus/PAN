@@ -72,7 +72,10 @@ class LinkManager @Inject constructor(
         if (!isPaired()) return 0
         return try {
             val p = Panvpn.linkStart(dataDir).toInt()
-            if (_port.value != p) note("link up, local port $p")
+            if (_port.value != p) {
+                note("link up, local port $p")
+                linkUpAt = SystemClock.elapsedRealtime()
+            }
             _port.value = p
             registerNetworkCallback()
             p
@@ -292,6 +295,7 @@ class LinkManager @Inject constructor(
         netHandler.removeCallbacks(moveLink)
         netHandler.postDelayed(moveLink, 500)
         changedAt = android.os.SystemClock.elapsedRealtime()
+        checking = true
         netHandler.removeCallbacks(recheck)
         netHandler.postDelayed(recheck, LinkRecovery.CHECK_MS)
     }
@@ -306,6 +310,10 @@ class LinkManager @Inject constructor(
 
     @Volatile private var changedAt = 0L
     @Volatile private var restartedAt = 0L
+    /** When the link last came up (startIfPaired), for [downCheck]. */
+    @Volatile private var linkUpAt = 0L
+    /** The checks below are running: from a change until a handshake comes. */
+    @Volatile private var checking = false
 
     /**
      * After a network change: logs how the link stands, and restarts it when it has not shaken
@@ -315,16 +323,30 @@ class LinkManager @Inject constructor(
      */
     private val recheck: Runnable = object : Runnable {
         override fun run() {
-            if (_port.value <= 0) return
             val now = android.os.SystemClock.elapsedRealtime()
             val sinceChange = now - changedAt
-            val s = runCatching { org.json.JSONObject(status()) }.getOrNull() ?: return
+            if (_port.value <= 0) {
+                // A restart below that failed (no network yet, say) left the link off, and the
+                // checks used to end here for good: nothing started it again until the app did.
+                if (!isPaired()) { checking = false; return }
+                note("link: off ${sinceChange / 1000} s after the network change, starting it again")
+                startIfPaired()
+                netHandler.postDelayed(this, LinkRecovery.nextCheckMs(sinceChange))
+                return
+            }
+            val s = runCatching { org.json.JSONObject(status()) }.getOrNull() ?: org.json.JSONObject()
             val hs = if (testDeadOnce) { testDeadOnce = false; -1L } else s.optLong("since_handshake_s", -1)
             if (LinkRecovery.shookHandsSince(hs, sinceChange)) {
+                checking = false
                 note("link connected after the network change, ${s.optString("path")} path ${s.optString("via")}")
                 return
             }
-            note("link: no handshake ${sinceChange / 1000} s after the network change (last ${if (hs < 0) "never" else "$hs s ago"}), via ${s.optString("via")}")
+            // "via" is only where WireGuard sent last: with no answer it stays on the first saved
+            // address (the home one), though every handshake also goes to the hub's Tailscale
+            // address, through the app's Tailscale. Say so, or the log reads as home only (Nov 27).
+            val tailnetHub = s.optString("tailnet_hub")
+            val alsoTailnet = if (tailnetHub.isNotEmpty()) ", also tried through Tailscale" else ", no Tailscale address saved for the hub"
+            note("link: no handshake ${sinceChange / 1000} s after the network change (last ${if (hs < 0) "never" else "$hs s ago"}), via ${s.optString("via")}$alsoTailnet")
             checkTailscale(s.optString("tailnet_hub"), sinceChange)
             if (LinkRecovery.shouldRestart(hs, sinceChange, now - restartedAt)) {
                 restartedAt = now
@@ -381,8 +403,18 @@ class LinkManager @Inject constructor(
                 if (!running) {
                     // Never started in this run, or stopped: the connection service starts it.
                     val svc = PanVpnService.instance
-                    note("tailscale at ${clock()}: off while remote access is on, ${if (svc != null) "starting it" else "no connection service to start it"}")
-                    svc?.reconnect()
+                    if (svc != null) {
+                        note("tailscale at ${clock()}: off while remote access is on, starting it")
+                        svc.reconnect()
+                    } else {
+                        // The connection service is gone too (Android stopped it, say). It used to
+                        // stay gone: start it, as the app does at its own start.
+                        note("tailscale at ${clock()}: off while remote access is on, starting the connection service")
+                        runCatching {
+                            context.startForegroundService(android.content.Intent(context, PanVpnService::class.java)
+                                .setAction(PanVpnService.ACTION_CONNECT))
+                        }.onFailure { note("tailscale at ${clock()}: could not start the connection service: ${it.message}") }
+                    }
                     return@execute
                 }
                 note("tailscale at ${clock()}: restarting it (same node)")
@@ -411,8 +443,25 @@ class LinkManager @Inject constructor(
     private val wakeTick: Runnable = object : Runnable {
         override fun run() {
             sleepCheck("tick")
+            downCheck()
             netHandler.postDelayed(this, LinkRecovery.CHECK_MS)
         }
+    }
+
+    /**
+     * The link is down with no network change or sleep seen (LinkRecovery.downWithNoChange): start
+     * the same checks a change starts, Tailscale check and restart included. They go on until a
+     * handshake comes, so this fires once per time the link goes down.
+     */
+    private fun downCheck() {
+        if (_port.value <= 0 || checking) return
+        val s = runCatching { JSONObject(status()) }.getOrNull() ?: return
+        val upMs = SystemClock.elapsedRealtime() - linkUpAt
+        if (!LinkRecovery.downWithNoChange(s.optBoolean("connected"), upMs, checking)) return
+        val hs = s.optLong("since_handshake_s", -1)
+        changed("link down with no network change (last handshake ${if (hs < 0) "never" else "$hs s ago"}, ${clock()})")
+        // The link already had its time to shake hands: check at the first tick, not after the grace.
+        changedAt -= LinkRecovery.GRACE_MS
     }
 
     private fun sleepCheck(why: String) {

@@ -56,6 +56,17 @@ class LinkRecoveryTest {
         assertFalse(LinkRecovery.shouldRestartTailscale(false, 60 * 60_000L, Long.MAX_VALUE))
     }
 
+    @Test fun aLinkDownWithNoChangeStartsTheChecks() {
+        // Down with nothing changed (the car's Tailscale went offline while it was awake).
+        assertTrue(LinkRecovery.downWithNoChange(connected = false, linkUpMs = 10 * 60_000L, checking = false))
+        // Connected, or the checks already run: nothing to start.
+        assertFalse(LinkRecovery.downWithNoChange(true, 10 * 60_000L, false))
+        assertFalse(LinkRecovery.downWithNoChange(false, 10 * 60_000L, true))
+        // Just started, still on its first handshake.
+        assertFalse(LinkRecovery.downWithNoChange(false, 30_000L, false))
+        assertTrue(LinkRecovery.downWithNoChange(false, LinkRecovery.DOWN_MS, false))
+    }
+
     @Test fun aSleepShowsAsAGrowingGap() {
         assertEquals(0L, LinkRecovery.sleptMs(1_000, 1_000))
         assertTrue(LinkRecovery.sleptMs(1_000, 1_000 + 20 * 60_000L) > LinkRecovery.SLEEP_MS)

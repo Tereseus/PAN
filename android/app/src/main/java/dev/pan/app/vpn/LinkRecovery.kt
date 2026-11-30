@@ -52,6 +52,19 @@ object LinkRecovery {
         unhealthy && sinceChangeMs >= GRACE_MS &&
             sinceTailscaleRestartMs >= maxOf(TAILSCALE_RESTART_EVERY_MS, nextCheckMs(sinceChangeMs))
 
+    /** A link with no handshake this long counts as down (the Go side's own "connected" is the same 3 minutes). */
+    const val DOWN_MS = 3 * 60_000L
+
+    /**
+     * The link is down and nothing started the checks: no network change and no sleep was seen.
+     * The checks only ran after one of those, so a link that died on its own (its only way out, the
+     * app's Tailscale, going offline while the unit stayed awake on the same network) was never
+     * looked at. [linkUpMs] is how long the link has run, so one still on its first handshake
+     * after a start isn't counted; [checking] is true while the checks already run.
+     */
+    fun downWithNoChange(connected: Boolean, linkUpMs: Long, checking: Boolean): Boolean =
+        !checking && !connected && linkUpMs >= DOWN_MS
+
     /** How long the device slept between two ticks, from the gap between elapsedRealtime and uptimeMillis. */
     fun sleptMs(previousGapMs: Long, gapMs: Long): Long = gapMs - previousGapMs
 }
