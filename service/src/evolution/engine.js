@@ -17,6 +17,8 @@ import { fileURLToPath } from 'url';
 import { all, get, insert, logEvent } from '../db.js';
 import { claude } from '../claude.js';
 import { consolidate as consolidateMemory } from '../memory/consolidation.js';
+// Dream promotes only his own words and ΠAN's own, never text from someone else (outside-text.js).
+import { isOwnEvent, wrapOutside } from '../outside-text.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const CONFIG_DIR = join(__dirname, '..', '..', 'pan-config');
@@ -111,6 +113,8 @@ async function observe(events) {
   };
 
   for (const e of events) {
+    // A screen or photo caption, another voice, a line not said to ΠAN: never a lesson for ΠAN.
+    if (!isOwnEvent(e)) continue;
     let data = {};
     try { data = JSON.parse(e.data); } catch { continue; }
 
@@ -135,14 +139,15 @@ async function observe(events) {
 
     if (e.event_type === 'Stop') {
       if (data.stop_reason === 'error' || data.num_turns === 0) {
+        // A thread's words may quote a page or an email: marked as someone else's (outside-text.js).
         observations.errors.push({
-          error: data.error || data.last_assistant_message?.slice(0, 200) || 'unknown',
+          error: wrapOutside(data.error || data.last_assistant_message?.slice(0, 200) || 'unknown', 'his thread'),
           timestamp: e.created_at,
           sessionId: e.session_id,
         });
       } else if (data.stop_reason === 'end_turn') {
         observations.successes.push({
-          summary: data.last_assistant_message?.slice(0, 150) || '',
+          summary: wrapOutside(data.last_assistant_message?.slice(0, 150) || '', 'his thread'),
           timestamp: e.created_at,
         });
       }
@@ -343,7 +348,7 @@ async function evolve() {
 
     // `+event_type`: same planner trap as memory/consolidation.js (1.26 s -> ~1 ms).
     const events = all(
-      `SELECT id, session_id, event_type, data, created_at FROM events
+      `SELECT id, session_id, event_type, data, created_at, trust_origin FROM events
        WHERE created_at > :since
        AND +event_type IN ('UserPromptSubmit', 'Stop', 'RouterCommand', 'VisionAnalysis')
        ORDER BY created_at ASC LIMIT 200`,

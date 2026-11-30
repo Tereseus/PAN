@@ -122,7 +122,11 @@ function recordAttempt(bug, result) {
 async function runClaudeOnBug(bug, config) {
   return new Promise((resolve) => {
     const prompt = buildPrompt(bug);
-    const args = ['-p', '--model', config.model || 'haiku', '--permission-mode', 'auto', prompt];
+    // The prompt goes in on stdin, never on the command line: with shell:true (needed for
+    // claude.cmd on Windows) a bug title holding & or | would have run in cmd.exe (Nov 29).
+    // The model name is a setting: only letters, digits, dots, dashes and colons pass.
+    const model = /^[\w.:-]+$/.test(String(config.model || '')) ? config.model : 'haiku';
+    const args = ['-p', '--model', model, '--permission-mode', 'auto'];
     console.log(`[ForgeDashboard] spawning claude on bug #${bug.id} (attempt ${bug.attempts + 1}/${config.max_attempts_per_bug})`);
     const startedAt = Date.now();
     let output = '';
@@ -134,6 +138,8 @@ async function runClaudeOnBug(bug, config) {
       timeout: 5 * 60_000,
       env: { ...process.env },
     });
+    proc.stdin?.on('error', () => {});
+    proc.stdin?.end(prompt);
     proc.stdout?.on('data', d => { output += d.toString(); });
     proc.stderr?.on('data', d => { errorOutput += d.toString(); });
     proc.on('close', code => {

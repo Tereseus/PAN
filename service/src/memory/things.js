@@ -14,6 +14,8 @@
 import { all, get, run, insert } from '../db.js';
 import { askAIStream } from '../claude.js';
 import { embed, toBlob } from './embeddings.js';
+// Dream promotes only his own words and ΠAN's own, never text from someone else (outside-text.js).
+import { isOwnEvent, wrapOutside, outsideId } from '../outside-text.js';
 
 const MAX_TYPED = 1500;          // longer than this is a pasted document or a job, not him typing
 const MIN_MENTIONS = 1;          // a name is understood the first time it shows up in his words
@@ -170,6 +172,7 @@ export function noteMentions(events) {
     seen.set(norm, e);
   };
   for (const e of events) {
+    if (!isOwnEvent(e)) continue;
     if (e.event_type === 'RouterCommand') {
       let d = {}; try { d = JSON.parse(e.data); } catch { continue; }
       if (/-bench$/.test(String(d.device_id || '')) || (d.addressed != null && Number(d.addressed) < 0.5)) continue;
@@ -241,8 +244,10 @@ export async function gatherEvidence(name, aliases = [], { limit = EVIDENCE } = 
     const out = [];
     for (let i = 0; i < list.length && out.length < want; i += 100) {
       const chunk = list.slice(i, i + 100).map(Number).filter(Number.isFinite);
+      // Only rows that are his own or ΠAN's own (trust_origin 'self', outside-text.js): another
+      // voice or a line not said to ΠAN never becomes part of a note.
       if (chunk.length) out.push(...all(`SELECT id, event_type, data, created_at FROM events WHERE id IN (${chunk.join(',')})
-        AND event_type IN ('UserPromptSubmit', 'Stop', 'RouterCommand')`).sort((a, b) => (asc ? a.id - b.id : b.id - a.id)));
+        AND event_type IN ('UserPromptSubmit', 'Stop', 'RouterCommand') AND COALESCE(trust_origin, 'self') = 'self'`).sort((a, b) => (asc ? a.id - b.id : b.id - a.id)));
       await new Promise((r) => setImmediate(r));
     }
     return out;
@@ -256,13 +261,14 @@ export async function gatherEvidence(name, aliases = [], { limit = EVIDENCE } = 
   const esc = (n) => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const defines = new RegExp(`(${needles.map(esc).join('|')})[\\s"'*)]{0,3}( is | was | are | means|=|:|, a |, an |, the | \\(| -)`, 'i');
   const seenText = new Set();
+  const oid = outsideId();
   const pick = (list) => {
     const picked = [];
     for (const r of list) {
       let d = {}; try { d = JSON.parse(r.data); } catch { continue; }
       let text = '', who = '';
       if (r.event_type === 'UserPromptSubmit') { text = hisWords(d.prompt); who = 'He typed'; }
-      else if (r.event_type === 'Stop') { text = d.last_assistant_message || ''; who = 'His thread reported'; }
+      else if (r.event_type === 'Stop') { text = d.last_assistant_message || ''; who = 'His thread reported'; }   // marked as outside below
       else if (r.event_type === 'RouterCommand') { text = d.text || ''; who = 'He said'; }
       if (!text || !needles.some((n) => text.toLowerCase().includes(n))) continue;
       const clip = clipAround(text, needles);
@@ -270,7 +276,9 @@ export async function gatherEvidence(name, aliases = [], { limit = EVIDENCE } = 
       if (seenText.has(key)) continue;
       seenText.add(key);
       const score = (defines.test(clip) ? 3 : 0) + (who === 'He typed' ? 1 : 0) + (clip.length > 150 ? 0.5 : 0);
-      picked.push({ id: r.id, at: String(r.created_at), score, line: `[${String(r.created_at).slice(0, 10)}] ${who}: ${clip}` });
+      // A thread's report may quote a page or an email: it goes to the writer marked (outside-text.js).
+      const said = r.event_type === 'Stop' ? wrapOutside(clip, 'his thread', { id: oid }) : clip;
+      picked.push({ id: r.id, at: String(r.created_at), score, line: `[${String(r.created_at).slice(0, 10)}] ${who}: ${said}` });
     }
     return picked;
   };
@@ -549,8 +557,9 @@ async function watchOnce() {
     ensureThings();
     let since = lastSeenId();
     if (!since) since = Number(get(`SELECT MAX(id) m FROM events`)?.m || 0);   // a new hub starts from now
-    const ev = all(`SELECT id, session_id, event_type, data, created_at FROM events WHERE id > :id AND +event_type IN ('UserPromptSubmit', 'RouterCommand') ORDER BY id LIMIT 2000`, { ':id': since });
-    if (ev.length) noteMentions(ev);
+    const ev = all(`SELECT id, session_id, event_type, data, created_at, trust_origin FROM events WHERE id > :id AND +event_type IN ('UserPromptSubmit', 'RouterCommand') ORDER BY id LIMIT 2000`, { ':id': since });
+    // Another voice, a line not said to ΠAN or a refused one never names one of his things.
+    if (ev.length) noteMentions(ev.filter(isOwnEvent));
     const top = ev.length ? ev[ev.length - 1].id : since;
     run(`INSERT OR REPLACE INTO settings (key, value) VALUES ('things_last_event_id', :v)`, { ':v': String(top) });
     const talk = get(`SELECT COUNT(*) c FROM events WHERE +event_type = 'RouterCommand' AND created_at > datetime('now','localtime', :ago)`, { ':ago': `-${Math.round(QUIET_MS / 1000)} seconds` })?.c || 0;

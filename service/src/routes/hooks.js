@@ -14,6 +14,8 @@ import { join } from 'path';
 import { createHash } from 'crypto';
 import { capBlocks, dropSeenBlocks, turnTextData } from '../hooks/mid-turn-text.js';
 import { topicBrief, noteCompaction, indexStats } from '../hooks/topic-brief.js';
+// Text from someone else in what goes into CLAUDE.md, marked (outside-text.js, Nov 29).
+import { wrapOutside, outsideId, hasOutside, OUTSIDE_RULE } from '../outside-text.js';
 
 // The search index's word counts for the topic brief, made on first use (a temp table on this connection).
 let briefStats = null;
@@ -123,6 +125,10 @@ async function injectSessionContext(cwd, orgId = 'org_personal', tabClaudeSessio
           || p.length < 2;
     };
 
+    // A thread's own words (Stop) can quote a page, an email or a screen: they go in marked as
+    // someone else's text, with the rule line once (outside-text.js, Nov 29). Rows that are not his
+    // own (another voice, a caption) are not read at all (trust_origin below).
+    const oid = outsideId();
     // Render a list of events into chat lines (up to maxChars)
     // #700 fix: increased message length from 250 → 800 to avoid truncating important context
     function renderEvents(events, maxChars) {
@@ -136,7 +142,7 @@ async function injectSessionContext(cwd, orgId = 'org_personal', tabClaudeSessio
           if (e.event_type === 'UserPromptSubmit' && d.prompt && !isNoise(d.prompt)) {
             line = `**User** (${e.created_at}): ${d.prompt.substring(0, 800)}`;
           } else if (e.event_type === 'Stop' && d.last_assistant_message) {
-            line = `**Claude** (${e.created_at}): ${d.last_assistant_message.substring(0, 800)}`;
+            line = `**Claude** (${e.created_at}): ${wrapOutside(d.last_assistant_message.substring(0, 800), 'his thread', { id: oid })}`;
           }
           if (line) {
             chars += line.length;
@@ -160,6 +166,7 @@ async function injectSessionContext(cwd, orgId = 'org_personal', tabClaudeSessio
          WHERE (event_type = 'UserPromptSubmit' OR event_type = 'Stop')
          AND session_id IN (${placeholders})
          AND context_safe = 1
+         AND COALESCE(trust_origin, 'self') = 'self'
          ORDER BY created_at DESC LIMIT 12`,
         params
       );
@@ -192,6 +199,7 @@ async function injectSessionContext(cwd, orgId = 'org_personal', tabClaudeSessio
          WHERE (event_type = 'UserPromptSubmit' OR event_type = 'Stop')
          AND session_id = :sid
          AND context_safe = 1
+         AND COALESCE(trust_origin, 'self') = 'self'
          ORDER BY created_at DESC LIMIT 10`,
         { ':sid': projectSession.session_id }
       );
@@ -275,8 +283,13 @@ async function injectSessionContext(cwd, orgId = 'org_personal', tabClaudeSessio
 
     // Hard cap at 6500 chars (#700 fix: raised from 4100 to show fuller recent context without truncation)
     if (briefing.length > 6500) {
-      briefing = briefing.substring(0, 6500) + '\n\n[... context trimmed ...]\n';
+      briefing = briefing.substring(0, 6500);
+      // A block cut in half is closed again, so what follows is not read as inside it.
+      if ((briefing.match(/<outside id=/g) || []).length > (briefing.match(/<\/outside id=/g) || []).length) briefing += `</outside id="${oid}">`;
+      briefing += '\n\n[... context trimmed ...]\n';
     }
+    // The rule once, before the first block (outside-text.js).
+    if (hasOutside(briefing)) briefing = `${OUTSIDE_RULE}\n\n${briefing}`;
 
     // Write to CLAUDE.md
     const newContent = content.substring(0, startIdx + startMarker.length) + '\n' +

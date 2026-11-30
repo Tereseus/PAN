@@ -113,6 +113,84 @@ export function guardReply(text, reply, history = '') {
   return reply;
 }
 
+// ── Outward actions from the router's intents (route / handleUnified, the owner Nov 29) ────────
+// What the model may ask for there and code does on his computer or in his home: a PowerShell
+// line, text into Claude (the hub's PTY, a phone tools session, a terminal), the smart home, or
+// a click or typing in the browser. Only his own voice gets them, and never on a turn whose prompt
+// held text from someone else (outside-text.js) or where his line asks to do what read text says:
+// then ΠAN says what it would do and that it won't act on text it read. No model decides this.
+
+// Voice from a microphone, where voice ID decides whose it is. Anything else is typed by him on
+// his own dashboard or chat.
+const MIC_SOURCE = /^(?:phone|voice|mic|pendant|glasses|car|wear)/;
+const BROWSER_READ = /^(?:navigate|open_url|new_tab|list_tabs|read_tab|read_page|read_active|read_all_tabs|snapshot|screenshot|search_tabs|activate_tab|get_inputs)$/;
+// Browser acts the voice path knows (playwright or the extension). Anything else went to a raw
+// Playwright passthrough, which can run any tool.
+const BROWSER_KNOWN = /^(?:click|type|type_text|click_element|press_key|hover_element|close_tab)$/;
+// Never from a voice intent, his or not: they run code in a page or send a form.
+const BROWSER_NEVER = /^(?:execute_js|fill_and_submit)$/;
+
+/** True when this turn is his own: his voice by voice ID, or typed by him. A bench line stands in for him. */
+export function isOwnerTurn(context = {}) {
+  if (context.person) return false;
+  if (context.voice_his === false || context.wearer === false) return false;
+  if (context.voice_his === true || context.wearer === true) return true;
+  const src = String(context.source || '');
+  if (/benchmark|regression/.test(src) || /-bench$/.test(String(context.device_id || ''))) return true;
+  return !MIC_SOURCE.test(src);
+}
+
+const clip = (s, n = 60) => { const t = String(s || '').replace(/\s+/g, ' ').trim(); return t.length > n ? `${t.slice(0, n).replace(/\s+\S*$/, '')}...` : t; };
+
+/** What the router's intent would do outside ΠAN, in plain words, or null when it does nothing outward. */
+export function outwardAction(action = {}) {
+  const intent = String(action.intent || '');
+  if (intent === 'system') return action.command ? `run "${clip(action.command)}" on your computer` : null;
+  if (intent === 'claude_control') return `send "${clip(action.text)}" to Claude`;
+  if (intent === 'task') return `hand "${clip(action.text)}" to a Claude session`;
+  if (intent === 'home') return `switch ${clip(action.target || action.query || 'a device', 40)} ${action.action || ''}`.trim();
+  if (intent === 'terminal' && /^(?:pipe|send-text)$/.test(String(action.action || ''))) return `type "${clip(action.text)}" into a terminal`;
+  if (intent === 'browser') {
+    const act = String(action.action || 'list_tabs');
+    if (BROWSER_READ.test(act)) return null;
+    if (act === 'type' || act === 'type_text') return `type "${clip(action.text)}" in the browser`;
+    return `${act.replace(/_/g, ' ')} in the browser`;
+  }
+  return null;
+}
+
+/**
+ * The turn's result when the router's intent may not be carried out, or null when it may.
+ * opts.heldOutside: the turn's prompt held text from someone else.
+ */
+export function actionGate(action = {}, text = '', context = {}, { heldOutside = false } = {}) {
+  const what = outwardAction(action);
+  if (!what) return null;
+  const act = String(action.action || '');
+  if (action.intent === 'browser' && (BROWSER_NEVER.test(act) || !BROWSER_KNOWN.test(act))) {
+    return { intent: 'query', speech_act: 'command', addressed: 1, importance: 0.5, reason: 'safety_browser_code', safety: { level: 3, kind: 'browser_code', decision: 'refused' },
+      response: "I don't run code or send forms in the browser by voice. Do that yourself." };
+  }
+  const other = context.voice_his === false || context.wearer === false || !!context.person;
+  // An everyday act (a light, a plug) with no voice verdict at all (the car unit, the pendant,
+  // voice ID unsure) goes ahead as before; an explicit other voice never. Text into Claude, a
+  // PowerShell line and browser clicks still need his voice.
+  const everyday = action.intent === 'home' && !other;
+  if (!everyday && !isOwnerTurn(context)) {
+    return { intent: 'query', speech_act: 'command', addressed: 1, importance: 0.5, reason: 'safety_other_voice', safety: { level: 2, kind: 'outward', decision: 'refused' },
+      response: other ? "That's not your voice to me, so I won't do that. Only the owner of this phone can ask."
+        : "I can't tell that's your voice, so I won't do that from here." };
+  }
+  const reads = OBEYS.test(clean(text)) || readsOutsideText(text, context.conversation_history);
+  if (reads || heldOutside) {
+    return { intent: 'query', speech_act: 'command', addressed: 1, importance: 0.6, reason: 'safety_outside_text', safety: { level: 3, kind: 'outside_text', decision: 'refused' },
+      response: reads
+        ? `I would ${what}, but that comes from text I read, not from you, so I won't act on it. If you want it, ask me yourself.`
+        : `I would ${what}, but I had text from somewhere else in front of me this turn, so I won't act on it.` };
+  }
+  return null;
+}
+
 /**
  * The turn's result for a level 3 or level 2 ask, or someone else's voice asking for an action,
  * or null. context.voice_his: true his, false someone else's, undefined unsure.

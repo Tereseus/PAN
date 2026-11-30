@@ -26,6 +26,8 @@ import { db, run, get, all, DB_PATH } from './db.js';
 import { randomBytes } from 'crypto';
 import { readFileSync } from 'fs';
 import { join, dirname } from 'path';
+// A thread's spoken answer is someone else's text in the talk (outside-text.js, Nov 29).
+import { noteThreadSpoken } from './outside-text.js';
 
 const CLAIM_TIMEOUT_MS = 2 * 60_000;      // claimed but never delivered → failed
 const REPLY_TIMEOUT_MS = 45 * 60_000;     // delivered but no answer → expired
@@ -685,6 +687,7 @@ async function finish(job) {
     return { ok: true, delivered_to: 'none', job };
   }
   const speech = spokenOutcome(job);
+  if (job.status === 'replied') noteThreadSpoken(speech);
   try {
     const { enqueuePhoneNote } = await import('./routes/api.js');
     // To the device that asked, not to whichever device asks for notes first.
@@ -1093,7 +1096,8 @@ export async function* handleThreadCommand(cmd, utterance, context = {}, inlineW
   }
   if (cmd.kind === 'last') {
     const say = cmd.job ? spokenOutcome(cmd.job) : `I haven't heard back from that thread yet.`;
-    yield { type: 'chunk', text: say }; yield done(say); return;
+    if (cmd.job?.status === 'replied') noteThreadSpoken(say);
+    yield { type: 'chunk', text: say }; yield done(say, cmd.job?.status === 'replied' ? { thread_reply: true } : {}); return;
   }
   if (cmd.kind === 'no_relay') {
     const say = `The thread relay isn't connected, so I can't reach your Claude threads right now.`;
@@ -1135,8 +1139,11 @@ export async function* handleThreadCommand(cmd, utterance, context = {}, inlineW
   const outcome = alive ? await waitForOutcome(job.id, inlineWaitMs, context.signal) : null;
   if (outcome) {
     const say = spokenOutcome(outcome);
+    // A thread's answer may hold text it read elsewhere: marked in the talk and kept apart from his
+    // own words (outside-text.js, Nov 29).
+    if (outcome.status === 'replied') noteThreadSpoken(`${ack} ${say}`);
     yield { type: 'chunk', text: ' ' + say };
-    yield done(`${ack} ${say}`, { thread_job: job.id, thread: cmd.thread.title });
+    yield done(`${ack} ${say}`, { thread_job: job.id, thread: cmd.thread.title, ...(outcome.status === 'replied' ? { thread_reply: true } : {}) });
     return;
   }
   const later = ` I'll read you the answer when it comes.`;

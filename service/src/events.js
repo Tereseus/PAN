@@ -25,9 +25,10 @@ import { getDb } from './db-registry.js';
  * @param {number|null} userId
  * @returns {number} the new event id
  */
-function logEventScoped(scope, sessionId, eventType, data, userId = null) {
+function logEventScoped(scope, sessionId, eventType, data, userId = null, security = undefined) {
   const tag = scope || 'main';
-  if (tag === 'main') return logEventMain(sessionId, eventType, data, userId);
+  // security.trustOrigin marks a row that is not his own words (outside-text.js); main scope only.
+  if (tag === 'main') return logEventMain(sessionId, eventType, data, userId, undefined, security || {});
 
   const db = getDb(tag);
   const dataStr = typeof data === 'string' ? data : JSON.stringify(data);

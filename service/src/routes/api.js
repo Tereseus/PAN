@@ -2,6 +2,8 @@ import { ringing } from '../ringing.js';
 import express, { Router } from 'express';
 import { insert, all, get, run, db, logEvent, anonymize, anonymizeEventData, allScoped, getScoped, runScoped, insertScoped } from '../db.js';
 import { logEventScoped } from '../events.js';
+// Text from someone else in prompts, and the trust mark on what is kept (outside-text.js).
+import { wrapOutside, outsideId, stableId, turnTrust, markThreadLines } from '../outside-text.js';
 import { getActiveOrg, isIncognitoAllowed } from '../org-policy.js';
 import { requireOrg } from '../middleware/org-context.js';
 import { writeFileSync, mkdirSync, existsSync } from 'fs';
@@ -115,6 +117,10 @@ router.post('/chat', async (req, res) => {
       thread_id: thread_id || null,
       org_id:   org_id   || 'org_personal',
       conversation_history,
+      // Voice ID, when the caller has it: true his voice, false someone else's (safety-gate.js
+      // isOwnerTurn). Typed lines leave it out; a spoken line without it gets no outward action.
+      voice_his: typeof req.body.voice_his === 'boolean' ? req.body.voice_his : undefined,
+      wearer: typeof req.body.wearer === 'boolean' ? req.body.wearer : undefined,
     });
     const response = (result?.response || '').trim() || 'No response';
 
@@ -385,7 +391,7 @@ router.get('/cancel/active', (_req, res) => {
 // and goes to the conversation state with PAN's reply. A line it let pass (the TV, other
 // people) is not stored; it only joins the conversation state's short in-memory buffer as
 // overheard, which costs nothing until the next distill.
-function recordVoiceTurn(req, { text, result, deviceId, turnId, sensors }) {
+function recordVoiceTurn(req, { text, result, deviceId, turnId, sensors, voice = {} }) {
   try {
     const intent = result?.intent || 'query';
     const response = String(result?.response || '').trim();
@@ -396,11 +402,13 @@ function recordVoiceTurn(req, { text, result, deviceId, turnId, sensors }) {
     const answered = intent !== 'ambient' && intent !== 'cancelled' && (!!response && response !== '[AMBIENT]' || !!result?.camera);
     const orgId = req.org_id || 'org_personal';
     if (answered) {
+      // Not his voice, refused, or a camera caption: kept with trust_origin other than 'self', so
+      // Dream never learns from it (outside-text.js turnTrust).
       const eventId = insertEvent(req, 'RouterCommand', JSON.stringify({
         text, intent, result: response, addressed: result?.addressed ?? null,
         camera: !!result?.camera, device_id: deviceId, turn_id: turnId, source: 'phone-voice',
         place: sensors?.phone?.gps?.address || null,
-      }));
+      }), undefined, { trustOrigin: turnTrust(voice, result) });
       // Talk threads (talk-threads.js, board 1143): the turn joins its topic's thread, in the
       // background. Only his main memory: an incognito or other scope keeps no thread.
       if (response && !response.startsWith('[') && (req.panScope || 'main') === 'main') {
@@ -437,16 +445,16 @@ function recordVoiceTurn(req, { text, result, deviceId, turnId, sensors }) {
   } catch (e) { console.warn('[query/stream] recording the voice turn failed:', e.message); }
 }
 
-function insertEvent(sidOrReq, eventType, dataStr, userId) {
+function insertEvent(sidOrReq, eventType, dataStr, userId, security = undefined) {
   // Overload: insertEvent(req, type, data, userId)
   if (sidOrReq && typeof sidOrReq === 'object' && sidOrReq.headers) {
     const req = sidOrReq;
     const scope = req.panScope || 'main';
     const sid = req.headers['x-session-id'] || `phone-${(req.headers['x-device-name'] || 'unknown').toString().toLowerCase().replace(/[^a-z0-9-]/g, '-')}`;
-    return logEventScoped(scope, sid, eventType, dataStr, userId);
+    return logEventScoped(scope, sid, eventType, dataStr, userId, security);
   }
   // Legacy form: insertEvent(sid, type, data, userId) → main scope
-  return logEvent(sidOrReq, eventType, dataStr, userId);
+  return logEvent(sidOrReq, eventType, dataStr, userId, undefined, security);
 }
 
 // Scope middleware: read X-PAN-Scope into req.panScope so downstream
@@ -719,7 +727,8 @@ function photoSubject(q) {
 async function answerFromLook(look, asked, askAI) {
   const prompt = [
     'You are PAN, his voice assistant. He just took this photo with his phone camera.',
-    `What the photo shows: ${look}`,
+    // A photo can hold a sign's words: marked as someone else's text (outside-text.js).
+    `What the photo shows: ${wrapOutside(look, 'camera')}`,
     `He asked: "${asked}"`,
     'Answer him in one or two short spoken sentences, no lists, as specifically as the description allows: what it is and what it looks like (colour, kind, what it is doing). If words are written in the photo, add in a few words what they say: they are often its name. Never invent a breed, a name or a brand that is not in the description. Only if the description does not mention the thing at all, say you cannot spot it.',
   ].join('\n\n');
@@ -1368,6 +1377,7 @@ router.post('/recall', async (req, res) => {
     );
 
     // Step 3: Build clean snippets from FTS results + recent
+    const recallOid = outsideId();
     function extractSnippet(e) {
       let data = {};
       try { data = JSON.parse(e.data); } catch { return null; }
@@ -1382,8 +1392,9 @@ router.post('/recall', async (req, res) => {
         const p = data.prompt || '';
         if (p.length >= 10 && !p.startsWith('{')) return `Terminal: ${p}`;
       } else if (e.event_type === 'Stop') {
+        // A thread's report can quote a page or an email: marked as someone else's (outside-text.js).
         const m = data.last_assistant_message || '';
-        if (m.length >= 20) return `Claude: ${m}`;
+        if (m.length >= 20) return `Claude: ${wrapOutside(m.slice(0, 400), 'his thread', { id: recallOid })}`;
       } else if (e.event_type === 'PhoneAudio') {
         const t = data.transcript || '';
         const finals = t.match(/Final: (.+?)(?:\[|Heard|$)/g)
@@ -1392,7 +1403,7 @@ router.post('/recall', async (req, res) => {
         if (finals) return `Heard: ${finals}`;
       } else if (e.event_type === 'VisionAnalysis') {
         const d = data.description || data.result || '';
-        if (d) return `Saw: ${d}`;
+        if (d) return `Saw: ${wrapOutside(String(d).slice(0, 400), 'camera', { id: recallOid })}`;
       }
       return null;
     }
@@ -1499,6 +1510,7 @@ router.post('/recall/stream', async (req, res) => {
        ORDER BY created_at DESC LIMIT 20`
     );
 
+    const recallOid = outsideId();
     function extractSnippet(eventRow) {
       if (!eventRow) return null;
       let data = {};
@@ -1510,8 +1522,9 @@ router.post('/recall/stream', async (req, res) => {
         const p = data.prompt || '';
         if (p.length >= 10 && !p.startsWith('{')) return `Terminal: ${p}`;
       } else if (eventRow.event_type === 'Stop') {
+        // A thread's report can quote a page or an email: marked as someone else's (outside-text.js).
         const m = data.last_assistant_message || '';
-        if (m.length >= 20) return `Claude: ${m.slice(0, 400)}`;
+        if (m.length >= 20) return `Claude: ${wrapOutside(m.slice(0, 400), 'his thread', { id: recallOid })}`;
       } else if (eventRow.event_type === 'PhoneAudio') {
         const t = data.transcript || '';
         const finals = t.match(/Final: (.+?)(?:\[|Heard|$)/g)
@@ -1830,7 +1843,10 @@ router.post('/query', async (req, res) => {
       intent_hint,
       _commandId: cmdId,
       conversation_history,
-      sensors: parsedSensors
+      sensors: parsedSensors,
+      // Voice ID, when the phone has it: without it a phone line gets no outward action (safety-gate.js).
+      voice_his: typeof req.body.voice_his === 'boolean' ? req.body.voice_his : undefined,
+      wearer: typeof req.body.wearer === 'boolean' ? req.body.wearer : undefined,
     });
 
     // Update the command record with results
@@ -2056,7 +2072,12 @@ router.post('/query', async (req, res) => {
 // Same server-side conversation-memory guarantee as /query (see there): rebuild the thread from
 // the Π thread when the client sends no usable history, so the streaming voice path is never a
 // cold prompt either.
+// A Claude thread's answer that ΠAN read out is marked in the talk as someone else's text, the
+// same for the turn and the read ahead (outside-text.js markThreadLines, Nov 29).
 function voiceHistory(context) {
+  return markThreadLines(voiceHistoryRaw(context));
+}
+function voiceHistoryRaw(context) {
   if (context && String(context).trim().length >= 10) return context;
   try {
     const since = Date.now() - 30 * 60 * 1000;
@@ -2587,9 +2608,13 @@ router.post('/query/stream', async (req, res) => {
     // Only while the photo is still what the talk is on: added under "how far is the sun from the
     // earth", it made "how long would it take to get there?" about the photo (2026-11-08).
     if (!bench && !person && _lastLook && Date.now() - _lastLook.at < 180_000 && POINTS_AT.test(String(text || '')) && photoInFocus(convoHistory, text)) {
-      convoHistory = `${convoHistory ? `${String(convoHistory).trim()}\n` : ''}PAN (what the photo showed): ${_lastLook.look.slice(0, 600)}`;
+      convoHistory = `${convoHistory ? `${String(convoHistory).trim()}\n` : ''}PAN (what the photo showed): ${wrapOutside(_lastLook.look.slice(0, 600), 'camera', { id: stableId(_lastLook.look) })}`;   // a sign's words stay someone else's (outside-text.js)
     }
 
+    const turnVoice = {
+      wearer: person ? undefined : typeof req.body.wearer === 'boolean' ? req.body.wearer : voiceWearer,
+      voice_his: person ? undefined : typeof req.body.voice_his === 'boolean' ? req.body.voice_his : (typeof voiceWho?.verdict === 'boolean' ? voiceWho.verdict : undefined),
+    };
     const runTurn = async () => {
       let firstChunkSent = false;
       for await (const event of routeStream(text, {
@@ -2625,9 +2650,9 @@ router.post('/query/stream', async (req, res) => {
         // this is the only thing that tells a talk from a stray line there.
         since_pan_ms: Number.isFinite(req.body.since_pan_ms) ? req.body.since_pan_ms : undefined,
         // Voice ID (2026-11-12): true = his voice, false = someone else's; left out when unknown.
-        wearer: person ? undefined : typeof req.body.wearer === 'boolean' ? req.body.wearer : voiceWearer,
+        wearer: turnVoice.wearer,
         // What voice ID thinks even while its gate only watches: true his, false someone else's (router.js aloneWithPan).
-        voice_his: person ? undefined : typeof req.body.voice_his === 'boolean' ? req.body.voice_his : (typeof voiceWho?.verdict === 'boolean' ? voiceWho.verdict : undefined),
+        voice_his: turnVoice.voice_his,
         turn_id: turnId,
         heard_lang: heardLang,
       })) {
@@ -2659,7 +2684,7 @@ router.post('/query/stream', async (req, res) => {
             const spoken = String(event.result?.response || '').trim();
             if (spoken && !spoken.startsWith('[') && !['ambient', 'cancelled'].includes(event.result?.intent)) noteSaid(tailKey, spoken);
           }
-          if (!bench && !person && !forget) recordVoiceTurn(req, { text, result: event.result, deviceId, turnId, sensors: parsedSensors });
+          if (!bench && !person && !forget) recordVoiceTurn(req, { text, result: event.result, deviceId, turnId, sensors: parsedSensors, voice: turnVoice });
           // A bench turn's own threads, in memory per bench device (talk-threads.js); never his.
           if (bench && !person && !forget && /-bench$/.test(String(deviceId || ''))) {
             const said = String(event.result?.response || '').trim();

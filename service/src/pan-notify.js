@@ -14,6 +14,8 @@
 
 import { db } from './db.js';
 import { claude } from './llm.js';
+// Text from someone else, marked in the persona's prompt (outside-text.js).
+import { wrapOutside, outsideId } from './outside-text.js';
 
 export const PAN_CONTACT_ID = 'contact-pan-system';
 export const PAN_THREAD_ID  = 'thread-pan-system';
@@ -90,12 +92,16 @@ export async function panReply(userMessage) {
     LIMIT 12
   `).all(PAN_THREAD_ID).reverse();
 
+  // A service's post (Scout's finds from the web, a pipeline's report) can quote a page: it goes in
+  // as someone else's text (outside-text.js, Nov 29). ΠΑΝ's own replies and his lines stay plain.
+  const oid = outsideId();
   const contextLines = recent.map(m => {
     if (m.sender_id === 'self') return `You: ${m.body}`;
     const meta = tryJSON(m.metadata);
     const svc  = meta?.service || 'ΠΑΝ';
     const subj = m.subject ? `[${m.subject}] ` : '';
-    return `${svc}: ${subj}${m.body.slice(0, 300)}`;
+    const body = `${subj}${String(m.body || '').slice(0, 300)}`;
+    return meta?.service ? `${svc}: ${wrapOutside(body, String(meta.service), { id: oid })}` : `${svc}: ${body}`;
   }).join('\n');
 
   const prompt = `You are ΠΑΝ — a persistent personal AI operating system running across all the user's devices. You manage their digital life: voice commands, memory, benchmarks, code pipelines, and all system services.

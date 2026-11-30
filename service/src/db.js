@@ -788,6 +788,7 @@ setTimeout(() => {
 import { anonymize, anonymizeEventData } from './anonymizer.js';
 import { NEVER_STORE, NEVER_EMBED } from './event-filters.js';
 import { isBench } from './bench-context.js';
+import { trustForEventType } from './outside-text.js';
 
 // --- Incognito state check ---
 // Lazy-loaded to avoid circular imports (incognito.js imports from db.js).
@@ -809,8 +810,9 @@ function logEvent(sessionId, eventType, data, userId = null, orgId = 'org_person
   if (isBench()) return null;
   const dataStr = typeof data === 'string' ? data : JSON.stringify(data);
 
-  // Security fields with safe defaults
-  const trustOrigin   = security.trustOrigin   || 'self';
+  // Security fields with safe defaults. A screen caption, a photo caption or a GitHub comment is
+  // someone else's text: 'outside' by its type, so Dream never learns from it (outside-text.js).
+  const trustOrigin   = security.trustOrigin   || trustForEventType(eventType);
   const sourceDevice  = security.sourceDevice  || null;
   const sensitivity   = security.sensitivity   ?? 0;
   const guardianStatus = security.guardianStatus || 'clean';

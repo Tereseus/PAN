@@ -93,14 +93,18 @@ Implement the task now.`;
     let output = '';
     let errorOutput = '';
 
-    // Spawn headless Claude with auto mode (safe auto-permissions, blocks destructive actions)
-    const proc = spawn('claude', ['-p', '--model', 'haiku', '--permission-mode', 'auto', prompt], {
+    // Spawn headless Claude with auto mode (safe auto-permissions, blocks destructive actions).
+    // The prompt goes in on stdin, never on the command line: with shell:true (needed for
+    // claude.cmd on Windows) a task title holding & or | would have run in cmd.exe (Nov 29).
+    const proc = spawn('claude', ['-p', '--model', 'haiku', '--permission-mode', 'auto'], {
       cwd: projectPath,
       shell: true,
       windowsHide: true,
       timeout: 300000, // 5 minute max
       env: { ...process.env }
     });
+    proc.stdin?.on('error', () => {});
+    proc.stdin?.end(prompt);
 
     proc.stdout?.on('data', (data) => {
       output += data.toString();

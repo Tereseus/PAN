@@ -223,3 +223,7 @@ android/app/src/main/assets/guide/
 
 # PAN Setup bundles (installer/windows/build-bundle.py). Built, never committed.
 installer/dist/
+
+# Private word list for the pre-commit scrub check (service/scripts/scrub-check.mjs).
+# It is itself private, so it never leaves this machine.
+service/scripts/.scrub-words.local

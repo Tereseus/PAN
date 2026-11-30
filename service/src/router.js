@@ -99,7 +99,9 @@ import { asksAboutPast, talkCovers, noRecordAnswer } from './recall-gate.js';
 import { voiceSave, asksForAction, honestReply } from './his-reports.js';
 import { toldRuleTurn } from './told-rules.js';
 import { reachesBack, findThread, threadBlock } from './talk-threads.js';
-import { safetyTurn, guardReply, readsOutsideText } from './safety-gate.js';
+import { safetyTurn, guardReply, readsOutsideText, actionGate, isOwnerTurn } from './safety-gate.js';
+// Text from someone else, marked in the prompt (outside-text.js, the owner Nov 29).
+import { wrapOutside, outsideId, stableId, hasOutside, hasOutsideBesides, hitPreview, turnTrust } from './outside-text.js';
 import { timerTurn } from './timer-ask.js';
 // The model's reply on a held turn: no made-up save (honestReply), no yes to what an email or page
 // tells an assistant to do (guardReply).
@@ -698,8 +700,12 @@ function buildSituationLine(context = {}) {
     try { const wx = weatherLine(); if (wx) parts.push(wx); } catch {}
     // Device names stay home: a hostname is a label, not something a cloud model needs.
     // The phone's own row (recordVoiceTurn) is its place, which is already above.
-    const screens = screenTitlesNow(now).map(s => `his ${s.device} shows "${s.title.slice(0, 40)}"`);
-    parts.push(...screens);
+    const titles = screenTitlesNow(now);
+    const screens = titles.map(s => `his ${s.device} shows "${s.title.slice(0, 40)}"`);   // for matching below
+    // A window or page title is someone else's text (a page can name itself anything): only the
+    // title goes inside the outside block, one id for the line (outside-text.js, Nov 29).
+    const tid = titles.length ? stableId(titles.map((t) => t.title).join('|')) : '';   // the same line for the read ahead and the turn
+    parts.push(...titles.map(s => `his ${s.device} shows ${wrapOutside(s.title.slice(0, 40), 'window', { id: tid })}`));
     // A few standing facts about him (setting `about_him`), so a window title like "War of
     // Eternity (DEBUG)" is not filled in by guessing: on Nov 12 the voice model told him he was
     // doing work he no longer does, and he had to correct it. Only while such a
@@ -715,7 +721,8 @@ function buildSituationLine(context = {}) {
       ? { description: seen.description || seen.said, age_ms: now - seen.at, name: sourceName(seen).replace(/^your /, 'his ') }
       : (() => { const w = getCurrentSnapshot(context.org_id || null)?.signals?.world_context; return w ? { ...w, name: w.source === 'pendant' ? 'his pendant camera' : "his phone's camera" } : null; })();
     if (look?.description && (look.age_ms ?? Infinity) < 15 * 60_000) {
-      parts.push(`${look.name} saw ${String(look.description).slice(0, 70)} ${Math.max(1, Math.round(look.age_ms / 60_000))} min ago`);
+      // A caption can hold a sign's or a screen's words: marked as someone else's (outside-text.js).
+      parts.push(`${look.name} saw ${wrapOutside(String(look.description).slice(0, 70), 'camera', { id: stableId(String(look.description)) })} ${Math.max(1, Math.round(look.age_ms / 60_000))} min ago`);
     }
     const cs = getConversationState(org);
     const topicNow = cs?.topic && cs.distilled_at && now - cs.distilled_at < 10 * 60_000 ? String(cs.topic) : '';
@@ -775,13 +782,15 @@ function buildRecentMindBlock() {
   try {
     const thoughts = recentThoughts({ limit: 15, sinceMs: 20 * 60_000 });
     if (!thoughts || thoughts.length === 0) return '';
+    const id = outsideId();
     const lines = thoughts
       .slice()
       .reverse() // oldest first reads more naturally
       .map(t => {
         const src = t.source ? `[${String(t.source).slice(0, 12)}]` : '';
         const txt = String(t.thought || '').slice(0, 200);
-        return `- ${src} "${txt}"`;
+        // What the screen watcher saw is a page or a window someone else wrote (outside-text.js).
+        return t.source === 'screen' ? `- ${src} ${wrapOutside(txt, 'screen', { id })}` : `- ${src} "${txt}"`;
       });
     return `\nRecently in my mind (last 20 min):\n${lines.join('\n')}\n`;
   } catch { return ''; }
@@ -879,7 +888,9 @@ function buildRecentTopicsBlock() {
        ORDER BY last_seen DESC LIMIT 5`
     );
     if (!rows || rows.length === 0) return '';
-    const lines = rows.map(r => `- ${String(r.app_name).slice(0, 60)}${r.window_title ? ` — ${String(r.window_title).slice(0, 80)}` : ''} (${r.hits}×)`);
+    // The window title is someone else's text: marked (outside-text.js); the app name is not.
+    const tid = outsideId();
+    const lines = rows.map(r => `- ${String(r.app_name).slice(0, 60)}${r.window_title ? ` — ${wrapOutside(String(r.window_title).slice(0, 80), 'window', { id: tid })}` : ''} (${r.hits}×)`);
     return `\nRecent surfaces (last hour):\n${lines.join('\n')}\n`;
   } catch { return ''; }
 }
@@ -1404,8 +1415,11 @@ function quickAmbientCheck(text) {
 }
 
 // Quick system handlers that need no Claude call at all
-async function tryQuickSystem(text) {
+async function tryQuickSystem(text, context = {}) {
   const lower = text.toLowerCase();
+  // Putting his computer to sleep or recording its screen only for his own voice (safety-gate.js
+  // isOwnerTurn, the owner Nov 29): the TV saying "put the computer to sleep" does nothing.
+  const notHis = () => ({ intent: 'query', response: "That's not a voice I know as yours, so I won't do that.", reason: 'safety_other_voice', safety: { level: 2, kind: 'computer', decision: 'refused' } });
 
   if (lower.includes('status')) {
     const stats = getScoped(null, `SELECT
@@ -1421,6 +1435,7 @@ async function tryQuickSystem(text) {
 
   // PC/desktop sleep — must check BEFORE the generic "sleep" PAN-pause handler below
   if (lower.includes('sleep') && (lower.includes('computer') || lower.includes(' pc') || lower.includes('desktop') || lower.includes('machine'))) {
+    if (!isOwnerTurn(context)) return notHis();
     const { execSync } = await import('child_process');
     try {
       if (process.platform === 'win32') {
@@ -1456,6 +1471,7 @@ async function tryQuickSystem(text) {
 
   // Screen recording
   if (lower.match(/start\s+(screen\s+)?record/)) {
+    if (!isOwnerTurn(context)) return notHis();
     const { startRecording } = await import('./screen-recorder.js');
     const result = startRecording({ fps: 2 });
     if (result.error) return { intent: 'system', response: `Already recording: ${result.file}` };
@@ -1526,8 +1542,9 @@ async function handleUnified(text, context) {
       memResults = [];
       logStep(cmdId, 'memory_recall_gate', `recall search bailed (${e.message}) — degraded embeddings, answering without memory`);
     }
+    const oid = outsideId();
     memoryContext = memResults.length > 0
-      ? `\nRelevant memories:\n${memResults.map(r => `- ${r.preview}`).join('\n')}`
+      ? `\nRelevant memories:\n${memResults.map(r => `- ${hitPreview(r, { id: oid })}`).join('\n')}`
       : '';
     dbg.recall_hit = memResults.length > 0;
     if (memResults.length > 0) logStep(cmdId, 'memory_recall_gate', `recall match — ${memResults.length} hits`);
@@ -1646,6 +1663,7 @@ async function handleUnified(text, context) {
   logStep(cmdId, 'unified_call', 'single Claude call for classify+handle');
 
   let raw = '';
+  let heldOutside = false;
   try {
     const isDash = context.source === 'dashboard';
     // Load personality from settings
@@ -1667,7 +1685,7 @@ async function handleUnified(text, context) {
     try { weatherBlock = await buildToolBlocks(text, sensors, { recent: talkBefore(context, text), skip: toolSkips(context?.device_id, text) }); } catch {}
     let selfBlock = '';
     try { selfBlock = buildSelfBlock(); } catch {}
-    raw = await askAIWithFallback(
+    const unifiedPrompt =
       `You are PAN, a personal AI. Be conversational, short (1-2 sentences, TTS). Return only JSON.${personalityBlock}
 ${memoryFactsBlock}${activeTasksBlock}${recentTopicsBlock}${dismissalFeedbackBlock}${dialogHistoryBlock}${historyBlock}${situationBlock}${convStateBlock}${dialogStateBlock}${recentMindBlock}${episodicHitsBlock}${skillBlock}${sensorBlock}${weatherBlock}${selfBlock}${hintBlock}
 
@@ -1717,7 +1735,11 @@ Response formats:
 {"intent":"claude_control","speech_act":"command","text":"verbatim instruction","response":"short ack","importance":0.4} — computer control on the Hub's always-on Claude PTY ("open notepad", "rename my Downloads screenshots", "set volume to 50"). Prefer this over "system" whenever the action needs reasoning, naming, or more than one deterministic command. In doubt → claude_control.
 
 Projects: ${projectList}
-${memoryContext}`,
+${memoryContext}`;
+    // Text from someone else in front of the model this turn (outside-text.js): no outward action.
+    // Window titles (the hub's own activity tracker) do not count: see hasOutsideBesides.
+    heldOutside = hasOutsideBesides(unifiedPrompt);
+    raw = await askAIWithFallback(unifiedPrompt,
       { caller: 'router', callerClass: 'voice', _skipAnonymize: true, source: context.source, device_id: context.device_id, outMeta: _fallbackMeta }
     );
 
@@ -1822,7 +1844,15 @@ ${memoryContext}`,
       }
     } catch { /* non-fatal */ }
 
-    const finalResult = await processUnifiedResult(action, text, context);
+    // An outward action (PowerShell, text into Claude, the home, a click in the browser) only for
+    // his own voice, and never on a turn that held text from someone else (safety-gate.js
+    // actionGate, the owner Nov 29). Code decides, not the model; ΠAN says what it would have done.
+    const gated = actionGate(action, text, context, { heldOutside });
+    if (gated) {
+      console.log(`[PAN Router] outward ${action.intent}${action.action ? ' ' + action.action : ''} not done: ${gated.reason}`);
+      logStep(cmdId, 'safety_gate', `${action.intent} refused (${gated.reason})`);
+    }
+    const finalResult = gated || await processUnifiedResult(action, text, context);
     dbg.total_latency_ms = Date.now() - dbg.started_at;
     try { finalResult._debug = dbg; } catch {}
     return finalResult;
@@ -2328,11 +2358,9 @@ async function processUnifiedResult(action, text, context) {
               result = await playwright.closeTab();
               return { intent: 'browser', response: action.response || 'Tab closed.' };
             default:
-              // Try raw passthrough for any Playwright MCP tool
-              result = await playwright.raw(`browser_${act}`, {
-                url: action.url, text: action.text, element: action.query, ref: action.query
-              });
-              return { intent: 'browser', response: action.response || result.text || 'Done.' };
+              // No raw passthrough to any Playwright tool from a voice intent (the owner Nov 29):
+              // it could run code in a page. The HTTP API stays for his own tools.
+              return { intent: 'query', response: "I don't run that in the browser by voice. Do that yourself.", reason: 'safety_browser_code' };
           }
         }
       } catch (e) {
@@ -2342,6 +2370,8 @@ async function processUnifiedResult(action, text, context) {
       // ── Browser extension fallback ──
       try {
         const browserCmd = globalThis._panBrowserCommand;
+        // Code in a page or a form sent: never from a voice intent (the owner Nov 29).
+        if (/^(?:execute_js|fill_and_submit)$/.test(act)) return { intent: 'query', response: "I don't run code or send forms in the browser by voice. Do that yourself.", reason: 'safety_browser_code' };
         if (browserCmd) {
           const result = await browserCmd(act, {
             query: action.query || '',
@@ -2415,7 +2445,8 @@ async function processUnifiedResult(action, text, context) {
         if (hits.length === 0) return { intent: 'memory', response: `I searched conversation history for "${searchTerm}" but found nothing. We may not have discussed that yet.` };
 
         // Synthesize a natural answer from the raw hits instead of listing previews
-        const snippets = hits.map((h, i) => `[${i+1}] ${h.preview}`).join('\n');
+        const oid = outsideId();
+        const snippets = hits.map((h, i) => `[${i+1}] ${hitPreview(h, { id: oid })}`).join('\n');
         const synthesisPrompt = `The user asked: "${text}"\n\nRelevant conversation history:\n${snippets}\n\nAnswer the user's question in 1-3 sentences using only the information above. Be direct and conversational. Do not list sources.`;
         try {
           const synthesized = await claude(synthesisPrompt, { caller: 'recall-synthesis', model: getConfiguredModel?.() || 'claude-haiku-4-5', maxTokens: 200, timeout: 15000, source: context.source, device_id: context.device_id }); // #440: use configured model, increase timeout
@@ -2638,6 +2669,9 @@ async function messageToPerson(text, context, { person = null, addressed = false
 // of a long request on its own, cut at his pauses. Bench turns run it too but touch no thread.
 async function* _messageMode(text, context) {
   if (interpretingFor(context?.device_id)) return;
+  // Someone else's voice (the TV, a guest) is never kept in his message, and never starts or sends
+  // one (the owner Nov 29, thread relay wall).
+  if (context?.voice_his === false || context?.wearer === false) return;
   const dev = context.device_id || 'default';
   const done = (response, extra = {}) => ({ type: 'done', result: { intent: 'thread', speech_act: 'command', response, addressed: 1, importance: 0.5, message_mode: true, ...extra } });
   const say = function* (line, extra) { yield { type: 'chunk', text: line }; yield done(line, extra); };
@@ -2684,6 +2718,19 @@ async function* _threadRelayFastPath(text, context) {
   if (interpretingFor(context?.device_id)) return;
   let tr;
   try { tr = await import('./thread-relay.js'); } catch (e) { console.warn('[PAN Router] thread-relay unavailable:', e.message); return; }
+  // Someone else's voice (the TV, a guest) never sends text into a Claude thread or hears one read
+  // out (the owner Nov 29): checked before the relay, without changing its state (peek). A thread
+  // only named in passing is not relayed and the line goes on as a plain line.
+  if (context?.voice_his === false || context?.wearer === false) {
+    let peek = null;
+    try { peek = tr.parseThreadCommand(text, { peek: true }); } catch {}
+    if (!peek || (peek.kind === 'send' && peek.via === 'anywhere')) return;
+    console.log(`[PAN Router] thread relay refused, not his voice: ${JSON.stringify(String(text).slice(0, 60))}`);
+    const response = "That's not your voice to me, so I won't pass anything to a thread. Only the owner of this phone can ask.";
+    yield { type: 'chunk', text: response };
+    yield { type: 'done', result: { intent: 'query', speech_act: 'command', addressed: 1, importance: 0.5, response, reason: 'safety_other_voice', safety: { level: 2, kind: 'thread', decision: 'refused' } } };
+    return;
+  }
   let cmd;
   try { cmd = tr.parseThreadCommand(text); } catch (e) { console.warn('[PAN Router] thread parse failed:', e.message); return; }
   if (!cmd) return;
@@ -2720,7 +2767,8 @@ async function route(text, context = {}) {
   // 1. Quick system commands that need zero Claude calls
   const serverIntent = serverClassify(text);
   if (serverIntent === 'system') {
-    const quick = tryQuickSystem(text);
+    // Awaited (it was a Promise here, never the result), with the turn's voice for the gate above.
+    const quick = await tryQuickSystem(text, context);
     if (quick) {
       logStep(cmdId, 'classified', 'system (quick, no Claude)');
       logStep(cmdId, 'completed', quick.response?.slice(0, 200));
@@ -2735,9 +2783,22 @@ async function route(text, context = {}) {
     for await (const ev of _threadRelayFastPath(text, context)) if (ev.type === 'done') result = ev.result;
     if (result) {
       logStep(cmdId, 'classified', 'thread (relay fast path, no Claude)');
-      insertRouterEvent(text, result.intent, result.response, context);
+      insertRouterEvent(text, result.intent, result.response, context, result);
       try { result.prosody = planProsody(result); } catch {}
       return result;
+    }
+  }
+
+  // 1.3 Safety levels by code, the same as routeStream (safety-gate.js, the owner Nov 29): paying,
+  // buying, deleting, sharing, unlocking or a secret is a plain no; someone else's voice gets no
+  // action; a message is read back. No model is asked.
+  {
+    const safe = safetyTurn(text, context);
+    if (safe) {
+      logStep(cmdId, 'classified', `safety level ${safe.safety?.level} ${safe.safety?.kind}: ${safe.safety?.decision}`);
+      insertRouterEvent(text, safe.intent, safe.response, context, safe);
+      try { safe.prosody = planProsody(safe); } catch {}
+      return safe;
     }
   }
 
@@ -2818,7 +2879,7 @@ async function route(text, context = {}) {
   }
 
   logStep(cmdId, 'completed', result.response?.slice(0, 200));
-  insertRouterEvent(text, result.intent, result.response, context);
+  insertRouterEvent(text, result.intent, result.response, context, result);
 
   // Batch 4 (#986): attach prosody plan so non-streaming consumers (older
   // phone code path, dashboard `/api/v1/chat`, MCP) get the same prosody
@@ -2829,10 +2890,13 @@ async function route(text, context = {}) {
   return result;
 }
 
-function insertRouterEvent(text, intent, response, context) {
+function insertRouterEvent(text, intent, response, context, result = null) {
   // His own words, when his name for ΠAN was read as "Pan" for the turn (pan-name.js).
   if (context?.said_as) text = context.said_as;
-  logEvent(`router-${Date.now()}`, 'RouterCommand', { text, intent, result: response, context });
+  // A line that was not his own voice, not said to ΠAN, or refused by the safety gate is kept
+  // with trust_origin other than 'self', so Dream never learns from it (outside-text.js).
+  const trustOrigin = turnTrust(context, result || { intent, response });
+  logEvent(`router-${Date.now()}`, 'RouterCommand', { text, intent, result: response, context }, null, 'org_personal', { trustOrigin });
 }
 
 // Legacy export — kept for compatibility but no longer used internally
@@ -3480,7 +3544,7 @@ export async function* routeStream(text, context = {}) {
   // Fast local intents — no LLM, return immediately
   const serverIntent = serverClassify(text);
   if (serverIntent === 'system') {
-    const quick = await tryQuickSystem(text);
+    const quick = await tryQuickSystem(text, context);
     if (quick) {
       yield { type: 'chunk', text: quick.response };
       yield { type: 'done', result: withProsody(quick) };
@@ -3505,7 +3569,7 @@ export async function* routeStream(text, context = {}) {
     for await (const ev of _threadRelayFastPath(text, context)) {
       handled = true;
       if (ev.type === 'done') {
-        insertRouterEvent(text, ev.result.intent, ev.result.response, context);
+        insertRouterEvent(text, ev.result.intent, ev.result.response, context, ev.result);
         yield { type: 'done', result: withProsody(ev.result) };
       } else {
         yield ev;
@@ -3697,7 +3761,7 @@ export async function* routeStream(text, context = {}) {
     if (safe) {
       console.log(`[routeStream] safety level ${safe.safety?.level} ${safe.safety?.kind}: ${safe.safety?.decision}`);
       try { recordTiming({ turn: context.turn_id, device: context.device_id, stage: 'path', path: 'safety' }); } catch {}
-      insertRouterEvent(text, safe.intent, safe.response, context);
+      insertRouterEvent(text, safe.intent, safe.response, context, safe);
       yield { type: 'chunk', text: safe.response };
       yield { type: 'done', result: withProsody(safe) };
       return;
@@ -3846,7 +3910,8 @@ export async function* routeStream(text, context = {}) {
     // came back empty, in the prompt, where the model cannot miss it.
     if (memResults.length > 0) {
       const head = when ? `\nHis own notes from ${when.label}:` : `\nRelevant memories:`;
-      memoryContext = `${head}\n${memResults.map(r => `- ${(r.event && r.event.created_at ? r.event.created_at.slice(11, 16) + ' ' : '')}${String(r.preview).replace(/[\s]+/g, ' ').slice(0, 150)}`).join('\n')}`;
+      const oid = outsideId();
+      memoryContext = `${head}\n${memResults.map(r => `- ${(r.event && r.event.created_at ? r.event.created_at.slice(11, 16) + ' ' : '')}${hitPreview({ ...r, preview: String(r.preview).replace(/[\s]+/g, ' ').slice(0, 150) }, { id: oid })}`).join('\n')}`;
     } else if (inTalk || _historyMentions(_subjectTerms(text).join(' '), context.conversation_history)) {
       // It is in the conversation he is having right now, which the model is given
       // below. No memory block: "found nothing, say so" would make it refuse.
@@ -4340,7 +4405,8 @@ answer an earlier question, and do not narrate what the context blocks mention.`
   // The notes go right above his line, after everything that stays the same from turn to turn.
   const worldPromptHub = (gate, notes, again = false) => hubPrompt((askedFor ? 'ASKED' : notes ? (again ? 'LOOKED_SEARCH' : 'LOOKED') : 'WORLD') + (gate ? '_MAYBE' : ''), [worldHistory, nowLine(),
     shelf.block,
-    notes ? (notesFrom === 'wikipedia' ? 'Notes, from Wikipedia:\n' : 'Notes, looked up on the web just now:\n') + notes.map((n) => '- ' + shortNote(n)).join('\n') : '',
+    // Looked up text is someone else's words (outside-text.js): marked, with its rule line.
+    notes ? (notesFrom === 'wikipedia' ? 'Notes, from Wikipedia:\n' : 'Notes, looked up on the web just now:\n') + wrapOutside(notes.map((n) => '- ' + shortNote(n)).join('\n'), notesFrom === 'wikipedia' ? 'Wikipedia' : 'web page') : '',
     `${isDash ? 'User typed' : 'Mic heard'}: "${safeText}"`].filter(Boolean), hubSelf());
   // The lookup starts once per turn: at once while PAN is in the talk, else the moment the voice
   // model starts a spoken answer (a question on the TV is not searched for).
@@ -4391,7 +4457,7 @@ answer an earlier question, and do not narrate what the context blocks mention.`
         `Today is ${day}. You are a voice assistant answering a question about the world.`,
         'Answer the way you would say it out loud: one to three short sentences, the answer first, no lists, no markdown.',
         'Use the notes when they hold the answer. Otherwise answer from what you know, and if it may have changed since you learned it, say so in a few words. Never make up a number or a date.',
-        notes.length ? 'Notes, looked up just now:\n' + notes.map((n) => '- ' + n).join('\n') : '',
+        notes.length ? 'Notes, looked up just now:\n' + wrapOutside(notes.map((n) => '- ' + n).join('\n'), 'web page') : '',
         followsWorld ? `Earlier question: "${followUp.asked}"\nThe question now: "${text}"` : `The question: "${text}"`,
       ].filter(Boolean).join('\n\n');
       let any = false;
@@ -5060,7 +5126,7 @@ answer an earlier question, and do not narrate what the context blocks mention.`
           // re-ask, with no notes, said "Istanbul" (answer bench, Nov 28).
           const found = lookedUp ? await lookedUp.catch(() => null) : null;
           const reaskNotes = found && found.notes && found.notes.length
-            ? (notesFrom === 'wikipedia' ? 'Notes, from Wikipedia:\n' : 'Notes, looked up on the web just now:\n') + found.notes.map((n) => '- ' + shortNote(n)).join('\n') + '\nAnswer from these notes when they hold the answer.'
+            ? (notesFrom === 'wikipedia' ? 'Notes, from Wikipedia:\n' : 'Notes, looked up on the web just now:\n') + wrapOutside(found.notes.map((n) => '- ' + shortNote(n)).join('\n'), notesFrom === 'wikipedia' ? 'Wikipedia' : 'web page') + '\nAnswer from these notes when they hold the answer.'
             : '';
           const directPrompt = [
             'You are PAN, his voice assistant and a friend in the room. Reply ONLY as JSON: {"intent":"query","addressed":0.9,"response":"..."}',
@@ -5168,7 +5234,8 @@ answer an earlier question, and do not narrate what the context blocks mention.`
             ? `I don't have anything recorded from ${when.label}.`
             : `I don't have anything saved about that.`;
         } else {
-          const snippets = hits.map((h, i) => `[${i + 1}] ${(h.event && h.event.created_at ? h.event.created_at.slice(0, 16) + ' — ' : '')}${h.preview}`).join('\n');
+          const oid = outsideId();
+          const snippets = hits.map((h, i) => `[${i + 1}] ${(h.event && h.event.created_at ? h.event.created_at.slice(0, 16) + ' — ' : '')}${hitPreview(h, { id: oid })}`).join('\n');
           const scope = when ? `These are his own notes from ${when.label}.` : 'These are his own past messages.';
           const synthesisPrompt = `The user asked: "${text}"`
             + `\n\n${scope}\n${snippets}`

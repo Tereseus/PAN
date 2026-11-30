@@ -14,6 +14,7 @@
 // commands, decisions, sessions, AND song/art/mechanic scoring.
 
 import { z } from 'zod';
+import { wrapOutside, OUTSIDE_RULE, outsideSourceOf } from '../outside-text.js';
 
 // Server-level instructions surfaced to the connecting Claude on initialize.
 // The key nudge: non-CLI surfaces don't auto-capture, so logging exchanges is
@@ -36,9 +37,13 @@ export function searchHit(e) {
     ? (d.prompt || d.last_assistant_message || d.text || d.message || d.summary || JSON.stringify(d))
     : String(d ?? '');
   const flat = String(words).replace(/\s+/g, ' ').trim();
+  const text = flat.length > HIT_CHARS ? flat.slice(0, HIT_CHARS) + ' …' : flat;
+  // A thread's report, a screen or photo caption, a GitHub comment or another voice's line goes back
+  // marked as someone else's text (outside-text.js, Nov 29); his own lines stay plain.
+  const from = outsideSourceOf(e);
   return {
     id: e.id, when: e.created_at, type: e.event_type, session: String(e.session_id || '').slice(0, 8),
-    match: e.match, text: flat.length > HIT_CHARS ? flat.slice(0, HIT_CHARS) + ' …' : flat,
+    match: e.match, text: from ? wrapOutside(text, from) : text,
   };
 }
 
@@ -79,6 +84,7 @@ export function registerPanTools(server, { panBaseUrl }) {
         // (paths, background tasks, the full reply), so 50 of them ran to 150,000 characters, the tool result
         // overflowed, and threads stopped searching. Keep id/when/match plus one readable excerpt per hit.
         if (r && Array.isArray(r.events)) r.events = r.events.map(searchHit);
+        if (r && Array.isArray(r.events) && r.events.some((e) => String(e.text).startsWith('<outside '))) r.note = OUTSIDE_RULE;
         if (r && Array.isArray(r.events) && !r.events.some((e) => e.match === 'all words')) {
           r.hint = r.events.length
             ? 'No event has every word. These match some words or the meaning; if none fits, search again with fewer or different words.'
@@ -211,8 +217,12 @@ export function registerPanTools(server, { panBaseUrl }) {
     'Control browser: list_tabs, navigate, click, type, screenshot.',
     { action: z.string(), url: z.string().optional(), query: z.string().optional(), text: z.string().optional() },
     async (params) => {
-      try { return ok(await panFetch('/api/v1/browser', { method: 'POST', body: params })); }
-      catch (e) { return err(e); }
+      try {
+        const r = await panFetch('/api/v1/browser', { method: 'POST', body: params });
+        // Page text, tab titles and form fields are someone else's words (outside-text.js, the
+        // owner Nov 29): the whole result goes back inside one outside block, with its rule.
+        return { content: [{ type: 'text', text: OUTSIDE_RULE + '\n' + wrapOutside(JSON.stringify(r, null, 2), 'browser') }] };
+      } catch (e) { return err(e); }
     },
   );
 

@@ -10,6 +10,8 @@
 import { insert, all, get, run, getModelForPurpose, setModelForPurpose } from './db.js';
 import { getSecret } from './secrets.js';
 import { claude } from './claude.js';
+// A scraped page is someone else's text: marked in the prompt (outside-text.js).
+import { wrapOutside } from './outside-text.js';
 import { exec } from 'child_process';
 import { promisify } from 'util';
 import { readFileSync } from 'fs';
@@ -207,7 +209,7 @@ PRIORITIZE finding tools in categories we're MISSING or UNDERREPRESENTED in:
 - Calendar/productivity integrations
 
 From this ${source.name} content, find tools PAN doesn't already know about:
-${content.slice(0, 6000)}
+${wrapOutside(content.slice(0, 6000), source.name)}
 
 Return a JSON array. Each finding:
 {"name": "tool name", "description": "what it does (1-2 sentences)", "url": "project URL if found", "relevance": "why PAN should care (1 sentence)", "score": 0.0-1.0, "category": "cli|mcp|voice|agent|automation|hardware|security|database|deploy|communication|other"}

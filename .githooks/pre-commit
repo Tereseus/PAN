@@ -1,2 +1,8 @@
 #!/bin/sh
-exec sh "$(dirname "$0")/identity-guard.sh" pre-commit
+# 1. identity-guard: author identity + the identity deny-list (outside the repo).
+# 2. scrub-check: private words (service/scripts/.scrub-words.local, gitignored),
+#    real and tailnet IPv4 addresses, email addresses. See its header for the
+#    rules and the owner-only bypass (PAN_SCRUB_BYPASS=owner).
+sh "$(dirname "$0")/identity-guard.sh" pre-commit || exit 1
+command -v node >/dev/null 2>&1 || { echo "scrub-check: node not found - refusing (the scrub check needs Node)." >&2; exit 1; }
+exec node "$(git rev-parse --show-toplevel)/service/scripts/scrub-check.mjs"

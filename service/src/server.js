@@ -3195,6 +3195,10 @@ app.use(['/mobile', '/child'], (req, res) => res.redirect('/v2/'));
 app.get(['/status', '/privacy'], (req, res) => {
   res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
   res.sendFile(join(__dirname, '..', 'public', 'status.html'));
+// The setup page's cards fall back to our shipped smart model numbers when the owner API does not
+// answer yet (How ΠAN works, task 1131). Bench numbers only, nothing about the person.
+app.get('/setup/bench-reference.json', (req, res) => res.sendFile(join(__dirname, 'bench-reference.json')));
+
 });
 
 // This computer's Tailscale IPv4 (100.64.0.0/10), or null.

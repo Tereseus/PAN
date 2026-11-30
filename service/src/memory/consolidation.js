@@ -9,6 +9,8 @@ import { claude } from '../claude.js';
 import * as episodic from './episodic.js';
 import * as semantic from './semantic.js';
 import * as procedural from './procedural.js';
+// Dream promotes only his own words and ΠAN's own, never text from someone else (outside-text.js).
+import { isOwnEvent, wrapOutside, outsideId } from '../outside-text.js';
 
 // Heuristic patterns for extracting facts without LLM
 // Extract episodes and facts from recent events using heuristics
@@ -17,6 +19,7 @@ function heuristicExtract(events) {
   const facts = [];
 
   for (const e of events) {
+    if (!isOwnEvent(e)) continue;   // a screen, a photo, another voice: never a memory of his
     let data = {};
     try { data = JSON.parse(e.data); } catch { continue; }
 
@@ -84,7 +87,9 @@ function heuristicExtract(events) {
 async function llmExtract(events) {
   // Build event summary for LLM
   const entries = [];
+  const oid = outsideId();
   for (const e of events) {
+    if (!isOwnEvent(e)) continue;   // a screen, a photo, another voice: never a memory of his
     let data = {};
     try { data = JSON.parse(e.data); } catch { continue; }
 
@@ -96,7 +101,8 @@ async function llmExtract(events) {
       if (p.length >= 20 && !p.startsWith('{')) text = `User: ${p.slice(0, 300)}`;
     } else if (e.event_type === 'Stop') {
       const m = data.last_assistant_message || '';
-      if (m.length >= 30) text = `Claude: ${m.slice(0, 300)}`;
+      // A thread's report may quote a page or an email: it goes in marked (outside-text.js).
+      if (m.length >= 30) text = `Claude: ${wrapOutside(m.slice(0, 300), 'his thread', { id: oid })}`;
     }
     if (text) entries.push(`[${e.created_at}] ${text}`);
   }
@@ -278,7 +284,7 @@ async function consolidateWindow({ since = null, useLLM = true } = {}) {
   // minutes of them: 1.2 s on the main thread, five minutes after every Craft boot
   // and again inside every evolution cycle. Now under 1 ms. (Measured 2026-11-03.)
   const events = all(
-    `SELECT id, session_id, event_type, data, created_at FROM events
+    `SELECT id, session_id, event_type, data, created_at, trust_origin FROM events
      WHERE created_at > :since
      AND +event_type IN ('RouterCommand', 'UserPromptSubmit', 'Stop', 'VisionAnalysis')
      ORDER BY created_at ASC LIMIT ${CONSOLIDATE_BATCH}`,
@@ -305,8 +311,12 @@ async function consolidateWindow({ since = null, useLLM = true } = {}) {
   // now sees one coherent conversation instead of several interleaved ones.
   // Cost is one LLM call per active session per run rather than one per run,
   // which at 2-5 active sessions on a 6h dream cycle is negligible.
+  // Only his own rows and ΠAN's own (trust_origin 'self'): a screen or photo caption, another
+  // voice, a line not said to ΠAN or one the safety gate refused is never promoted. The window
+  // still moves past them (`until` below reads `events`).
+  const own = events.filter(isOwnEvent);
   const bySession = new Map();
-  for (const e of events) {
+  for (const e of own) {
     const k = e.session_id || '';
     if (!bySession.has(k)) bySession.set(k, []);
     bySession.get(k).push(e);
@@ -378,9 +388,9 @@ async function consolidateWindow({ since = null, useLLM = true } = {}) {
 
   // Task reconciliation — check if any open tasks were completed during this window
   let tasksUpdated = 0;
-  if (useLLM && events.length >= 3) {
+  if (useLLM && own.length >= 3) {
     try {
-      const taskResult = await reconcileTasks(events);
+      const taskResult = await reconcileTasks(own);
       tasksUpdated = taskResult.updated;
     } catch (err) {
       console.error('[PAN Memory] Task reconciliation error:', err.message);

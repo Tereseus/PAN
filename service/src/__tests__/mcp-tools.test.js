@@ -129,8 +129,10 @@ test('a search hit is one short excerpt, not the raw hook payload', () => {
   const row = { id: 7, created_at: '2026-11-24 10:00:00', event_type: 'Stop', session_id: 'abcdef1234567890', match: 'all words',
     data: JSON.stringify({ transcript_path: '/x/y.jsonl', background_tasks: ['a'.repeat(5000)], last_assistant_message: reply }) };
   const h = searchHit(row);
-  assert(h.text.startsWith('word word'), 'excerpt comes from the reply');
-  assert(h.text.length <= HIT_CHARS + 2, `excerpt capped, got ${h.text.length}`);
+  // A thread's reply comes back marked as someone else's text (outside-text.js); the excerpt is inside.
+  assert(/^<outside id="\w+" from="his thread">word word/.test(h.text), 'excerpt comes from the reply, marked');
+  const inner = h.text.replace(/<\/?outside[^>]*>/g, '');
+  assert(inner.length <= HIT_CHARS + 2, `excerpt capped, got ${inner.length}`);
   assert(!JSON.stringify(h).includes('transcript_path') && !JSON.stringify(h).includes('aaaa'), 'payload fields left out');
   assert(h.session === 'abcdef12' && h.match === 'all words' && h.type === 'Stop' && h.id === 7, 'keeps id, type, session, match');
   assert(JSON.stringify(Array(12).fill(h), null, 2).length < 12000, '12 hits stay a few KB');

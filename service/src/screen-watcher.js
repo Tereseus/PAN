@@ -349,8 +349,9 @@ async function runCapture() {
       lastContext = { description, ts, source, windowTitle };
 
       run(
-        `INSERT INTO events (event_type, session_id, data, created_at)
-         VALUES (:type, 'system', :data, datetime('now'))`,
+        // What a screen shows is someone else's text: never promoted by Dream (outside-text.js).
+        `INSERT INTO events (event_type, session_id, data, created_at, trust_origin)
+         VALUES (:type, 'system', :data, datetime('now'), 'outside')`,
         { type: 'screen_context', data: JSON.stringify({ description, ts, source, windowTitle }) }
       );
 

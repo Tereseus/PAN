@@ -11,6 +11,8 @@ import { tmpdir as osTmpdir } from 'os';
 import { readdirSync, statSync } from 'fs';
 import { GoogleGenerativeAI } from '@google/generative-ai';
 import { anonymizeForAI } from './anonymize.js';
+// Text from someone else (outside-text.js) gets its rule line in every prompt that holds it.
+import { withOutsideRule } from './outside-text.js';
 import { getSecret } from './secrets.js';
 import { runCli } from './cli-models.js';
 import { hubLlmUsable, callHubLlmStream } from './hub-llm.js';
@@ -648,7 +650,7 @@ async function _resolveModelLive(provider, modelId) {
 // /cancel endpoint) can abort the in-flight fetch mid-stream. The internal
 // timeout controller still fires, and either abort source short-circuits the fetch.
 export async function* askAIStream(rawPrompt, { model, timeout = 20000, maxTokens = 300, caller = 'unknown', _skipAnonymize = false, source, device_id, signal: externalSignal = null, readerOpts, temperature = null } = {}) {
-  const prompt = _skipAnonymize ? rawPrompt : anonymizeForAI(rawPrompt);
+  const prompt = withOutsideRule(_skipAnonymize ? rawPrompt : anonymizeForAI(rawPrompt));
   if (!model) model = getModelForCaller(caller);
   const startedAt = Date.now(); // #471: t0 for ai_usage.latency_ms
 
@@ -813,7 +815,7 @@ async function callOpenAICompat(prompt, messages, config, maxTokens, signal) {
 // --- Main Interface ---
 
 export async function askAI(rawPrompt, { model, timeout = 15000, maxTokens = 300, caller = 'unknown', _skipAnonymize = false, source, device_id } = {}) {
-  const prompt = _skipAnonymize ? rawPrompt : anonymizeForAI(rawPrompt);
+  const prompt = withOutsideRule(_skipAnonymize ? rawPrompt : anonymizeForAI(rawPrompt));
   if (!model) model = getModelForCaller(caller);
   const startedAt = Date.now(); // #471: t0 for ai_usage.latency_ms
 

@@ -78,6 +78,47 @@
   .done-banner h2 { color: #a6e3a1; font-size: 24px; margin-bottom: 8px; }
   .done-banner p { color: #a6adc8; font-size: 14px; margin-bottom: 16px; }
   .done-banner a { color: #cba6f7; text-decoration: none; font-weight: 600; }
+
+  /* How ΠAN works: the same three cards as the phone app (TierCards.kt). All one width, the
+     smart model on top. Each card says its name in words and the smart card has a thicker
+     border, so nothing rests on colour alone. */
+  .tiers { margin-bottom: 16px; }
+  .tiers h3 { font-size: 15px; font-weight: 600; }
+  .tiers .sub { font-size: 12px; color: #a6adc8; margin: 2px 0 10px; }
+  .tier-list { display: flex; flex-direction: column; gap: 10px; }
+  .tier {
+    width: 100%; border-radius: 14px; overflow: hidden; cursor: pointer;
+    background: #232634; border: 1px solid #45475a;
+    transition: transform 0.22s;
+  }
+  .tier.smart { background: #211b12; border: 2px solid var(--c); }
+  .tier.turning { transform: scaleX(0); }
+  .tier .bar { height: 4px; background: var(--c); }
+  .tier .face { padding: 16px; }
+  .tier .name { font-size: 14px; font-weight: 600; }
+  .tier .row { display: flex; align-items: baseline; margin-top: 10px; }
+  .tier .row + .row { margin-top: 8px; }
+  .tier .key { width: 72px; flex-shrink: 0; font-size: 11px; letter-spacing: 1px; color: #a6adc8; }
+  .tier .val { font-size: 14px; }
+  .tier .note { font-size: 12px; color: #a6adc8; margin-left: 8px; }
+  .tier .back-line { font-size: 12px; color: #a6adc8; margin-top: 2px; }
+  .tier .line { border-top: 1px solid #45475a; }
+  .tier .line:last-of-type { border-bottom: 1px solid #45475a; }
+  .tier .line-head { display: flex; align-items: center; padding: 10px 0; gap: 8px; }
+  .tier .line-label { color: #a6adc8; font-size: 14px; }
+  .tier .line-now { margin-left: auto; font-weight: 600; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 60%; }
+  .tier .arrow { color: var(--c); font-size: 18px; transition: transform 0.15s; }
+  .tier .line.open > .line-head .arrow { transform: rotate(90deg); }
+  .tier .opts { display: none; padding-bottom: 8px; }
+  .tier .line.open > .opts { display: block; }
+  .tier .group { padding-left: 10px; }
+  .tier .group .line:last-of-type { border-bottom: none; }
+  .tier .opt { border: 1px solid #45475a; border-radius: 8px; padding: 6px 10px; margin-top: 4px; }
+  .tier .opt.on { border-color: var(--c); }
+  .tier .opt-name { font-size: 14px; font-weight: 600; display: flex; }
+  .tier .opt-sign { margin-left: auto; font-size: 11px; font-weight: 400; color: var(--c); }
+  .tier .opt-meta { font-size: 11px; color: #a6adc8; }
+  .tier .turn-back { text-align: right; font-size: 11px; color: #a6adc8; margin-top: 6px; }
 </style>
 </head>
 <body>
@@ -118,6 +159,11 @@
     </div>
     <div class="step-desc">PAN needs an AI backend. Choose one:</div>
     <div class="step-body" style="display:none">
+      <div class="tiers" id="tiers">
+        <h3>How ΠAN works</h3>
+        <div class="sub">Harder questions go higher. Tap a step to see what runs there.</div>
+        <div class="tier-list" id="tierList"></div>
+      </div>
       <div class="input-row">
         <label>Option A: Claude CLI (recommended — uses your Claude Code subscription)</label>
         <div class="hint">If you have Claude Code installed, PAN uses it automatically. No API key needed.</div>
@@ -288,6 +334,132 @@ async function finishSetup() {
   showDone();
 }
 
+// ─── How ΠAN works: the tier cards ──────────────────────────────────────
+// The same cards as the phone app (android/.../ui/settings/TierCards.kt), from the same hub
+// answers: GET /api/v1/setup/models/tiers and /api/v1/setup/smart-model/choices. When those
+// do not answer yet, the smart card shows our shipped numbers (bench-reference.json).
+const TIER_C = { smart: '#E8A95B', hub: '#6FCF97', phone: '#6FA8DC' };
+const REF_NAMES = { 'anthropic:claude-sonnet-5-5': 'Claude', 'cli:codex': 'ChatGPT', 'cli:agy': 'Google',
+  'cli:agy:gemini-4-hydrogen-low': 'Antigravity, faster' };
+const REF_DEFAULT = 'anthropic:claude-sonnet-5-5';
+
+async function getJson(path) {
+  try {
+    const r = await fetch(API + path, { cache: 'no-store' });
+    return r.ok ? await r.json() : null;
+  } catch { return null; }
+}
+const secs = (ms) => (ms / 1000).toFixed(1) + ' s';
+/** "86% right" or "20 of 20 right" in a bench line, as a percent, or null (TierCards.kt benchPercent). */
+function benchPercent(b) {
+  if (!b) return null;
+  let m = /(\d+)%/.exec(b); if (m) return +m[1];
+  m = /(\d+) of (\d+)/.exec(b);
+  return m && +m[2] > 0 ? Math.floor(+m[1] * 100 / +m[2]) : null;
+}
+/** "about 6.5 s" in a smart model bench line, as milliseconds, or null. */
+function benchMs(b) {
+  const m = /about ([\d.]+) s/.exec(b || '');
+  return m ? Math.round(parseFloat(m[1]) * 1000) : null;
+}
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+/** Smart model choices from our shipped numbers, shaped like /smart-model/choices. */
+function refChoices(ref) {
+  const out = [];
+  for (const [id, m] of Object.entries(ref?.models || {})) {
+    const time = m.first_s != null ? `first word in about ${m.first_s} s` : `about ${m.whole_s} s an answer`;
+    out.push({ id, name: REF_NAMES[id] || id, bench: `Our test: ${m.right} of ${m.of} ${ref.bench_short} right, ${time}.` });
+  }
+  return { current: REF_DEFAULT, choices: out };
+}
+
+function hubLine(o) {
+  if (Array.isArray(o.group)) {
+    const g = o.group.map(hubLine);
+    return { label: o.label, now: `${g.length} running`, opts: [], group: g };
+  }
+  return { label: o.label, now: o.name, opts: [{ name: o.name, meta: o.bench || '', on: true }], group: [] };
+}
+
+async function loadTiers() {
+  const [tiers, live] = await Promise.all([getJson('/api/v1/setup/models/tiers'), getJson('/api/v1/setup/smart-model/choices')]);
+  const choices = live?.choices ? live : refChoices(await getJson('/setup/bench-reference.json'));
+  const speeds = tiers?.speeds || {};
+
+  // The smart model: what this hub can use, the pick, and the ones it has no sign in for.
+  const current = choices.current || '';
+  const smartOpts = (choices.choices || []).map((o) => ({
+    name: o.name, on: o.id === current, id: o.id,
+    meta: [o.note, o.bench, o.own].filter((s) => s && String(s).trim()).join(' · '),
+  }));
+  if (live?.choices) {
+    const ids = smartOpts.map((o) => o.id);
+    if (!ids.some((i) => i.startsWith('cli:codex'))) smartOpts.push({ name: 'ChatGPT', meta: '', on: false, signIn: true });
+    if (!ids.some((i) => i.startsWith('cli:agy'))) smartOpts.push({ name: 'Google', meta: '', on: false, signIn: true });
+  }
+  const picked = (choices.choices || []).find((o) => o.id === current);
+  const pickedName = smartOpts.find((o) => o.on)?.name || 'none';
+  // His own test of the picked smart model beats ours (smart-model-test.js ownLine).
+  const ownPct = benchPercent(picked?.own), ourPct = benchPercent(picked?.bench);
+  const ownMs = benchMs(picked?.own), ourMs = benchMs(picked?.bench);
+  const rows = tiers?.hub?.rows || [];
+  const hubPct = benchPercent(rows.find((r) => r.label === 'Answers')?.bench);
+
+  const cards = [
+    { key: 'smart', name: 'Smart model',
+      score: (ownPct ?? ourPct) != null ? `${ownPct ?? ourPct}% right` : 'not tested yet',
+      scoreNote: ownPct != null ? 'your test' : ourPct != null ? 'our test' : '',
+      backLine: 'It sees only the question, with your names and places taken out. Nothing else about you.',
+      speed: speeds.smart ? secs(speeds.smart.avg_ms) : ownMs != null ? secs(ownMs) : ourMs != null ? secs(ourMs) : 'not timed yet',
+      speedNote: speeds.smart ? 'your average' : ownMs != null ? 'your test' : ourMs != null ? 'our test' : '',
+      lines: [{ label: 'Using', now: pickedName, opts: smartOpts, group: [] }] },
+    { key: 'hub', name: 'Your hub at home',
+      score: hubPct != null ? `${hubPct}% right` : 'not tested yet', scoreNote: hubPct != null ? 'our test' : '',
+      backLine: 'Everything about you stays here.',
+      speed: speeds.hub ? secs(speeds.hub.avg_ms) : 'not timed yet', speedNote: speeds.hub ? 'your average' : '',
+      lines: rows.map(hubLine) },
+    { key: 'phone', name: 'Your phone',
+      score: 'timers, the time, interpreting', scoreNote: '',
+      backLine: 'Works on its own, even with no hub nearby: on the road, abroad, offline.',
+      speed: speeds.phone ? secs(speeds.phone.avg_ms) : 'not timed yet', speedNote: speeds.phone ? 'your average' : '',
+      lines: [
+        { label: 'Hearing', now: 'On the phone', opts: [{ name: 'On the phone', meta: 'Sherpa speech, hears you with no hub', on: true }], group: [] },
+        { label: 'Voice', now: 'On the phone', opts: [{ name: 'On the phone', meta: 'made on the phone', on: true }], group: [] },
+        { label: 'Interpreting', now: 'On the phone', opts: [{ name: 'On the phone', meta: 'QuickMT, no hub, no cloud · about 0.16 s a line', on: true }], group: [] },
+      ] },
+  ];
+  document.getElementById('tierList').innerHTML = cards.map(tierCard).join('');
+}
+
+function lineHtml(l) {
+  const inner = l.group.length
+    ? `<div class="group">${l.group.map(lineHtml).join('')}</div>`
+    : l.opts.map((o) => `<div class="opt${o.on ? ' on' : ''}"><div class="opt-name">${esc(o.name)}${o.on ? ' ✓' : ''}${o.signIn ? '<span class="opt-sign">Sign in on your hub</span>' : ''}</div>${o.meta && !o.signIn ? `<div class="opt-meta">${esc(o.meta)}</div>` : ''}</div>`).join('');
+  return `<div class="line"><div class="line-head" data-line><span class="line-label">${esc(l.label)}</span><span class="line-now">${esc(l.now)}</span><span class="arrow">›</span></div><div class="opts">${inner}</div></div>`;
+}
+
+function tierCard(c) {
+  const row = (k, v, n) => `<div class="row"><span class="key">${k}</span><span class="val">${esc(v)}</span>${n ? `<span class="note">${esc(n)}</span>` : ''}</div>`;
+  const front = `<div class="face front"><div class="name">${esc(c.name)}</div>${row(c.key === 'phone' ? 'BY ITSELF' : 'RIGHT', c.score, c.scoreNote)}${row('SPEED', c.speed, c.speedNote)}</div>`;
+  const back = `<div class="face back" hidden><div class="name">${esc(c.name)}</div><div class="back-line">${esc(c.backLine)}</div><div style="margin-top:8px">${c.lines.map(lineHtml).join('') || '<div class="back-line">The hub has not said yet.</div>'}</div><div class="turn-back">tap to turn back</div></div>`;
+  return `<div class="tier ${c.key}" style="--c:${TIER_C[c.key]}" data-tier="${c.key}"><div class="bar"></div>${front}${back}</div>`;
+}
+
+// A tap on a line opens it; a tap anywhere else on a card turns it over.
+document.addEventListener('click', (e) => {
+  const card = e.target.closest('.tier'); if (!card) return;
+  const head = e.target.closest('[data-line]');
+  if (head) { head.parentElement.classList.toggle('open'); return; }
+  if (e.target.closest('.opts')) return;
+  card.classList.add('turning');
+  setTimeout(() => {
+    const f = card.querySelector('.front'), b = card.querySelector('.back');
+    const toBack = !f.hidden; f.hidden = toBack; b.hidden = !toBack;
+    card.classList.remove('turning');
+  }, 220);
+});
+
 // ─── Step management ────────────────────────────────────────────────────
 function completeStep(n) {
   const step = document.getElementById('step' + n);
@@ -303,6 +475,7 @@ function activateStep(n) {
   step.classList.add('active');
   const body = step.querySelector('.step-body');
   if (body) body.style.display = 'block';
+  if (n === 2) loadTiers();
 }
 
 function skipStep(n) {
