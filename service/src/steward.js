@@ -279,7 +279,9 @@ function startHubLlm() {
       // One slot, so the next turn finds the last one's prompt start; --swa-full keeps it for a
       // model with sliding window attention (Gemma). --jinja: the model's own chat template.
       await endReadersOnPort(HUB_LLM_PORT);
-      spawn(READER_EXE, ['--model', file, '--port', String(HUB_LLM_PORT), '--host', '127.0.0.1', '-c', '6144', '-t', '8', '-ngl', '0', '-np', '1',
+      // Two slots of 6144 each: slot 0 his voice turns, slot 1 the background jobs on the same model
+      // (hub-llm.js), so the model is in memory once and a job never pushes out the voice prompt start.
+      spawn(READER_EXE, ['--model', file, '--port', String(HUB_LLM_PORT), '--host', '127.0.0.1', '-c', '12288', '-t', '8', '-ngl', '0', '-np', '2',
         '--swa-full', '-cms', '8', '--cache-ram', '256', '--prio', '1', '--jinja', '--no-webui', '-lv', '2'], {
         detached: true,
         stdio: ['ignore', log, log],

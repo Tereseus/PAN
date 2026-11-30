@@ -1295,6 +1295,16 @@ way his balconies face when a doc from Nov 15 already said.
   to say its first word. Occasional big-model callers (voice report judge, things writer,
   `tools.decide`) now pass `keepAlive` (5 or 10 min) to `askAI` / `askAIStream` instead of the
   pinned `-1`, so gemma4:e4b (9.8 GB) unloads after its run.
+- **One copy of the hub model in memory** (`hub-llm.js` slots, Nov 30, Craft 159, board 1160): the
+  hub model server runs two slots of 6144 (`-c 12288 -np 2`). Voice turns (caller `router`) use slot
+  0 (`VOICE_SLOT`); every other caller of the same model (smart steward, consolidation, task
+  reconcile, through `askAI` or `askAIStream`) uses slot 1 (`id_slot`), so a job never pushes out the
+  voice prompt start. Before, those jobs went to Ollama, which kept a second copy of Gemma r4 loaded
+  for good. A failure before any text still goes to Ollama. Rollback: the hub's `*.pre-1160` files
+  (llm.js, hub-llm.js, steward.js), end the :7788 server, Craft swap.
+- **A dev server never pins a model** (`llm.js` `PIN`, board 1161): with `PAN_DEV=1` every Ollama call
+  uses keep_alive 5 min instead of -1. A dev boot on the G16 uses the hub's Ollama, and its warm-up
+  had pinned phi4-mini (4.8 GB, the dev database's world model) on the hub for good.
 
 ---
 

@@ -36,7 +36,13 @@ export function hubLlmUsable(model) {
 export function markHubLlmDown() { _downUntil = Date.now() + 60_000; }
 
 /** Streams the reply's text. Throws before the first piece when the server cannot answer. */
-export async function* callHubLlmStream(prompt, maxTokens, signal, usageOut = null, temperature = null) {
+// Two slots (steward.js -np 2): slot 0 is his voice turns, slot 1 every other caller of the same model
+// (smart steward, consolidation, task reconcile...). Before Nov 30 those went to Ollama, which kept a
+// second copy of the model loaded for good next to this one while the hub was short of memory, and a
+// background prompt in slot 0 would push out the voice prompt start this server keeps.
+export const VOICE_SLOT = 0;
+export const BACKGROUND_SLOT = 1;
+export async function* callHubLlmStream(prompt, maxTokens, signal, usageOut = null, temperature = null, slot = VOICE_SLOT) {
   let resp;
   try {
     resp = await fetch(`http://127.0.0.1:${HUB_LLM_PORT}/v1/chat/completions`, {
@@ -47,6 +53,7 @@ export async function* callHubLlmStream(prompt, maxTokens, signal, usageOut = nu
         stream: true,
         max_tokens: maxTokens,
         cache_prompt: true,
+        id_slot: slot,
         chat_template_kwargs: { enable_thinking: false },
         stream_options: { include_usage: true },
         ...(typeof temperature === 'number' ? { temperature } : {}),

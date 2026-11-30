@@ -15,7 +15,7 @@ import { anonymizeForAI } from './anonymize.js';
 import { withOutsideRule } from './outside-text.js';
 import { getSecret } from './secrets.js';
 import { runCli } from './cli-models.js';
-import { hubLlmUsable, callHubLlmStream } from './hub-llm.js';
+import { hubLlmUsable, callHubLlmStream, VOICE_SLOT, BACKGROUND_SLOT } from './hub-llm.js';
 
 const ANTHROPIC_URL = 'https://api.anthropic.com/v1/messages';
 
@@ -252,6 +252,10 @@ async function* callGeminiStream(prompt, model, maxTokens, signal, usageOut = nu
 // It follows the CONFIGURED ollama url, so it never fights GAME MODE. When that
 // button points the hub at the mini PC, this checks the mini PC, and a model
 // deliberately stopped on Mint is left stopped.
+// A dev server (dev-server.js, PAN_DEV=1) uses the hub's own Ollama: it never pins a model there. On
+// Nov 30 a dev boot's warm-up pinned phi4-mini (4.8 GB, the dev database's world model) on the hub
+// while the hub was short of memory.
+const PIN = process.env.PAN_DEV === '1' ? '5m' : -1;
 const VRAM_CHECK_EVERY_MS = 2 * 60 * 1000;
 const VRAM_REPAIR_COOLDOWN_MS = 10 * 60 * 1000;
 // The host PAN was configured to use on the previous call. When that changes
@@ -375,7 +379,7 @@ async function* callOllamaStream(prompt, ollamaModel, maxTokens, signal, usageOu
         // only unpinned one and the only latency-critical one. It is not about
         // load time - see guardModelOnGpu below for what it actually prevents.
         // A caller that runs now and then passes its own (askAI keepAlive).
-        keep_alive: keepAlive ?? -1,
+        keep_alive: keepAlive ?? PIN,
         // temperature: only when the caller sets one (the hub's spoken answers, router.js HUB_TEMPERATURE).
         options: { num_predict: maxTokens, ...(typeof temperature === 'number' ? { temperature } : {}) },
       }),
@@ -681,14 +685,14 @@ export async function* askAIStream(rawPrompt, { model, timeout = 20000, maxToken
       for await (const chunk of callGeminiStream(prompt, model, maxTokens, controller.signal, streamUsage)) {
         yield chunk;
       }
-    } else if (model.startsWith('ollama:') && caller === 'router' && hubLlmUsable(model.slice('ollama:'.length))) {
+    } else if (model.startsWith('ollama:') && hubLlmUsable(model.slice('ollama:'.length))) {
       // A voice turn for the hub's bigger model: ΠAN's own server, which keeps the prompt start
       // (hub-llm.js). Ollama read the whole prompt again every turn, about 3 s. Before its first
       // piece a failure goes to Ollama, so the turn still gets its answer.
       streamUsage = { input_tokens: 0, output_tokens: 0 };
       let any = false;
       try {
-        for await (const chunk of callHubLlmStream(prompt, maxTokens, controller.signal, streamUsage, temperature)) { any = true; yield chunk; }
+        for await (const chunk of callHubLlmStream(prompt, maxTokens, controller.signal, streamUsage, temperature, caller === 'router' ? VOICE_SLOT : BACKGROUND_SLOT)) { any = true; yield chunk; }
       } catch (e) {
         if (any || controller.signal.aborted) throw e;
         console.warn(`[llm] hub model server: ${e.message} - Ollama answers this one`);
@@ -801,7 +805,7 @@ async function callOpenAICompat(prompt, messages, config, maxTokens, signal) {
     // think:false for Ollama: gemma4 thinks by default, which cost 1.52s vs 0.06s
     // on the same question. Harmless for non-thinking models and for LM Studio.
     // keep_alive only means anything to Ollama, hence the spread.
-    body: JSON.stringify({ model: config.id, messages: oaiMessages, max_tokens: maxTokens, stream: false, ...(isOllama ? { think: false, keep_alive: -1 } : {}) }),
+    body: JSON.stringify({ model: config.id, messages: oaiMessages, max_tokens: maxTokens, stream: false, ...(isOllama ? { think: false, keep_alive: PIN } : {}) }),
     signal,
   });
 
@@ -895,47 +899,62 @@ export async function askAI(rawPrompt, { model, timeout = 15000, maxTokens = 300
       // exactly the model that runs on the GPU box - the one that goes slow
       // when a game has the card.
       const ollamaUrl   = pickHealthyOllama(((perModelOllama && perModelOllama.url) || getOllamaUrl() || 'http://localhost:11434').replace(/\/$/, ''));
+      // The hub model on ΠAN's own server (hub-llm.js), in the background slot: one copy of the model
+      // in memory, not a second one pinned in Ollama. A failure before any text goes to Ollama.
+      if (hubLlmUsable(ollamaModel)) {
+        const hubUsage = { input_tokens: 0, output_tokens: 0 };
+        let text = '', any = false;
+        try {
+          for await (const piece of callHubLlmStream(prompt, maxTokens, controller.signal, hubUsage, null, caller === 'router' ? VOICE_SLOT : BACKGROUND_SLOT)) { any = true; text += piece; }
+          result = { text: stripFence(text), usage: hubUsage };
+        } catch (e) {
+          if (any || controller.signal.aborted) throw e;
+          console.warn(`[llm] hub model server: ${e.message} - Ollama answers this one`);
+        }
+      }
       const _ollamaT0 = Date.now();
       let resp;
-      try {
-        resp = await fetch(`${ollamaUrl}/api/chat`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            model: ollamaModel,
-            messages: [{ role: 'user', content: prompt }],
-            stream: false,
-            // gemma4 and qwen3 think by default; the flag is what keeps local fast.
-            think: false,
-            // Pinned for the same reason as the streaming path above: it keeps
-            // the model from reloading onto the CPU during a low-VRAM window. A caller that runs
-            // once a day passes its own (voice-report's judge, 9.8 GB, sat loaded all day and
-            // pushed the live models out to disk, Nov 30).
-            keep_alive: keepAlive ?? -1,
-            options: { num_predict: maxTokens },
-          }),
-          signal: controller.signal,
-        });
-      } catch (e) {
-        // Refused or aborted is the loudest 'this host is not usable right now'
-        // signal there is. Count it here too, otherwise the failover would wait
-        // on the background classifier to notice while every voice turn in the
-        // meantime kept paying the full timeout first.
-        reportOllamaLatency(ollamaUrl, Date.now() - _ollamaT0, false);
-        throw e;
+      if (!result) {
+        try {
+          resp = await fetch(`${ollamaUrl}/api/chat`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              model: ollamaModel,
+              messages: [{ role: 'user', content: prompt }],
+              stream: false,
+              // gemma4 and qwen3 think by default; the flag is what keeps local fast.
+              think: false,
+              // Pinned for the same reason as the streaming path above: it keeps
+              // the model from reloading onto the CPU during a low-VRAM window. A caller that runs
+              // once a day passes its own (voice-report's judge, 9.8 GB, sat loaded all day and
+              // pushed the live models out to disk, Nov 30).
+              keep_alive: keepAlive ?? PIN,
+              options: { num_predict: maxTokens },
+            }),
+            signal: controller.signal,
+          });
+        } catch (e) {
+          // Refused or aborted is the loudest 'this host is not usable right now'
+          // signal there is. Count it here too, otherwise the failover would wait
+          // on the background classifier to notice while every voice turn in the
+          // meantime kept paying the full timeout first.
+          reportOllamaLatency(ollamaUrl, Date.now() - _ollamaT0, false);
+          throw e;
+        }
+        if (!resp.ok) {
+          reportOllamaLatency(ollamaUrl, Date.now() - _ollamaT0, false);
+          throw new Error(`Ollama ${resp.status}: ${await resp.text().catch(() => '')}`);
+        }
+        const data = await resp.json();
+        // Text only. Vision never reports here - moondream is legitimately slow
+        // and would mark the host degraded forever.
+        reportOllamaLatency(ollamaUrl, Date.now() - _ollamaT0, true);
+        result = {
+          text: stripFence(data.message?.content || ''),
+          usage: { input_tokens: data.prompt_eval_count || 0, output_tokens: data.eval_count || 0 },
+        };
       }
-      if (!resp.ok) {
-        reportOllamaLatency(ollamaUrl, Date.now() - _ollamaT0, false);
-        throw new Error(`Ollama ${resp.status}: ${await resp.text().catch(() => '')}`);
-      }
-      const data = await resp.json();
-      // Text only. Vision never reports here - moondream is legitimately slow
-      // and would mark the host degraded forever.
-      reportOllamaLatency(ollamaUrl, Date.now() - _ollamaT0, true);
-      result = {
-        text: stripFence(data.message?.content || ''),
-        usage: { input_tokens: data.prompt_eval_count || 0, output_tokens: data.eval_count || 0 },
-      };
     } else if (provider === 'cli') {
       // Codex, Antigravity...: the person's own terminal on their own sign in (cli-models.js, task 1091).
       const text = await runCli(model, prompt, { timeoutMs: timeout, signal: controller.signal });
@@ -1119,7 +1138,7 @@ export async function analyzeImage(prompt, imageBase64, { caller = 'vision', tim
         prompt,
         images: allImages,
         stream: false,
-        keep_alive: -1,   // never unload — vision model stays hot between captures
+        keep_alive: PIN,   // never unload (a dev server: 5 min) — vision model stays hot between captures
         // gemma4 is a THINKING model and thinks by DEFAULT. With no think flag
         // and no token cap it spends most of the wall clock reasoning before
         // emitting any description. Measured 2026-09-07 on the hub, same model
