@@ -2641,6 +2641,9 @@ router.post('/query/stream', async (req, res) => {
         via_link: !!req.panLinkDevice,
         intent_hint,
         conversation_history: convoHistory,
+        // The phone's own words when the hub heard the line again: the hub's hearing can turn "Pan"
+        // into "Pen" (hearing bench, Nov 30), so a call by name counts if either heard it.
+        phone_text: phoneText !== text ? String(phoneText || '') : '',
         sensors: parsedSensors,
         signal: controller.signal,
         org_id: req.org_id,

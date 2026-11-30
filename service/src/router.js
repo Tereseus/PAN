@@ -3336,7 +3336,10 @@ async function* personTurn(text, context, withProsody) {
   const part = participationOf({ text, history: context.conversation_history, mode: null,
     sincePanMs: Number.isFinite(context.since_pan_ms) ? context.since_pan_ms : null });
   if (part.named_other && !saysPanName(text)) { yield* quiet('named_other'); return; }
-  if (context.media_playing && !context.addressed_now && !saysPanName(text)) { yield* quiet('music_playing'); return; }
+  // A call by name heard by either the phone or the hub: "Pan, turn the music down" heard by the hub
+  // as "Pen, ..." was dropped as the song (hearing bench, Nov 30).
+  const namedEither = saysPanName(text) || (context.phone_text ? saysPanName(context.phone_text) : false);
+  if (context.media_playing && !context.addressed_now && !namedEither) { yield* quiet('music_playing'); return; }
   if (!context.addressed_now && quickAmbientCheck(text)) { yield* quiet('not_addressed'); return; }
 
   // Live data for the question, from this turn's own sensors only (tools.js reads no stored place).
@@ -3664,7 +3667,7 @@ export async function* routeStream(text, context = {}) {
   if (context.addressed_now) { forcePan = true; console.log('[participation] assistant button - for PAN'); }
   // Music on the device's speakers: the mic hears the song (the car, Nov 14: PAN answered rap lyrics
   // line by line). Only a line that names PAN, or one after the assistant button, is for PAN then.
-  if (context.media_playing && !context.addressed_now && !interpreting && !saysPanName(text)) {
+  if (context.media_playing && !context.addressed_now && !interpreting && !saysPanName(text) && !(context.phone_text && saysPanName(context.phone_text))) {
     console.log(`[participation] music playing - not for PAN: "${String(text).slice(0, 60)}"`);
     yield { type: 'chunk', text: '' };
     yield { type: 'done', result: withProsody({ intent: 'ambient', response: '', addressed: 0.1, importance: 0.1, reason: 'music_playing' }) };
