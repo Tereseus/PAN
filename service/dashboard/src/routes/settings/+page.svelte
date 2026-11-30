@@ -264,7 +264,7 @@
 		{ key: 'classifier', name: 'Augur', tech: 'Classifier', desc: 'Extracts memories from events' },
 		{ key: 'recall', name: 'Remembrance', tech: 'Recall', desc: 'On-demand memory search' },
 		{ key: 'vision', name: 'Vision', tech: 'Vision', desc: 'Photo/image analysis' },
-		{ key: 'benchmark_judge', name: 'Judge', tech: 'Benchmark', desc: 'Scores benchmark results — default: claude-sonnet-4-5-20250514 (free via Max plan)' },
+		{ key: 'benchmark_judge', name: 'Judge', tech: 'Benchmark', desc: 'Scores benchmark results — default: claude-sonnet-5-5 (free via Max plan)' },
 	];
 
 	function fmtTime(ts) {

@@ -38,7 +38,7 @@ function getVerifierModel() {
       if (jobModels['benchmark_judge'])    return jobModels['benchmark_judge'];
     }
   } catch {}
-  return 'claude-sonnet-4-5-20250514';
+  return 'claude-sonnet-5-5';
 }
 
 // ── Build a clean, bias-free verifier prompt ─────────────────────────────────

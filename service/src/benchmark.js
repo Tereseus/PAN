@@ -131,10 +131,10 @@ function getJudgeModel() {
       if (jobModels['benchmark_judge']) return jobModels['benchmark_judge'];
     }
   } catch {}
-  // Default: Sonnet via Claude SDK — free under Max plan, much better evaluator than
+  // Default: current Sonnet via Claude SDK (Sonnet 4.5 retired Nov 30 2026) — free under Max plan, much better evaluator than
   // the global ai_model (typically Cerebras/Qwen). Anyone on a different setup can
   // override via job_models.benchmark_judge.
-  return 'claude-sonnet-4-5-20250514';
+  return 'claude-sonnet-5-5';
 }
 
 // ── Shared: LLM judge (1-10 score) ──────────────────────────────────────────

@@ -75,6 +75,7 @@ const MODEL_PRICING = {
   'claude-opus-4-6-20250610':    { input: 0.0015,   output: 0.0075  },
   'sdk:claude-haiku-4-5-20251001':   { input: 0, output: 0 },
   'sdk:claude-sonnet-4-5-20250514':  { input: 0, output: 0 },
+  'sdk:claude-sonnet-5-5':           { input: 0, output: 0 },
   'sdk:claude-sonnet-4-6-20250514':  { input: 0, output: 0 },
   'sdk:claude-opus-4-6-20250610':    { input: 0, output: 0 },
   

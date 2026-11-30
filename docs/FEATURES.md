@@ -1463,6 +1463,10 @@ AutoDev runs these automatically. Results stored in `ai_benchmark` DB table.
 
 **Trigger:** `POST /api/v1/ai/benchmark` `{ "model": "cerebras:qwen-3-235b", "suite": "intuition" }`
 **Run all:** `POST /api/v1/ai/benchmark` `{ "suite": "all", "port": 17701 }` (targets beta slot)
+**Judge and verifier model:** setting `job_models` keys `benchmark_judge` and `benchmark_verifier`;
+with neither set, both default to `claude-sonnet-5-5` (`benchmark.js` `getJudgeModel`, `verifier.js`
+`getVerifierModel`). Until Nov 30 2026 the default was `claude-sonnet-4-5-20250514`, which retired
+from the API that day. The model picker (`/api/v1/claude-models`) lists Sonnet 5.5 in its place.
 
 ### 🔊 Intuition Test
 Tests the voice router — PAN's primary interface. Uses the 7-score vocabulary
