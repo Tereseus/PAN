@@ -462,14 +462,21 @@ function vectorWorker(path) {
   if (_vectors) return _vectors;
   const worker = new Worker(new URL('./memory-vector-worker.js', import.meta.url), { workerData: { path, dim: EMBED_DIM } });
   const pending = new Map();
-  const v = { worker, pending, next: 1 };
+  // `loading` until the worker says the first full read of the vector table is over.
+  const v = { worker, pending, next: 1, loading: true };
   const fail = (err) => {
+    v.loading = false;
     if (_vectors === v) _vectors = null;
     for (const p of pending.values()) p.reject(err);
     pending.clear();
   };
   worker.on('message', (msg) => {
-    if (msg.log) { console.log(`[PAN MemorySearch] ${msg.log}`); return; }
+    if (msg.log) {
+      if (msg.loaded) v.loading = false;
+      console.log(`[PAN MemorySearch] ${msg.log}`);
+      return;
+    }
+    v.loading = false;   // an answer or an error: the load is over either way
     const p = pending.get(msg.id);
     if (!p) return;   // already timed out
     pending.delete(msg.id);
@@ -480,6 +487,16 @@ function vectorWorker(path) {
   worker.unref();
   _vectors = v;
   return v;
+}
+
+// True while a job is reading much of the database from disk: the embedding backfill
+// worker, or the vector thread's first load (30 s to 4.5 min on the hub after a swap).
+// Both run off the main thread, but they saturate the disk, and a main-thread query that
+// needs cold pages then waits on it. A recap read that is 0.5 s on a quiet hub took 72 s
+// during a backfill on 2026-11-30 and got the Craft swapped as wedged. Work that can wait
+// (session recaps) checks this first.
+function diskBusy() {
+  return _backfillWorker !== null || !!_vectors?.loading;
 }
 
 // A voice turn calls this first: the vectors take 8 s to load, and a recall that found them
@@ -939,5 +956,6 @@ export {
   backfillEmbeddings,
   backfillStatus,
   abortBackfill,
+  diskBusy,
   indexEventForSearch,
 };

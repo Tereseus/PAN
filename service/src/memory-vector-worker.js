@@ -55,7 +55,8 @@ function load() {
   room(db.prepare('SELECT COUNT(*) AS c FROM event_embeddings_rowids').get().c);
   for (const r of db.prepare('SELECT rowid AS id, embedding FROM event_embeddings').iterate()) add(r.id, r.embedding);
   loaded = true;
-  parentPort.postMessage({ log: `${count} vectors in memory in ${Date.now() - t0}ms` });
+  // `loaded` tells memory-search.js the full read of the vector table is over (diskBusy).
+  parentPort.postMessage({ log: `${count} vectors in memory in ${Date.now() - t0}ms`, loaded: true });
 }
 
 const added = db.prepare('SELECT rowid AS id FROM event_embeddings_rowids WHERE rowid > ? ORDER BY rowid LIMIT 20000');

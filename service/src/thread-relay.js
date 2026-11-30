@@ -758,6 +758,15 @@ export function toSpeech(md, maxChars = 450) {
   return (end > 80 ? cut.slice(0, end + 1) : cut.replace(/\s+\S*$/, '') + '.') + ' The rest is in the thread.';
 }
 
+/** Where a relayed message is, said plainly: not picked up, being worked on, or the answer. */
+export function waitingSpeech(job, now = Date.now()) {
+  const name = shortTitle(job.title);
+  const mins = (t) => { const m = Math.max(0, Math.round((now - (t || now)) / 60_000)); return m < 1 ? 'under a minute' : m === 1 ? 'a minute' : `${m} minutes`; };
+  if (job.status === 'replied' || job.status === 'failed') return spokenOutcome(job);
+  if (job.status === 'queued') return `Not yet. ${name} hasn't picked it up in ${mins(job.created_at)}, so the computer may be asleep or Claude isn't open there.`;
+  return `${name} got it ${mins(job.claimed_at || job.created_at)} ago and is still working on it. I'll read you the answer when it comes.`;
+}
+
 export function spokenOutcome(job) {
   const name = shortTitle(job.title);
   if (job.status === 'failed') return `Couldn't get an answer from ${name}: ${job.error || 'it failed'}.`;
@@ -781,6 +790,10 @@ const LIST = /\b(?:list|which|what)\b.*\b(?:threads|sessions)\b/i;
 const EMBEDDED = /(?<!\b(?:i|we|he|she|they|i'll|we'll|i'd|who|don't|didn't|not|never|already)\s+)\b(?:send|text)\s+(?:a\s+|another\s+|one\s+more\s+)?(?:new\s+)?message\s+(?:on\s+)?to\s+(?:the\s+|my\s+)?(.{1,48}?)\s+(?:thread|session|chat)\b[\s,:.-]*(.*)$/i;
 const SEND_BACK = new RegExp(`${LEAD}(?:send|forward|pass|give)\\s+(?:that|this|it|all (?:of )?(?:that|it)|everything|what i (?:just )?said|(?:that|this|the)\\s+(?:whole\\s+)?(?:thing|message|part|last (?:thing|message|part)))(?:\\s+(?:that\\s+)?i\\s+(?:just\\s+)?said)?\\s+(?:on\\s+|over\\s+)?to\\s+(?:the\\s+|my\\s+)?(.{1,48}?)(?:\\s+(?:thread|session|chat))?\\s*[.!?]*$`, 'i');
 const LATEST = /^(?:(?:hey\s+)?(?:pan|pam|pen)[,.]?\s+)?(?:(?:can|could) you\s+)?(?:read(?:\s+me)?|what(?:'s| is| was)|tell me|play(?:\s+me)?)\s+(?:my|the)\s+(?:latest|last|newest|most recent)\s+(?:message|reply|answer)\s*[.!?]*$/i;
+// "Is my computer answering?" after a relay: answered from the job, not by the voice model, which
+// said "I can't see your computer" (Nov 30, board 1159). Only while a job of his is fresh.
+const WAITING = /\b(?:is|are|has|have|did|does)\s+(?:my\s+|the\s+|that\s+)?(?:computer|pc|laptop|desktop|claude|it|they|(?:\S+\s+){0,2}(?:thread|session|chat))\s+(?:\w+\s+)?(?:answer(?:ed|ing)?|repl(?:y|ied|ying)|respond(?:ed|ing)?|get it|got it|pick(?:ed)? (?:it )?up|seen it|read it|working on it|there)\b|\b(?:any|an)\s+(?:answer|reply|word)\s+(?:yet|back)\b|\bheard back\b|\bstill waiting\b/i;
+const WAITING_FRESH_MS = 20 * 60_000;
 const LAST_REPLY = /\bwhat did (?:the\s+)?(.{1,48}?)\s*(?:thread|session)?\s+(?:say|answer|reply)\b/i;
 // Status asks are answered from the transcript, so a busy thread is never interrupted:
 // "can you see what my PC stuff thread is doing", "is the tasks thread done", "check on the map thread".
@@ -948,6 +961,12 @@ function parseFor(utterance, person, st) {
   // Asking to hear his newest message went to the general model, which said it had no record of one
   // (2026-11-23). His messages are his threads' replies (a person's message is read out as it
   // comes), so the newest reply to him is read.
+  if (WAITING.test(text)) {
+    const job = get(`SELECT * FROM thread_relay_jobs WHERE asked_by IS :w AND kind = 'send' AND created_at > :since ORDER BY created_at DESC LIMIT 1`,
+      { ':w': askedBy, ':since': Date.now() - WAITING_FRESH_MS });
+    if (job) return { kind: 'waiting', job };
+  }
+
   if (LATEST.test(text)) {
     const job = get(`SELECT * FROM thread_relay_jobs WHERE asked_by IS :w AND status IN ('replied','failed') ORDER BY created_at DESC LIMIT 1`, { ':w': askedBy });
     return { kind: 'last', job: job || null };
@@ -1098,6 +1117,11 @@ export async function* handleThreadCommand(cmd, utterance, context = {}, inlineW
     const say = cmd.job ? spokenOutcome(cmd.job) : `I haven't heard back from that thread yet.`;
     if (cmd.job?.status === 'replied') noteThreadSpoken(say);
     yield { type: 'chunk', text: say }; yield done(say, cmd.job?.status === 'replied' ? { thread_reply: true } : {}); return;
+  }
+  if (cmd.kind === 'waiting') {
+    const say = waitingSpeech(cmd.job);
+    if (cmd.job.status === 'replied') noteThreadSpoken(say);
+    yield { type: 'chunk', text: say }; yield done(say, cmd.job.status === 'replied' ? { thread_reply: true } : {}); return;
   }
   if (cmd.kind === 'no_relay') {
     const say = `The thread relay isn't connected, so I can't reach your Claude threads right now.`;

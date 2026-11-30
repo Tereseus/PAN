@@ -2411,7 +2411,7 @@ router.post('/query/stream', async (req, res) => {
       personVoice = { print, who, owner, pan: !!print && (v.panVoiceLikeness(print)?.likeness ?? 0) >= v.PAN_SELF };
       if (print) console.log(`[voice-id] on person ${person.id}'s device: theirs ${who.mine?.toFixed(2) ?? '-'} owner ${owner?.toFixed(2) ?? '-'} -> ${who.verdict}${who.verdict === 'other' ? `, dropped${who.by ? ` (person ${who.by}'s voice)` : ''}` : who.leans ? `, leans to person ${who.leans}` : ''}`);
       if (who.verdict === 'other') {
-        recordTiming({ turn: turnId, stage: 'other_voice_on_person_device', ms: Date.now() - turnStart });
+        recordTiming({ turn: turnId, device: realId, bench: !!bench || undefined, stage: 'other_voice_on_person_device', ms: Date.now() - turnStart });
         send({ type: 'done', result: { intent: 'ambient', response: '', reason: 'other_voice' } });
         clearInterval(keepaliveInterval);
         slot.release();
@@ -2434,7 +2434,7 @@ router.post('/query/stream', async (req, res) => {
     // One line per turn: separate lines went missing from carrier.log (Nov 15).
     if (self) console.log(`[voice-id] self ${self.likeness.toFixed(2)} echo ${echo ? `${echo.likeness.toFixed(2)} (${echo.echoes})` : '-'} his ${voiceWho?.likeness?.toFixed(2) ?? '-'} -> ${drop ? 'DROPPED, PAN heard itself' : echoDrop ? "DROPPED, ΠAN's echo on this device" : 'kept'}: ${JSON.stringify(String(phoneText).slice(0, 60))}`);
     if (drop || echoDrop) {
-      recordTiming({ turn: turnId, stage: drop ? 'pan_own_voice' : 'pan_echo', ms: Date.now() - turnStart });
+      recordTiming({ turn: turnId, device: realId, bench: !!bench || undefined, stage: drop ? 'pan_own_voice' : 'pan_echo', ms: Date.now() - turnStart });
       send({ type: 'done', result: { intent: 'ambient', response: '', reason: drop ? 'pan_own_voice' : 'pan_echo' } });
       clearInterval(keepaliveInterval);
       slot.release();
@@ -2463,7 +2463,7 @@ router.post('/query/stream', async (req, res) => {
       text = better;
       send({ type: 'heard', text });
     }
-    recordTiming({ turn: turnId, stage: 'asr', ms: Date.now() - t0, bench: !!bench || undefined });
+    recordTiming({ turn: turnId, device: realId, bench: !!bench || undefined, stage: 'asr', ms: Date.now() - t0 });
     step(turnId, 'hub_hears_again');
     // Every real turn's sound is kept for good, for his own bench and training (turn-audio.js,
     // the owner Nov 28). Never a bench, Don't remember, another person's device or the test device.
@@ -2504,7 +2504,7 @@ router.post('/query/stream', async (req, res) => {
     if (voice.shortNoise({ phoneText, likeness: voiceWho.likeness, named }) && voice.shortNoiseGateOn()) {
       learnEchoIfOwnTail();
       console.log(`[voice-id] short and not sure it is him (his ${voiceWho.likeness.toFixed(2)}, ${voice.wordsIn(phoneText)} words from the phone) -> DROPPED as noise: ${JSON.stringify(String(phoneText).slice(0, 40))} -> ${JSON.stringify(String(text).slice(0, 60))}`);
-      recordTiming({ turn: turnId, stage: 'short_noise', ms: Date.now() - turnStart });
+      recordTiming({ turn: turnId, device: realId, bench: !!bench || undefined, stage: 'short_noise', ms: Date.now() - turnStart });
       send({ type: 'done', result: { intent: 'ambient', response: '', reason: 'short_noise' } });
       clearInterval(keepaliveInterval);
       slot.release();
@@ -2521,9 +2521,9 @@ router.post('/query/stream', async (req, res) => {
       const sure = person ? personVoice?.who?.verdict === 'theirs' : voiceWho?.verdict === true;
       const leans = person ? (sure ? Number(person.id) : personVoice?.who?.leans ?? null) : (sure ? 1 : null);
       const line = await whoseLine({ user: person ? Number(person.id) : 1, device: deviceName, text, level: speechLevel(audio), leans, sure });
-      if (line.waited) recordTiming({ turn: turnId, stage: 'same_line_wait', ms: line.waited });
+      if (line.waited) recordTiming({ turn: turnId, device: realId, bench: !!bench || undefined, stage: 'same_line_wait', ms: line.waited });
       if (!line.mine) {
-        recordTiming({ turn: turnId, stage: 'heard_on_another_device', ms: Date.now() - turnStart });
+        recordTiming({ turn: turnId, device: realId, bench: !!bench || undefined, stage: 'heard_on_another_device', ms: Date.now() - turnStart });
         send({ type: 'done', result: { intent: 'ambient', response: '', reason: 'heard_elsewhere' } });
         clearInterval(keepaliveInterval);
         slot.release();
@@ -2552,7 +2552,7 @@ router.post('/query/stream', async (req, res) => {
       // The device's echo pool learns what ΠAN sounds like through its speaker (Nov 28).
       if (voice && voicePrintNow && !bench && !voiceTestDevice(realId)) { try { voice.learnEcho(voicePrintNow, realId); } catch {} }
       console.log(`[own-tail] only PAN's own words, heard ${began} ms after it stopped: ${JSON.stringify(String(text).slice(0, 60))} -> nothing`);
-      recordTiming({ turn: turnId, stage: 'own_echo', ms: Date.now() - turnStart, bench: !!bench || undefined });
+      recordTiming({ turn: turnId, device: realId, bench: !!bench || undefined, stage: 'own_echo', ms: Date.now() - turnStart });
       send({ type: 'done', result: { intent: 'ambient', response: '', reason: 'own_echo' } });
       clearInterval(keepaliveInterval);
       slot.release();
@@ -2583,7 +2583,7 @@ router.post('/query/stream', async (req, res) => {
       catch (e) { console.warn('[/query/stream] group call line:', e.message); }
     }
     if (passed) {
-      recordTiming({ turn: turnId, stage: 'call_line', ms: Date.now() - turnStart });
+      recordTiming({ turn: turnId, device: realId, bench: !!bench || undefined, stage: 'call_line', ms: Date.now() - turnStart });
       // "Hang up" inside the call: it is over, and that is said back.
       const over = !passed.ended ? '' : passed.room ? `You left the call with ${passed.name || 'them'}.` : `Call with ${passed.name || 'them'} ended.`;
       if (over) send({ type: 'chunk', text: over });
@@ -2673,7 +2673,7 @@ router.post('/query/stream', async (req, res) => {
           if (!line) return;
           momentSaid = true;
           console.log(`[one-moment] ${p}: "${line}"`);
-          recordTiming({ turn: turnId, stage: 'filler_sent', ms: Date.now() - turnStart, path: p });
+          recordTiming({ turn: turnId, device: realId, bench: !!bench || undefined, stage: 'filler_sent', ms: Date.now() - turnStart, path: p });
           send({ type: 'chunk', text: `${line} `, filler: true });
         },
       });
@@ -2698,7 +2698,7 @@ router.post('/query/stream', async (req, res) => {
         }
         if (event.type === 'chunk' && !firstChunkSent) {
           firstChunkSent = true;
-          recordTiming({ turn: turnId, stage: 'first_chunk_sent', ms: Date.now() - turnStart });
+          recordTiming({ turn: turnId, device: realId, bench: !!bench || undefined, stage: 'first_chunk_sent', ms: Date.now() - turnStart });
           step(turnId, 'first_words_sent');
         }
         // After the reply, so the line that sets interpreting up counts: the phone takes it over
@@ -2809,7 +2809,7 @@ router.post('/query/stream', async (req, res) => {
     // already replaced it, and deleting blindly would unregister THAT one,
     // making the next utterance unable to cancel it.
     slot.release();
-    recordTiming({ turn: turnId, stage: 'total', ms: Date.now() - turnStart, bench: !!bench || undefined });
+    recordTiming({ turn: turnId, device: realId, bench: !!bench || undefined, stage: 'total', ms: Date.now() - turnStart });
     let parts;
     try { parts = turnParts(stepsSoFar(turnId), turnTimings(turnId), answeredBy(turnId)) || undefined; } catch {}
     endSteps(turnId, { device: deviceName, bench: !!bench || undefined, parts });

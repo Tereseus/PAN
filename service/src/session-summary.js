@@ -23,6 +23,7 @@
 // reads them, and a rebuilt row clears llm_text.
 
 import { run, get, all } from './db.js';
+import { diskBusy } from './memory-search.js';
 import { execSync } from 'child_process';
 
 // ── DB migration. Idempotent: the duplicate-column error is swallowed. Same
@@ -39,7 +40,7 @@ import { execSync } from 'child_process';
 })();
 
 // The last TodoWrite snapshot's completed items and the files touched (Edit, Write,
-// NotebookEdit), from the session's latest RECAP_WINDOW tool calls, in one pass.
+// NotebookEdit), from the session's latest RECAP_WINDOW tool calls, in one walk.
 //
 // `+event_type` forces idx_events_session. Without sqlite_stat1 the planner chose
 // idx_events_type and ran json_extract over all ~200k PreToolUse rows: 2.4s per
@@ -55,35 +56,78 @@ import { execSync } from 'child_process';
 // 6-60 ms for 2,000 calls, which is a few days of work.
 const RECAP_WINDOW = 2000;
 
-function getToolSignals(sessionId) {
-  const out = { completed_todos: [], files_touched: [] };
-  try {
-    const rows = all(
-      `SELECT data FROM events
-       WHERE id IN (SELECT id FROM events WHERE session_id = :sid AND +event_type = 'PreToolUse'
-                    ORDER BY id DESC LIMIT :n)
-         AND json_extract(data, '$.tool_name') IN ('TodoWrite','Edit','Write','NotebookEdit','MultiEdit')
-       ORDER BY id ASC`,
-      { ':sid': sessionId, ':n': RECAP_WINDOW }
-    );
-    const seen = new Set();
-    let todos = [];
+// The window is read in chunks, newest first, with a turn of the event loop between
+// them. As one query, the 2,000 rows were 0.2-1.7 s on the main thread on a quiet hub
+// and 72 s on 2026-11-30 while the embedding backfill had the disk: the Craft missed
+// /health for 90 s and the Carrier swapped it as wedged. A chunk is a fraction of that,
+// so a voice turn waits at most one chunk.
+const RECAP_CHUNK = 50;
+// One chunk this slow means the disk is saturated. Give up and keep the old recap row:
+// its updated_at does not move, so the next Stop's watermark tries again.
+const SLOW_CHUNK_MS = 1000;
+// While diskBusy() says a backfill or vector load is reading the database, wait for it
+// to end, up to this long, then go ahead (chunked, with the slow-chunk stop).
+const BUSY_WAIT_MS = 3 * 60_000;
+const BUSY_POLL_MS = 10_000;
+
+const nextTurn = () => new Promise(r => setImmediate(r));
+const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+
+// Newest first, so the first TodoWrite seen is the last snapshot and the files are the
+// 20 most recent. The walk stops early once it has both.
+async function getToolSignals(sessionId, { chunk = RECAP_CHUNK, slowMs = SLOW_CHUNK_MS } = {}) {
+  const out = { completed_todos: [], files_touched: [], sqlMs: 0, longestMs: 0, chunks: 0, gaveUp: false };
+  const seen = new Set();
+  let todos = null;
+  let before = Number.MAX_SAFE_INTEGER;
+  let walked = 0;
+  while (walked < RECAP_WINDOW) {
+    const n = Math.min(chunk, RECAP_WINDOW - walked);
+    const t0 = performance.now();
+    let rows;
+    try {
+      // data only for the tools the recap reads; the id is for the next chunk's bound.
+      rows = all(
+        `SELECT id, CASE WHEN json_extract(data, '$.tool_name') IN ('TodoWrite','Edit','Write','NotebookEdit','MultiEdit')
+                         THEN data END AS data
+         FROM events
+         WHERE id IN (SELECT id FROM events WHERE session_id = :sid AND +event_type = 'PreToolUse' AND id < :before
+                      ORDER BY id DESC LIMIT :n)
+         ORDER BY id DESC`,
+        { ':sid': sessionId, ':before': before, ':n': n }
+      );
+    } catch { break; }
+    const ms = performance.now() - t0;
+    out.sqlMs += ms;
+    out.longestMs = Math.max(out.longestMs, ms);
+    out.chunks++;
     for (const r of rows) {
+      if (!r.data) continue;
       try {
         const d = JSON.parse(r.data);
-        if (d?.tool_name === 'TodoWrite') { todos = d?.tool_input?.todos || []; continue; }
+        if (d?.tool_name === 'TodoWrite') { if (todos === null) todos = d?.tool_input?.todos || []; continue; }
         const fp = d?.tool_input?.file_path;
         if (fp && seen.size < 20) seen.add(fp);
       } catch {}
     }
-    out.files_touched = Array.from(seen);
-    out.completed_todos = todos
-      .filter(t => t.status === 'completed')
-      .map(t => t.content)
-      .slice(0, 20);
-  } catch {}
+    walked += rows.length;
+    if (rows.length < n) break;                       // no older tool calls in the session
+    if (todos !== null && seen.size >= 20) break;     // the recap has all it shows
+    if (ms >= slowMs) { out.gaveUp = true; break; }
+    before = rows[rows.length - 1].id;
+    await nextTurn();
+  }
+  out.files_touched = Array.from(seen);
+  out.completed_todos = (todos || [])
+    .filter(t => t.status === 'completed')
+    .map(t => t.content)
+    .slice(0, 20);
   return out;
 }
+
+// Sessions with a recap build in flight. A build can now wait minutes for a quiet disk,
+// and every Stop in that time still finds the recap due, so later calls skip.
+const _building = new Set();
 
 // cwds git called "not a git repository". A session from another machine carries
 // that machine's cwd, and spawning git for it on every recap blocks the main thread
@@ -149,12 +193,33 @@ export function renderDeterministic(s) {
 }
 
 // Main entry. Idempotent — re-running for the same session_id replaces the row.
-// Async only because its callers await it or chain .catch(); nothing inside waits.
-export async function buildSessionSummary(sessionId, cwd, orgId = 'org_personal') {
+// Returns null when skipped (a build for the session is in flight) or put off (disk busy).
+// opts are for tests: busy (the disk check), waitMs, pollMs, chunk, slowMs.
+export async function buildSessionSummary(sessionId, cwd, orgId = 'org_personal', opts = {}) {
   if (!sessionId) return null;
-
+  if (_building.has(sessionId)) return null;
+  _building.add(sessionId);
   try {
-    // Every step runs on the main thread, so time them: a recap that takes
+    return await _build(sessionId, cwd, orgId, opts);
+  } finally {
+    _building.delete(sessionId);
+  }
+}
+
+async function _build(sessionId, cwd, orgId, {
+  busy = diskBusy, waitMs = BUSY_WAIT_MS, pollMs = BUSY_POLL_MS, chunk = RECAP_CHUNK, slowMs = SLOW_CHUNK_MS,
+} = {}) {
+  try {
+    // A recap can wait; a voice turn can't. Let a backfill or vector load finish first.
+    const tWait = Date.now();
+    while (busy() && Date.now() - tWait < waitMs) await sleep(pollMs);
+    const waited = Date.now() - tWait;
+    if (waited >= 1000) {
+      console.log(`[session-summary] recap for ${sessionId.slice(0, 8)} waited ${Math.round(waited / 1000)}s for the disk` +
+        (busy() ? ' and goes ahead, still busy' : ''));
+    }
+
+    // The steps run on the main thread, so time them: a recap that takes
     // 200 ms+ says which step it was.
     const tStart = performance.now();
     // Session window
@@ -178,7 +243,13 @@ export async function buildSessionSummary(sessionId, cwd, orgId = 'org_personal'
 
     // Collect signals
     const tLookup = performance.now();
-    const { completed_todos, files_touched } = getToolSignals(sessionId);
+    const signals = await getToolSignals(sessionId, { chunk, slowMs });
+    const { completed_todos, files_touched } = signals;
+    if (signals.gaveUp) {
+      console.warn(`[session-summary] recap for ${sessionId.slice(0, 8)} put off: ${chunk} rows took ` +
+        `${Math.round(signals.longestMs)}ms, the disk is busy. The old recap stays; a later Stop tries again.`);
+      return null;
+    }
     const tSignals = performance.now();
     const commits = getCommits(cwd, startedAt, endedAt);
     const tGit = performance.now();
@@ -225,10 +296,13 @@ export async function buildSessionSummary(sessionId, cwd, orgId = 'org_personal'
 
     console.log(`[session-summary] built recap for ${sessionId.slice(0, 8)} ` +
       `(${completed_todos.length} todos, ${commits.length} commits, ${files_touched.length} files, ${tasks_closed.length} tasks)`);
-    const syncMs = (tTasks - tStart) + (tDone - tWrite);
+    // signals counts only its queries, not the event loop turns between its chunks,
+    // and `longest` is the one chunk a voice turn could have waited on.
+    const syncMs = (tLookup - tStart) + signals.sqlMs + (tTasks - tSignals) + (tDone - tWrite);
     if (syncMs >= 200) {
       console.warn(`[session-summary] slow recap for ${sessionId.slice(0, 8)}: ${Math.round(syncMs)}ms on the main thread ` +
-        `(lookup=${Math.round(tLookup - tStart)} signals=${Math.round(tSignals - tLookup)} git=${Math.round(tGit - tSignals)} ` +
+        `(lookup=${Math.round(tLookup - tStart)} signals=${Math.round(signals.sqlMs)} in ${signals.chunks} chunks, ` +
+        `longest ${Math.round(signals.longestMs)} git=${Math.round(tGit - tSignals)} ` +
         `tasks=${Math.round(tTasks - tGit)} write=${Math.round(tDone - tWrite)})`);
     }
 

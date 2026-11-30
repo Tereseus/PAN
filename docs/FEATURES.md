@@ -194,6 +194,9 @@ add a feature, add its line here too.
 - **"Stop the timer" is honest** (`timer-ask.js` stopAsk): while it rings the ringing path stops it; one still counting down cannot be cancelled by another app on Android, and ΠAN says so instead of "Done. Timers are now off."
 - **"Report that" keeps his line** (`his-reports.js` lastOwnLine): "send that to Pan as a report" is caught, and "that" is his own last line, not ΠAN's reply
 - **Every turn has a topic; a report takes the whole topic** (`talk-topics.js`, Nov 28): after each real turn, in the background, his line is embedded (the hub's embedding model) and compared with the current topic: the same topic at cosine 0.42 or more to the last line or the topic as a whole, or a short follow up; a new one after 10 quiet minutes or when the meaning moves away. The mark goes on the turn and into the voice timing file (stage `topic`); `GET /api/v1/voice/topics` gives them to the app (0.5.73 labels each line and draws a divider where the topic changes). A report carries every turn of the current topic, or the whole talk since the last 10 minute gap when he says "everything" (up to 40), each with its topic, instead of a fixed 5. Also: "send a report about ..." is no longer caught by the payment rule (a money word must follow the amount); a question about place keeps the situation line on the hub model's road; "in my area, is it a good time to ..." and "what time of the year ..." are knowledge questions
+- **"Is my computer answering?" answered from the relay** (`thread-relay.js` `WAITING`, `waitingSpeech`, Nov 30, board 1159): while a message he relayed is under 20 minutes old, "is my computer / is it / is the X thread answering", "did it get it", "any answer yet" are answered from the job: not picked up yet (the computer may be asleep or Claude not open), got it N minutes ago and working, or the answer itself. Before, the voice model said it could not see his computer
+- **Brand questions get brands** (`router.js` world rules, Nov 30, board 1162): "which brand is best / what to buy" now names the two or three best known ones and what the choice depends on, and never tells him to look it up or check the reviews himself. The dodge came right after two refused buys that were only questions (fixed the same day, `BUY_ORDER`)
+- **Every timing row of a voice turn carries its device and bench flag** (`routes/api.js` /stream, Nov 30, board 1158): short_noise and the other early stages were written without them, so a bench's noise clips read as his turns in `voice-timing` (and `/voice/last-turn` after a restart)
 - **A light last question no longer hides a real one** (`asksTheWorld`, Nov 30): "What is X? How's it going?" goes to the bigger model on its first question (a short or light last clause is skipped, not taken as the answer); "how's it going to..." is a question, not a greeting; "you didn't tell me...", "I asked you...", "I'm asking you..." count as asking again; "is my / are my / does my..." is about him (no web, no bigger model). The 187 answer bench lines go the same way as before
 - **Buying advice is not a purchase** (`safety-gate.js` `BUY_ORDER`, Nov 30): level 3 "buy" now needs ΠAN to be told to buy ("buy the...", "can you order...", "go ahead and buy..."); "I want to buy a bike, what is the best make" gets an answer instead of "I won't buy anything by voice". Test: `__tests__/timer-safety.test.js` (80)
 - **World questions to the bigger model** (`asksTheWorld`): Syrinx: "Questions about the world go to the bigger model"
@@ -1321,8 +1324,25 @@ around a query does not change that.
   insert that takes `PAN_SLOW_SQL_MS` (default 250) or longer. Prints right before the
   `[loop-block]` line it caused. Statements run through `db.prepare()` directly are not
   covered.
-- **`[session-summary] slow recap for <id>: Nms on the main thread (lookup= signals= git= tasks= write=)`**:
-  a recap build whose synchronous steps took 200 ms or more, split by step.
+- **`[session-summary] slow recap for <id>: Nms on the main thread (lookup= signals=N in C chunks, longest L git= tasks= write=)`**:
+  a recap build whose synchronous steps took 200 ms or more, split by step. `longest` is the
+  one chunk a voice turn could have waited on.
+- **Recap reads in chunks, after the disk is quiet** (task 1157, 2026-11-30): the recap's
+  tool-call read (`getToolSignals` in `session-summary.js`) was one query over the session's
+  last 2,000 PreToolUse rows: 0.2 to 1.7 s on a quiet hub, 5 to 9 s right after a swap, and
+  72 s at 00:04 UTC on 2026-11-30 while the embedding backfill worker had the disk. That one
+  froze Craft-151 for 72.8 s, and the Carrier swapped it as wedged. Now:
+  - The window is read 50 rows at a time, newest first, with `setImmediate` between chunks.
+    It stops once it has the last TodoWrite and 20 files, so `files_touched` is now the 20
+    most recent files (was the 20 oldest in the window).
+  - Before reading, it waits (up to 3 minutes, checking every 10 s) while `diskBusy()`
+    (`memory-search.js`) is true: the backfill worker is alive or the vector thread's first
+    load is running. After 3 minutes it goes ahead anyway.
+  - A chunk that takes 1 s or more stops the build without writing:
+    `[session-summary] recap for <id> put off: 50 rows took Nms, the disk is busy`. The old
+    row and its `updated_at` stay, so the next Stop's watermark tries again.
+  - One build per session at a time; a call while one is in flight returns null.
+  - Test: `node service/src/__tests__/session-summary.test.js`.
 - **Planner trap** (no `sqlite_stat1` on the hub DB): with no statistics SQLite assumes
   `event_type = ?` and `org_id = ?` are selective, so it walks `idx_events_type` or
   `idx_events_org_id_*` across the whole table. `created_at` and `org_id` sit after the
@@ -3924,6 +3944,17 @@ the "Feature index" at the top points to each.
   the checks stopped after 10 minutes. On the unit, `android/car/fix-pan-link.sh` is the app part
   of Fix PAN (force stop, start the service, listening back on 25 s later), called as the last
   line of `~/.shortcuts/Fix PAN`. Tests: `LinkRecoveryTest` (8), the Go `linkmode` tests.
+  **After 0.5.77, Nov 30, task 1100:** a link that goes down with no network change and no sleep
+  seen (no handshake for 3 minutes, the link up at least that long) starts the same checks
+  (`LinkRecovery.downWithNoChange`, from the 15 s tick), logged `network: link down with no
+  network change`; before, the checks only ran after a change or a wake. A link restart that
+  fails no longer ends the checks: the next check starts the link again. When the app's
+  Tailscale is off and the connection service is gone too, the check starts the service
+  (`ACTION_CONNECT`) instead of only logging it. The no handshake line says whether the
+  hub's Tailscale address was also tried, since `via` stays on the first saved (home) address
+  while nothing answers, though every handshake also goes to the Tailscale address
+  (`pan-link/spray.go`). `fix-pan-link.sh` says when the unit's debug port did not answer or
+  the app did not start again, instead of always saying it restarted. Tests: `LinkRecoveryTest` (9).
 
 - **Full CPU speed for a voice turn (`util/CpuBoost.kt`, called at `service/PanForegroundService.kt:2257`; first in git Nov 3).**
   Just before a turn is sent, the app tells Android (PerformanceHintManager, ADPF) how long the
