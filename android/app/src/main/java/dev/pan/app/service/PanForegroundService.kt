@@ -377,6 +377,33 @@ class PanForegroundService : Service() {
                     val dest = action.args?.get("destination") ?: query ?: text
                     startNavigation(dest)
                 }
+                // The music from the hub (media-ask.js, 0.5.79, board 1169): the media volume a few
+                // steps down or up, or the media keys. "Turn the music down a bit" used to get
+                // "Done. Muted." and a music search for the words "turn down".
+                "media" -> {
+                    val op = action.args?.get("op") ?: ""
+                    val steps = (action.args?.get("steps")?.toIntOrNull() ?: 2).coerceIn(1, 8)
+                    try {
+                        val am = getSystemService(AUDIO_SERVICE) as AudioManager
+                        fun key(code: Int) {
+                            am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, code))
+                            am.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, code))
+                        }
+                        when (op) {
+                            "down" -> repeat(steps) { am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_LOWER, 0) }
+                            "up" -> repeat(steps) { am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_RAISE, 0) }
+                            "pause" -> key(KeyEvent.KEYCODE_MEDIA_PAUSE)
+                            "play" -> key(KeyEvent.KEYCODE_MEDIA_PLAY)
+                            "next" -> key(KeyEvent.KEYCODE_MEDIA_NEXT)
+                            "previous" -> key(KeyEvent.KEYCODE_MEDIA_PREVIOUS)
+                            else -> panLog("media: unknown op $op")
+                        }
+                        panLog("media: $op x$steps, music volume now ${am.getStreamVolume(AudioManager.STREAM_MUSIC)}")
+                    } catch (e: Exception) {
+                        panLog("media failed: ${e.message}")
+                        mainHandler.post { panSpeak("The phone wouldn't let me change the music. Nothing changed.") }
+                    }
+                }
                 // Timers and alarms from the hub (timer-ask.js, 0.5.72): set in the phone's own clock
                 // app with no screen. "Set a timer for ten minutes" used to get "Ten minutes it is."
                 // and nothing was set.

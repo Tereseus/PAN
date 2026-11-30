@@ -104,6 +104,7 @@ import { safetyTurn, guardReply, readsOutsideText, actionGate, isOwnerTurn } fro
 // Text from someone else, marked in the prompt (outside-text.js, the owner Nov 29).
 import { wrapOutside, outsideId, stableId, hasOutside, hasOutsideBesides, hitPreview, turnTrust } from './outside-text.js';
 import { timerTurn } from './timer-ask.js';
+import { mediaTurn } from './media-ask.js';
 import { stakesOf, stakesPrompt } from './stakes.js';
 // The model's reply on a held turn: no made-up save (honestReply), no yes to what an email or page
 // tells an assistant to do (guardReply).
@@ -3836,6 +3837,19 @@ export async function* routeStream(text, context = {}) {
       insertRouterEvent(text, timer.intent, timer.response, context);
       yield { type: 'chunk', text: timer.response };
       yield { type: 'done', result: withProsody(timer) };
+      return;
+    }
+  }
+  // The music: down, up, pause, play, next, back (media-ask.js, board 1169). "Turn the music down a
+  // bit" got "Done. Muted." from the voice model, and a music action the phone would have searched.
+  if (!interpreting && !claudeQuiet && context.wearer !== false && context.voice_his !== false) {
+    const media = mediaTurn(text, context);
+    if (media) {
+      console.log(`[routeStream] music control: ${media.query || media.reason} -> ${media.response}`);
+      try { recordTiming({ turn: context.turn_id, device: context.device_id, stage: 'path', path: 'media' }); } catch {}
+      insertRouterEvent(text, media.intent, media.response, context);
+      yield { type: 'chunk', text: media.response };
+      yield { type: 'done', result: withProsody(media) };
       return;
     }
   }
