@@ -2,7 +2,7 @@
 // itself is not started here: these are the pure parts.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { notesFromPage, pick, pageLines, grams, sentences, looksLikeBotCheck, ENGINES, DEFAULT_ENGINE, engineFor, lookupStatus, searchQuery, isSystemAccount, pageSummary } from '../web-lookup.js';
+import { ownQuestion, notesFromPage, pick, pageLines, grams, sentences, looksLikeBotCheck, ENGINES, DEFAULT_ENGINE, engineFor, lookupStatus, searchQuery, isSystemAccount, pageSummary } from '../web-lookup.js';
 
 const PAGE = [
   'All', 'Images', 'News', 'Videos', 'Maps', 'Search Settings',
@@ -72,6 +72,18 @@ test('a blocked search site is skipped until its rest is over, and the status sa
   assert.equal(st.using, 'duckduckgo');
   assert.ok(st.engines.some((e) => e.id === 'duckduckgo' && e.blockedUntil === 0));
   assert.ok(st.dayLimit > 100);
+});
+
+test('a follow-up that is a whole question is searched alone (task 1167)', () => {
+  assert.equal(ownQuestion('what about why do we yawn'), 'why do we yawn');
+  assert.equal(ownQuestion('And why do we sneeze?'), 'why do we sneeze?');
+  assert.equal(ownQuestion('so how does the heart work'), 'how does the heart work');
+  assert.equal(ownQuestion('how about cats'), '', 'names a thing, not a question');
+  assert.equal(ownQuestion('how far is it'), '', 'points back');
+  assert.equal(ownQuestion('what about that one'), '');
+  assert.equal(ownQuestion('and in Osaka?'), '');
+  assert.equal(searchQuery('what about why do we yawn', ['User: why do we sneeze', 'PAN: To clear your nose.']), 'why do we yawn');
+  assert.equal(searchQuery('and in Osaka?', ['User: how much is a metro ticket in Tokyo']), 'how much is a metro ticket in Tokyo and in Osaka?', 'a short follow-up still gets the line before');
 });
 
 test('what goes into the search box', () => {

@@ -67,7 +67,7 @@ export function tierLabel(id) {
 
 // The paths answered by code on the hub, no model (router.js notePath): the clock, the project
 // list from the notes, the navigation fast path, where the last picture came from.
-export const CODE_PATHS = new Set(['clock', 'project_list', 'navigate', 'look_source', 'timer', 'safety', 'his_save']);
+export const CODE_PATHS = new Set(['clock', 'project_list', 'navigate', 'look_source', 'timer', 'safety', 'his_save', 'lookup_source']);
 export const NO_MODEL = 'No model: worked out by code';
 const NO_MODEL_LABEL = 'Hub: no model, worked out by code';
 

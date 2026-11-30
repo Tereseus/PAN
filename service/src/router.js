@@ -5,8 +5,9 @@ import { claude, askAIStream, getConfiguredModel, getModelForCaller } from './cl
 import { askAIWithFallback, askAIStreamWithFallback, readChain } from './llm-fallback.js';
 import { buildToolBlocks, plainClockAnswer } from './tools.js';
 import { outLoud, keepFigures } from './sums.js';
-import { lookupNotes, searchQuery, DEFAULT_ENGINE, ENGINES } from './web-lookup.js';
+import { lookupNotes, searchQuery, ownQuestion, DEFAULT_ENGINE, ENGINES } from './web-lookup.js';
 import { classifyFast } from './sensitivity.js';
+import { noteLookup, lookupAnswer, titlesOnly, teasersOnly } from './lookup-source.js';
 import { wikiNotes } from './library/zim.js';
 import { peekSearch, peekDecline } from './search-again.js';
 import { readerMayAnswer } from './reader-alone.js';
@@ -3698,6 +3699,18 @@ export async function* routeStream(text, context = {}) {
   // He asks where PAN's last picture came from ("did you use the front-facing camera or the
   // back camera?", "how did you know about MovieWriter?"): answered by code from the last look
   // in the conversation state (looks.js). The voice model denied both on 2026-11-08.
+  // "Did you look it up?" / "why didn't you look that one up?": what this talk's turns really looked
+  // up, by code (lookup-source.js, task 1166). The voice model made up a reason on Nov 30.
+  if (!interpreting) {
+    const said = lookupAnswer(text, { device: context.device_id, history: context.conversation_history });
+    if (said) {
+      console.log(`[routeStream] what was looked up: ${JSON.stringify(String(text).slice(0, 60))} -> ${said}`);
+      try { recordTiming({ turn: context.turn_id, device: context.device_id, stage: 'path', path: 'lookup_source' }); } catch {}
+      yield { type: 'chunk', text: said };
+      yield { type: 'done', result: withProsody({ intent: 'query', speech_act: 'answer', addressed: 0.95, response: said, importance: 0.5 }) };
+      return;
+    }
+  }
   if (!interpreting) {
     const org = context.org_id || 'org_personal';
     const said = sourceAnswer(text, { look: lastLook(org), history: context.conversation_history, screens: screenTitlesNow() });
@@ -4409,16 +4422,27 @@ answer an earlier question, and do not narrate what the context blocks mention.`
     } catch { return ''; }
   };
   // The notes go right above his line, after everything that stays the same from turn to turn.
-  const worldPromptHub = (gate, notes, again = false) => hubPrompt((askedFor ? 'ASKED' : notes ? (again ? 'LOOKED_SEARCH' : 'LOOKED') : 'WORLD') + (gate ? '_MAYBE' : ''), [worldHistory, nowLine(),
+  // Page titles only ("7 things you should know about yawning - Health News"): the hub model said
+  // "I'm not sure" to a settled fact 6 times in 6 (Nov 30, task 1167); with this line after the notes
+  // 0 in 6, and answers that only a headline held stayed right (10 of 10). Blurbs and questions only
+  // ("Learn why yawning spreads so easily ...", what the hub really got after the search fix):
+  // 6 in 6 "I'm not sure" even with that line, 0 in 4 with no notes, so they are left out
+  // (lookup-source.js teasersOnly).
+  const TITLES_HINT = 'These notes are only page titles, not answers: if they do not answer his question, answer it from what you know, plainly.';
+  const worldPromptHub = (gate, notesIn, again = false) => worldPromptHubWith(gate, notesIn && teasersOnly(notesIn.map(shortNote)) ? null : notesIn, again);
+  const worldPromptHubWith = (gate, notes, again = false) => hubPrompt((askedFor ? 'ASKED' : notes ? (again ? 'LOOKED_SEARCH' : 'LOOKED') : 'WORLD') + (gate ? '_MAYBE' : ''), [worldHistory, nowLine(),
     shelf.block,
     // Looked up text is someone else's words (outside-text.js): marked, with its rule line.
-    notes ? (notesFrom === 'wikipedia' ? 'Notes, from Wikipedia:\n' : 'Notes, looked up on the web just now:\n') + wrapOutside(notes.map((n) => '- ' + shortNote(n)).join('\n'), notesFrom === 'wikipedia' ? 'Wikipedia' : 'web page') : '',
+    notes ? (notesFrom === 'wikipedia' ? 'Notes, from Wikipedia:\n' : 'Notes, looked up on the web just now:\n') + wrapOutside(notes.map((n) => '- ' + shortNote(n)).join('\n'), notesFrom === 'wikipedia' ? 'Wikipedia' : 'web page')
+      + (titlesOnly(notes.map(shortNote)) ? '\n' + TITLES_HINT : '') : '',
     `${isDash ? 'User typed' : 'Mic heard'}: "${safeText}"`].filter(Boolean), hubSelf());
   // The lookup starts once per turn: at once while PAN is in the talk, else the moment the voice
   // model starts a spoken answer (a question on the TV is not searched for).
   let lookedUp = null;
   let notesFrom = '';
-  const searchWords = () => (followsWorld ? searchQuery(`${followUp.asked} ${text}`) : searchQuery(text, talkBefore(context, text)));
+  // A follow-up that is a whole question on its own ("what about why do we yawn") is searched alone (task 1167).
+  const joinAsked = followsWorld && !ownQuestion(text);
+  const searchWords = () => (joinAsked ? searchQuery(`${followUp.asked} ${text}`) : searchQuery(text, talkBefore(context, text)));
   const startLookup = () => {
     // A question about one of his own things (the shelf has its notes) is not searched on the web:
     // "what is Elipsis" would find the punctuation mark, not his project.
@@ -4427,12 +4451,16 @@ answer an earlier question, and do not narrate what the context blocks mention.`
     const web = webLookupOn(context.device_id);
     // An opinion ("what do you think happens next") is not searched: the web has nothing to add and
     // it cost 1.5 s (Nov 28). Unless it hangs on something that changes (prices, news, this year).
-    if (!lookedUp) lookedUp = worldHub && !askedFor && !shelf.named.length && !opinionOnly(followsWorld ? `${followUp.asked} ${text}` : text) && (wiki || web)
+    if (!lookedUp) lookedUp = worldHub && !askedFor && !shelf.named.length && !opinionOnly(joinAsked ? `${followUp.asked} ${text}` : text) && (wiki || web)
       ? (async () => {
         const q = searchWords();
-        const w = wiki ? await wikiNotes(followsWorld ? `${followUp.asked} ${text}` : text).catch(() => null) : null;
-        if (w) { notesFrom = 'wikipedia'; return w; }
-        return web ? lookupNotes(q, { engine: webLookupEngine(), deadlineMs: WEB_LOOKUP_MS, talk: String(context.device_id || '') }).catch(() => null) : null;
+        const w = wiki ? await wikiNotes(joinAsked ? `${followUp.asked} ${text}` : text).catch(() => null) : null;
+        // What this turn looked up is kept per device, so "did you look it up" is answered from it (lookup-source.js).
+        if (w) { notesFrom = 'wikipedia'; noteLookup(context.device_id, text, w, { from: 'wikipedia' }); return w; }
+        if (!web) return null;
+        const r = await lookupNotes(q, { engine: webLookupEngine(), deadlineMs: WEB_LOOKUP_MS, talk: String(context.device_id || '') }).catch(() => null);
+        noteLookup(context.device_id, text, r);
+        return r;
       })()
       : Promise.resolve(null);
     return lookedUp;
@@ -4496,6 +4524,7 @@ answer an earlier question, and do not narrate what the context blocks mention.`
       const t1 = Date.now();
       const web = await lookupNotes(searchWords(), { engine: webLookupEngine(), deadlineMs: WEB_LOOKUP_MS, talk: String(context.device_id || '') }).catch(() => null);
       console.log(`[routeStream] Wikipedia did not hold it, so the web: ${web ? web.notes.length : 0} lines in ${Date.now() - t1} ms`);
+      noteLookup(context.device_id, text, web);
       if (!web?.notes?.length) { yield* plainAsReply(said.stream, HUB_SENTENCES); return; }
       await said.close();
       notesFrom = '';
@@ -4506,6 +4535,7 @@ answer an earlier question, and do not narrate what the context blocks mention.`
     const more = await lookupNotes(first.query, { engine: webLookupEngine(), deadlineMs: WEB_LOOKUP_MS, talk: String(context.device_id || '') }).catch(() => null);
     console.log(`[routeStream] the hub model searched again for "${first.query}": ${more ? more.notes.length : 0} lines in ${Date.now() - t0} ms`);
     if (more?.notes?.length) notesFrom = '';
+    if (more?.notes?.length) noteLookup(context.device_id, text, more);
     yield* plainAsReply(askAIStreamWithFallback(worldPromptHub(gate, more?.notes?.length ? more.notes : notes), hubOpts), HUB_SENTENCES);
   }
   // Every other line handed up: the hub model when voice_hub_paths says so, else the cloud model.

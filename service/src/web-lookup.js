@@ -109,11 +109,31 @@ export function pick(question, lines, budget = NOTES_BUDGET) {
 }
 
 /**
+ * His follow-up when it is a whole question on its own once the lead-in is gone ("what about why
+ * do we yawn" -> "why do we yawn"), else ''. Searched as is, never glued to the question before:
+ * a follow-up glued to the question before it (made-up example: "Why do we sneeze? what about why
+ * do we yawn") went to DuckDuckGo whole and came back with four page titles and no answer, and the hub model said "I'm not entirely sure" about a settled fact (Nov 30,
+ * task 1167). A line that points back ("how far is it", "what about that one") is not on its own.
+ * English lead-ins only; any other language keeps the old road.
+ */
+const LEAD_IN = /^(?:(?:and|so|ok(?:ay)?|well|but|oh|then|now|also|right)[,.!]?\s+)*(?:(?:and\s+)?(?:what|how) about|what of)?[,.!]?\s*/i;
+const ASKS = /^(?:why|how|what|who|whom|whose|where|when|which|is|are|was|were|do|does|did|can|could|will|would|should|has|have)\b/i;
+const POINTS_BACK = /\b(?:it|its|that|this|these|those|there|they|them|their|he|she|him|her|his|hers|one|ones|same|else)\b/i;
+export function ownQuestion(text) {
+  const line = String(text || '').replace(/\s+/g, ' ').trim();
+  const rest = line.replace(LEAD_IN, '').trim();
+  if (!ASKS.test(rest) || POINTS_BACK.test(rest)) return '';
+  return rest.split(' ').length >= 3 ? rest : '';
+}
+
+/**
  * What to type into the search box. His line as he said it; a short follow up ("and in Osaka?")
  * gets his line before it in front, since on its own it names nothing to search for.
  * `recent` is the talk before this line, oldest first ("User: ..." / "PAN: ..." or bare lines).
  */
 export function searchQuery(text, recent = []) {
+  const own = ownQuestion(text);
+  if (own) return own.slice(0, 200);
   const line = String(text || '').replace(/\s+/g, ' ').trim();
   const words = line.split(' ').filter(Boolean).length;
   const cjk = /[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]/.test(line);
