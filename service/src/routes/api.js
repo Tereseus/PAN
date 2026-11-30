@@ -1,4 +1,5 @@
 import { ringing } from '../ringing.js';
+import { recentSwaps } from '../mask.js';
 import express, { Router } from 'express';
 import { insert, all, get, run, db, logEvent, anonymize, anonymizeEventData, allScoped, getScoped, runScoped, insertScoped } from '../db.js';
 import { logEventScoped } from '../events.js';
@@ -1108,6 +1109,12 @@ router.get('/people/messages', (req, res) => {
 // People with a ΠAN of their own that the caller has met (met-people.js). The phone scans the
 // other person's code, checks it, and tells its own hub; the hub hears from nobody else. Each
 // person's list is their own.
+// What the privacy mask swapped before prompts left for a cloud model (mask.js, board 1129):
+// the stand-in, the real value, the kind, which caller and model. Owner only: these are his names.
+router.get('/privacy/swaps', (req, res) => {
+  if (req.user?.person) return res.status(403).json({ ok: false, error: 'Only whoever set up this ΠAN sees what was swapped.' });
+  res.json({ ok: true, swaps: recentSwaps(Math.min(300, Number(req.query.limit) || 100)) });
+});
 router.get('/people/met', (req, res) => {
   res.json({ ok: true, met: metFor(callerId(req)) });
 });

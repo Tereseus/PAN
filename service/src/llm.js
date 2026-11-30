@@ -11,6 +11,8 @@ import { tmpdir as osTmpdir } from 'os';
 import { readdirSync, statSync } from 'fs';
 import { GoogleGenerativeAI } from '@google/generative-ai';
 import { anonymizeForAI } from './anonymize.js';
+import { maskNames, unmaskStream, unmaskNames } from './mask.js';
+import { tierOf } from './turn-parts.js';
 // Text from someone else (outside-text.js) gets its rule line in every prompt that holds it.
 import { withOutsideRule } from './outside-text.js';
 import { getSecret } from './secrets.js';
@@ -655,7 +657,7 @@ async function _resolveModelLive(provider, modelId) {
 // #986 batch 2: accept an external `signal` (AbortSignal) so callers (router /chat/stream,
 // /cancel endpoint) can abort the in-flight fetch mid-stream. The internal
 // timeout controller still fires, and either abort source short-circuits the fetch.
-export async function* askAIStream(rawPrompt, { model, timeout = 20000, maxTokens = 300, caller = 'unknown', _skipAnonymize = false, source, device_id, signal: externalSignal = null, readerOpts, temperature = null, keepAlive = null } = {}) {
+async function* askAIStreamRaw(rawPrompt, { model, timeout = 20000, maxTokens = 300, caller = 'unknown', _skipAnonymize = false, source, device_id, signal: externalSignal = null, readerOpts, temperature = null, keepAlive = null } = {}) {
   const prompt = withOutsideRule(_skipAnonymize ? rawPrompt : anonymizeForAI(rawPrompt));
   if (!model) model = getModelForCaller(caller);
   const startedAt = Date.now(); // #471: t0 for ai_usage.latency_ms
@@ -818,9 +820,39 @@ async function callOpenAICompat(prompt, messages, config, maxTokens, signal) {
   return { text: data.choices?.[0]?.message?.content || '', usage: { input_tokens: data.usage?.prompt_tokens || 0, output_tokens: data.usage?.completion_tokens || 0 } };
 }
 
+// --- His people and towns never leave as said (mask.js, board 1129) ---
+// A prompt for a model off his machines (tierOf: cloud) has his people and towns swapped for
+// stand-ins ("Person A", "Town B"), and the reply gets them back, piece by piece when streamed.
+// If masking cannot run the prompt is not sent: the error goes to the caller, and a fallback chain
+// moves on to its next model. Setting cloud_mask_names = 'off' turns it off; the hub's own models
+// are never masked. _skipAnonymize (the older pattern scrub, which the voice paths skip) does not
+// turn this off: the project-notes answers to Claude set it. Only _noMask does.
+function maskOn() {
+  try { return String(get("SELECT value FROM settings WHERE key = 'cloud_mask_names'")?.value || 'on').replace(/^"|"$/g, '') !== 'off'; } catch { return true; }
+}
+function maskFor(rawPrompt, model, caller) {
+  try { return maskNames(rawPrompt, { caller, model }); }
+  catch (e) { throw new Error(`privacy mask could not run, prompt not sent to ${model}: ${e.message}`); }
+}
+export async function* askAIStream(rawPrompt, opts = {}) {
+  const model = opts.model || getModelForCaller(opts.caller || 'unknown');
+  if (opts._noMask || tierOf(model) !== 'cloud' || !maskOn()) { yield* askAIStreamRaw(rawPrompt, { ...opts, model }); return; }
+  const m = maskFor(rawPrompt, model, opts.caller || 'unknown');
+  if (!m.swapped) { yield* askAIStreamRaw(rawPrompt, { ...opts, model }); return; }
+  yield* unmaskStream(askAIStreamRaw(m.text, { ...opts, model }));
+}
+export async function askAI(rawPrompt, opts = {}) {
+  const model = opts.model || getModelForCaller(opts.caller || 'unknown');
+  if (opts._noMask || tierOf(model) !== 'cloud' || !maskOn()) return askAIRaw(rawPrompt, { ...opts, model });
+  const m = maskFor(rawPrompt, model, opts.caller || 'unknown');
+  if (!m.swapped) return askAIRaw(rawPrompt, { ...opts, model });
+  const out = await askAIRaw(m.text, { ...opts, model });
+  return typeof out === 'string' ? unmaskNames(out) : out;
+}
+
 // --- Main Interface ---
 
-export async function askAI(rawPrompt, { model, timeout = 15000, maxTokens = 300, caller = 'unknown', _skipAnonymize = false, source, device_id, keepAlive } = {}) {
+async function askAIRaw(rawPrompt, { model, timeout = 15000, maxTokens = 300, caller = 'unknown', _skipAnonymize = false, source, device_id, keepAlive } = {}) {
   const prompt = withOutsideRule(_skipAnonymize ? rawPrompt : anonymizeForAI(rawPrompt));
   if (!model) model = getModelForCaller(caller);
   const startedAt = Date.now(); // #471: t0 for ai_usage.latency_ms
