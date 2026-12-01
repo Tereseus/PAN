@@ -467,10 +467,15 @@ const HUB_FIXED = 'You are PAN, his voice assistant and a friend in the room. Re
 // talk), and a reminder to answer questions about itself from the self line made it say "I'm
 // running on NVIDIA Parakeet" to a line about solar panels. The manner is the model's, not the
 // prompt's. What did work at the end: telling it who "me" is when he asks to be asked something.
+const HUB_TEACH_HINT = 'One step only, then end with a short check such as "Got it?" or "Tell me when that is done."';
 const HUB_ASKED_HINT = 'In his line "me" is him. If he wants a question, ask him one about his day, his work or something from the conversation above.';
 const HUB_HINTS = {
   ASKED: HUB_ASKED_HINT,
   ASKED_MAYBE: HUB_ASKED_HINT,
+  // With the TEACH rule alone the hub model gave real steps (73 of 80 on the teaching bench) but checked
+  // he was following on 1 lesson of 20 (Dec 1). The check, last thing it reads:
+  TEACH: HUB_TEACH_HINT,
+  TEACH_MAYBE: HUB_TEACH_HINT,
   // "Tell him what he asked: 'You asked ...'" made the bigger model say his own line back to every
   // line that points back ("I told you already" -> "You asked how ...", Nov 28).
   ABOUT_TALK: 'In the conversation above the "User" lines are his and the "PAN" lines are yours. Answer what he means from them: what was asked or said, the things you talked about, what you said yourself, or the way he told you to answer. Never just say his line back to him.',
@@ -560,6 +565,21 @@ export async function* noRepeat(make, recent) {
     }
   }
   if (buf) yield buf;
+}
+
+// A lesson's step ends with a check that he is following (board 1124). The hub model gives real steps
+// but writes one sentence and stops: told to end with a check, it did on 1 lesson of 20 (teaching
+// bench, Dec 1). So the check is added after a step that does not already ask something; not after
+// a quiet reply, a JSON reply, or one that says the lesson is over.
+export async function* withTeachCheck(stream, line) {
+  let all = '';
+  for await (const c of stream) { all += typeof c === 'string' ? c : ''; yield c; }
+  const t = all.trim();
+  if (!t || /^[{[`]/.test(t) || /\?\W*$/.test(t)) return;
+  if (/\b(?:you'?re (?:done|finished)|you are (?:done|finished)|that'?s it|all done|you did it|well done|finished)\b/i.test(t)) return;
+  // It already checked, without a question mark ("Tell me when that is done.").
+  if (/\b(?:tell me when|let me know when|say when|got it|ready for the next)\b/i.test(t)) return;
+  yield /\?\s*$/.test(String(line || '')) ? ' Got it?' : " Tell me when that's done.";
 }
 
 async function* plainAsReply(stream, maxSentences = 0) {
@@ -4557,7 +4577,9 @@ answer an earlier question, and do not narrate what the context blocks mention.`
     const web = webLookupOn(context.device_id);
     // An opinion ("what do you think happens next") is not searched: the web has nothing to add and
     // it cost 1.5 s (Nov 28). Unless it hangs on something that changes (prices, news, this year).
-    if (!lookedUp) lookedUp = worldHub && !askedFor && !shelf.named.length && !opinionOnly(joinAsked ? `${followUp.asked} ${text}` : text) && (wiki || web)
+    // A lesson's own lines ("Eggs are whisked.") are not searched: a search on one brought back a song
+    // title (teaching bench, Dec 1). A real question inside the lesson ("What's a fret?") still is.
+    if (!lookedUp) lookedUp = worldHub && !askedFor && !(teaching && !asksTheWorld(text)) && !shelf.named.length && !opinionOnly(joinAsked ? `${followUp.asked} ${text}` : text) && (wiki || web)
       ? (async () => {
         const q = searchWords();
         const w = wiki ? await wikiNotes(joinAsked ? `${followUp.asked} ${text}` : text).catch(() => null) : null;
@@ -4616,12 +4638,14 @@ answer an earlier question, and do not narrate what the context blocks mention.`
       }
     }
     const hubOpts = { ...streamOpts, chain: [worldHub, ...cloudFirst()].slice(0, 3), firstTokenMs: WORLD_LOCAL_MS, temperature: HUB_TEMPERATURE };
+    // A lesson's step ends with a check he is following (withTeachCheck, board 1124).
+    const hubStream = (prompt) => teaching ? withTeachCheck(askAIStreamWithFallback(prompt, hubOpts), text) : askAIStreamWithFallback(prompt, hubOpts);
     const notes = found ? found.notes : null;
     // Wikipedia notes are a snapshot: for something that changes the model may still search the web.
     const mayLookAgain = lookAgainOn(context.device_id) || (notesFrom === 'wikipedia' && webLookupOn(context.device_id));
-    if (!notes || askedFor || !mayLookAgain) { yield* plainAsReply(askAIStreamWithFallback(worldPromptHub(gate, notes), hubOpts), HUB_SENTENCES); return; }
+    if (!notes || askedFor || !mayLookAgain) { yield* plainAsReply(hubStream(worldPromptHub(gate, notes)), HUB_SENTENCES); return; }
     // The notes may miss it: the model may ask for one more search in its own words, once.
-    const first = await peekSearch(askAIStreamWithFallback(worldPromptHub(gate, notes, true), hubOpts));
+    const first = await peekSearch(hubStream(worldPromptHub(gate, notes, true)));
     if (!first.query) {
       // Wikipedia is a snapshot. When the model answers its notes with "I don't know", it has said it
       // does not know: look on the web with the turn's own search words and ask once more.
@@ -4634,7 +4658,7 @@ answer an earlier question, and do not narrate what the context blocks mention.`
       if (!web?.notes?.length) { yield* plainAsReply(said.stream, HUB_SENTENCES); return; }
       await said.close();
       notesFrom = '';
-      yield* plainAsReply(askAIStreamWithFallback(worldPromptHub(gate, web.notes), hubOpts), HUB_SENTENCES);
+      yield* plainAsReply(hubStream(worldPromptHub(gate, web.notes)), HUB_SENTENCES);
       return;
     }
     const t0 = Date.now();
@@ -4642,7 +4666,7 @@ answer an earlier question, and do not narrate what the context blocks mention.`
     console.log(`[routeStream] the hub model searched again for "${first.query}": ${more ? more.notes.length : 0} lines in ${Date.now() - t0} ms`);
     if (more?.notes?.length) notesFrom = '';
     if (more?.notes?.length) noteLookup(context.device_id, text, more);
-    yield* plainAsReply(askAIStreamWithFallback(worldPromptHub(gate, more?.notes?.length ? more.notes : notes), hubOpts), HUB_SENTENCES);
+    yield* plainAsReply(hubStream(worldPromptHub(gate, more?.notes?.length ? more.notes : notes)), HUB_SENTENCES);
   }
   // Every other line handed up: the hub model when voice_hub_paths says so, else the cloud model.
   // voice_hub_paths_model: another hub model for these lines (same values as voice_world_model). They are
