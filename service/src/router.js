@@ -340,6 +340,45 @@ function webLookupEngine() {
     return ENGINES[v] ? v : DEFAULT_ENGINE;
   } catch { return DEFAULT_ENGINE; }
 }
+
+// LOOKED UP WHILE HE FINISHES (board 1193, last step). The hub hears a streamed line when the phone
+// first hears silence (audio-stream.js), and the phone then waits about 1 to 1.4 s to be sure he is
+// done before it sends the turn. A world question's lookup took about 1.3 s after the turn arrived
+// (his turns, Dec 1). lookupEarly starts the same lookup in that gap: only for a line to ΠAN (a talk
+// is going on, or the line names it) that asks about the world, not an opinion or a lesson. The turn
+// takes it (takeEarly) only when its own search words are the same; anything else is looked up as before.
+const EARLY_MS = 30_000;
+const _early = new Map();   // line, lower case -> { at, q, promise }
+export function lookupEarly(text, device) {
+  const t = String(text || '').trim();
+  if (t.split(/\s+/).length < 3) return null;
+  if (!(panSpokeWithin(TALK_MS) || callsPanInLine(t))) return null;
+  if (!asksTheWorld(t) || opinionOnly(t) || asksToBeTaught(t)) return null;
+  const wiki = wikiLookupOn(device), web = webLookupOn(device);
+  if (!wiki && !web) return null;
+  const key = t.toLowerCase();
+  const now = Date.now();
+  for (const [k, e] of _early) if (now - e.at > EARLY_MS) _early.delete(k);
+  if (_early.has(key)) return _early.get(key).promise;
+  const q = searchQuery(t);
+  const promise = (async () => {
+    const w = wiki ? await wikiNotes(t).catch(() => null) : null;
+    if (w) return { from: 'wikipedia', notes: w };
+    if (!web) return null;
+    const r = await lookupNotes(q, { engine: webLookupEngine(), deadlineMs: WEB_LOOKUP_MS, talk: String(device || '') }).catch(() => null);
+    return r ? { from: 'web', notes: r } : null;
+  })();
+  _early.set(key, { at: now, q, promise });
+  console.log(`[routeStream] looking up early, while he finishes: ${JSON.stringify(q.slice(0, 60))}`);
+  return promise;
+}
+function takeEarly(text, q) {
+  const key = String(text || '').trim().toLowerCase();
+  const e = _early.get(key);
+  if (!e) return null;
+  _early.delete(key);
+  return Date.now() - e.at <= EARLY_MS && e.q === q ? e.promise : null;
+}
 // With the lookup on, the keyword tools for headlines and Wikipedia leave a question about the
 // world to it ("who won the World Cup this year" got headlines and "I don't know", Nov 20).
 function toolSkips(deviceId, text) {
@@ -4582,6 +4621,15 @@ answer an earlier question, and do not narrate what the context blocks mention.`
     if (!lookedUp) lookedUp = worldHub && !askedFor && !(teaching && !asksTheWorld(text)) && !shelf.named.length && !opinionOnly(joinAsked ? `${followUp.asked} ${text}` : text) && (wiki || web)
       ? (async () => {
         const q = searchWords();
+        // Started while he finished his line (lookupEarly): the same search, already under way or done.
+        const early = joinAsked ? null : takeEarly(text, q);
+        if (early) {
+          const e = await early;
+          console.log(`[routeStream] the early lookup ${e ? `had ${e.from} notes` : 'found nothing'}`);
+          if (e?.from === 'wikipedia') { notesFrom = 'wikipedia'; noteLookup(context.device_id, text, e.notes, { from: 'wikipedia' }); return e.notes; }
+          if (e) { noteLookup(context.device_id, text, e.notes); return e.notes; }
+          return null;
+        }
         const w = wiki ? await wikiNotes(joinAsked ? `${followUp.asked} ${text}` : text).catch(() => null) : null;
         // What this turn looked up is kept per device, so "did you look it up" is answered from it (lookup-source.js).
         if (w) { notesFrom = 'wikipedia'; noteLookup(context.device_id, text, w, { from: 'wikipedia' }); return w; }

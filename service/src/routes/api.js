@@ -213,6 +213,8 @@ const turnStreams = audioStreams({
     const t0 = Date.now();
     const text = await transcribePcm16(pcm.toString('base64'));
     console.log(`[audio-stream] ${s.device} ${s.id}: heard ${Math.round(pcm.length / 32)} ms of sound in ${Date.now() - t0} ms`);
+    // A world question is looked up while the phone waits to be sure he is done (router.js lookupEarly).
+    if (text && lookupEarlyFn) { try { lookupEarlyFn(text, s.device); } catch {} }
     return text;
   },
   // Interpreting hears the line with another model (hub-asr.js transcribeAnyLanguage): the turn does that.
@@ -223,9 +225,10 @@ setInterval(() => turnStreams.sweep(), 15_000).unref?.();
 // router.js is imported lazily in this file (see /query/stream): here on the first piece of sound.
 // Until it has loaded, early hearing runs.
 let interpretingFn = null;
+let lookupEarlyFn = null;
 let interpretingLoad = null;
 function interpretingNow(device) {
-  if (!interpretingFn && !interpretingLoad) interpretingLoad = import('../router.js').then((m) => { interpretingFn = m.interpretingFor; }).catch(() => {});
+  if (!interpretingFn && !interpretingLoad) interpretingLoad = import('../router.js').then((m) => { interpretingFn = m.interpretingFor; lookupEarlyFn = m.lookupEarly; }).catch(() => {});
   try { return !!interpretingFn?.(device); } catch { return false; }
 }
 function registerStream(streamId, controller) {
