@@ -78,7 +78,8 @@ test('told to mute', () => {
     'Pan, mute yourself. The car is somehow not connecting, the whole head unit keeps saying it is not connected and the internet is slow.',
     'And I told you to mute yourself.', 'Pan, I told you to mute yourself.', 'I already told you to be quiet.',
     "That's it. Han, mute yourself. Uh version two and likely not almost certain, okay. The parts are standard and two small capacitors have to be tuned to the coil.",
-    'That is here. Pan, mute yourself. Where is your hardware?']) {
+    'That is here. Pan, mute yourself. Where is your hardware?',
+    'pay and meet yourself', 'just a few dollars hand shut up hand beat meet yourself', 'Pan, meet yourself.']) {
     eq(asksToMute(line), true, line);
   }
 });
@@ -88,7 +89,8 @@ test('not told to mute', () => {
     'How do I mute a tab in Firefox?', 'I had to be quiet in there.', '',
     'Mute yourself. Then tell me the time and the weather and what is on the calendar today, and read me my messages.',
     'Pan, what time is it. Mute yourself when the movie starts.', 'She said I told you to mute yourself in the meeting yesterday.',
-    'Han Solo was the pilot. He told the crew to be quiet. Then the ship jumped to light speed and everyone cheered.']) {
+    'Han Solo was the pilot. He told the crew to be quiet. Then the ship jumped to light speed and everyone cheered.',
+    'Go meet yourself.', 'You should meet yourself halfway.', 'I want you to meet yourself in ten years.']) {
     eq(asksToMute(line), false, line);
   }
 });

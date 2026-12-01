@@ -25,6 +25,11 @@ const AGAIN = new RegExp(
   + /i (?:already\s+)?(?:told|asked) you to (?:mute(?:\s+your\s?self)?|be quiet|shut up|stop listening|go quiet)(?:\s+(?:already|now))?/.source
   + `(?:,?\\s+${NAME})?$`, 'i');
 const NAMED_FIRST = new RegExp(`^(?:(?:hey|ok|okay)\\s+)?${NAME}\\b`, 'i');
+// The car's ear on Dec 1: "Pan, mute yourself" came in as "pay and meet yourself" and, after other
+// words, "hand beat meet yourself". A short line that ENDS with a name-like word, at most one more
+// word, then "mute/meet yourself" is the ask (board 1182). "Meet yourself" alone never is.
+const HEARD_NAME = /(?:pan|pam|pann|han|hand|pay|pen|ben)/.source;
+const TAIL = new RegExp(`\\b${HEARD_NAME},?\\s+(?:\\w+\\s+)?(?:mute|meet)\\s+your\\s?self$`, 'i');
 
 export function asksToMute(text) {
   const sentences = String(text || '').replace(/’/g, "'").split(/[.!?]+/).map((s) => s.trim()).filter(Boolean);
@@ -38,5 +43,5 @@ export function asksToMute(text) {
   if (sentences.length > 4) return false;
   if (String(text).trim().split(/\s+/).length > 16) return false;
   const last = sentences[sentences.length - 1];
-  return COMMAND.test(last) || AGAIN.test(last);
+  return COMMAND.test(last) || AGAIN.test(last) || TAIL.test(last);
 }

@@ -43,7 +43,7 @@ import { recentThoughts } from './intuition/mind.js';
 import { loadModes, saveMode, dropMode } from './intuition/world.js';
 import { hisTimeZone, utcOffsetHours } from './intuition/time.js';
 import { buildBrief, briefMode } from './intuition/brief.js';
-import { notePhoneGps, placeLine, daylightLine, weatherLine } from './intuition/place.js';
+import { notePhoneGps, placeLine, daylightLine, weatherLine, lastPlace } from './intuition/place.js';
 import { followUpOf, followUpLine, historyLines } from './intuition/conversation.js';
 import { shelfForTurn, notesNamedIn } from './intuition/shelf.js';
 import { pauseForTalk } from './memory/things.js';
@@ -279,7 +279,7 @@ export function warmStudent(history, context = {}) {
   if (!studentChain(model, backup)[0]?.startsWith('reader:')) return;
   // The turn's prompt opens with the situation line (studentPrompt, routeStream). Without it here
   // the read never matched the turn whenever a line existed, which is nearly always (2026-11-12).
-  const situation = situationOnEveryTurn() ? situationFor(context) : '';
+  const situation = situationOnEveryTurn() ? stickySituation(situationFor(context), context) : '';
   _warmSituation = { org: context.org_id || 'org_personal', line: situation, at: Date.now(), brief: briefApplies(context) };
   const block = [situation, voiceHistoryBlock(history).trim()].filter(Boolean).join('\n\n');
   warmReader(block, `${block ? '\n\n' : ''}${nowLine()}\n\nMic heard: "`);
@@ -646,6 +646,46 @@ function aboutHimFor(text, situationLine) {
 // What warmStudent put at the top of the read ahead (routeStream reuses it for 2 min).
 let _warmSituation = null;
 const WARM_SITUATION_MS = 2 * 60_000;
+// The situation line opens the voice reader's prompt, so a line that changes between turns sends
+// the whole read back to the start: in the car on Dec 1 every reader turn read 240 to 530 tokens
+// with 4 reused (1 to 2 s before the first word, board 1178). The place's street, "(37 min ago)",
+// the weather and the topic all move from line to line. So a line is kept for STICKY_SITUATION_MS
+// while the town stays the same; asking where he is or what he is doing gets a fresh one.
+const STICKY_SITUATION_MS = 3 * 60_000;
+let _stickySituation = null;
+export function townOf(line) {
+  const m = /his phone (?:is|was) at ([^;(]+)/.exec(String(line || ''));
+  if (!m) return '';
+  const parts = m[1].split(',').map((p) => p.replace(/\d/g, '').replace(/\s+/g, ' ').trim().toLowerCase()).filter(Boolean);
+  return (parts.length > 1 ? parts.slice(1) : parts).join(', ');
+}
+export function stickySituation(fresh, context = {}, { now = Date.now(), renew = false } = {}) {
+  // A bench turn is a scene of its own (its place, its screens): never kept, never reused.
+  if (/-bench$/.test(String(context.device_id || ''))) return fresh;
+  const org = context.org_id || 'org_personal';
+  const brief = briefApplies(context);
+  const s = _stickySituation;
+  if (!renew && fresh && s && s.org === org && s.brief === brief && now - s.at < STICKY_SITUATION_MS && townOf(s.line) === townOf(fresh)) return s.line;
+  _stickySituation = fresh ? { org, brief, line: fresh, at: now } : null;
+  return fresh;
+}
+export function _resetStickySituation() { _stickySituation = null; }
+const ASKS_SITUATION = /\b(?:where am i|what am i (?:doing|working on|up to|looking at)|what(?:'s| is) on my (?:screen|desktop|computer|laptop)|can you see what i)\b/i;
+
+// His own turn with no fix of its own (the car unit has no GPS): the weather and air tools take his
+// phone's last real fix from the last 3 h, said as such. Never a guess from the hub's address (see
+// weather.js), and never on a person's turn (personTurn passes its own sensors). Board 1180: in the
+// car on Dec 1 "temperature on Wednesday" got "I can't tell you without your GPS".
+const LAST_FIX_MS = 3 * 60 * 60_000;
+export function withLastFix(sensors, deviceId = '') {
+  if (typeof sensors?.phone?.gps?.lat === 'number' || /-bench$/.test(String(deviceId || ''))) return sensors;
+  const p = lastPlace(LAST_FIX_MS);
+  if (!p || typeof p.lat !== 'number' || typeof p.lng !== 'number') return sensors;
+  const mins = Math.max(1, Math.round(p.age_ms / 60_000));
+  const address = `${p.address || 'his last place'}; his phone's last fix, ${mins} min ago`;
+  return { ...(sensors || {}), phone: { ...(sensors?.phone || {}), gps: { lat: p.lat, lng: p.lng, address } } };
+}
+
 function warmedSituation(context = {}) {
   const w = _warmSituation;
   if (!w || w.org !== (context.org_id || 'org_personal') || Date.now() - w.at > WARM_SITUATION_MS || !!w.brief !== briefApplies(context)) return null;
@@ -4034,7 +4074,7 @@ export async function* routeStream(text, context = {}) {
   const [studentModel, studentBackup] = studentModels();
   let weatherBlock = '';
   let liveData = false;   // a block holds data that changes (weather, prices, news, a clock)
-  if (!interpreting) try { ({ text: weatherBlock, live: liveData } = await buildToolBlocks(text, sensors, { detail: true, liveOnly: !!studentModel, recent: talkBefore(context, text), skip: toolSkips(context.device_id, text) })); } catch {}
+  if (!interpreting) try { ({ text: weatherBlock, live: liveData } = await buildToolBlocks(text, withLastFix(sensors, context.device_id), { detail: true, liveOnly: !!studentModel, recent: talkBefore(context, text), skip: toolSkips(context.device_id, text) })); } catch {}
   mark('tool_blocks');
   // selfBlock is 1030 chars describing which model is running, what is
   // local, what leaves the house. It is the right answer to "how do you
@@ -4299,7 +4339,8 @@ answer an earlier question, and do not narrate what the context blocks mention.`
   // The line the read ahead used, when it is fresh: the prompt opens with it, so one changed word
   // (a GPS fix with the turn, a minute on the camera's age, a new topic after his words) made the
   // reader start over, about 3 s on every turn on Nov 14. The turn's fix is still recorded.
-  const situationLine = warmedSituation(context) ?? situationFor(context);
+  const asksSituation = ASKS_SITUATION.test(String(text || ''));
+  const situationLine = (asksSituation ? null : warmedSituation(context)) ?? stickySituation(situationFor(context), context, { renew: asksSituation });
   // Given it on every turn (hub bench, 2026-11-03), Syrinx used it well when asked ("You're in
   // Firefox, working on a map creation project" against "I don't have a record") but called
   // "How's it going?" room talk. So until a retrain includes the line: only when he asks about

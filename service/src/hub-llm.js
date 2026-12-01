@@ -13,6 +13,7 @@
 import { get } from './db.js';
 import { noteReads, readsFromTimings } from './voice-timing.js';
 import { keepVoiceSlot } from './slot-keep.js';
+import { turnOf } from './bench-context.js';
 
 export const HUB_LLM_PORT = 7788;
 // The background jobs' server on the same model (steward.js, board 1174).
@@ -48,8 +49,24 @@ export function hubLlmUsable(model, slot = VOICE_SLOT) {
 }
 export function markHubLlmDown(slot = VOICE_SLOT) { _downUntil.set(portFor(slot), Date.now() + 60_000); }
 
+// Background work waits while he talks (board 1179): in the car on Dec 1 a live turn's read fell to
+// 25 tokens a second (13.2 s, an 18 s turn) while other work read on the same eight cores. A call
+// made inside a turn (turnOf) is part of that turn and never waits, so a turn cannot wait on itself.
+const QUIET_AFTER_TURN_MS = 3000;
+const MAX_BACKGROUND_WAIT_MS = 120_000;
+export function voiceBusy(now = Date.now()) {
+  return (globalThis.__panTurnsRunning || 0) > 0 || now - (globalThis.__panTurnEndedAt || 0) < QUIET_AFTER_TURN_MS;
+}
+export async function waitForQuietVoice(signal, { pollMs = 250, maxMs = MAX_BACKGROUND_WAIT_MS } = {}) {
+  if (turnOf()) return 0;
+  const start = Date.now();
+  while (voiceBusy() && Date.now() - start < maxMs && !signal?.aborted) await new Promise((r) => setTimeout(r, pollMs));
+  return Date.now() - start;
+}
+
 /** Streams the reply's text. Throws before the first piece when the server cannot answer. */
 export async function* callHubLlmStream(prompt, maxTokens, signal, usageOut = null, temperature = null, slot = VOICE_SLOT) {
+  if (slot === BACKGROUND_SLOT) await waitForQuietVoice(signal);
   let resp;
   try {
     resp = await fetch(`http://127.0.0.1:${portFor(slot)}/v1/chat/completions`, {

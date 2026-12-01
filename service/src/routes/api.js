@@ -15,6 +15,7 @@ import { promisify } from 'util';
 import { transcribePcm16, transcribeAnyLanguage, warmHubAsr } from '../hub-asr.js';
 import { pauseForTalk, listThings, getThing, writeThingNow } from '../memory/things.js';
 import { benchContext } from '../bench-context.js';
+import { turnBegan, turnEnded } from '../turn-watch.js';
 import { recordTiming, turnTimings, startSteps, step, stepsSoFar, endSteps, speechGaps } from '../voice-timing.js';
 import { keepTurnAudio } from '../turn-audio.js';
 import { turnParts, answeredBy } from '../turn-parts.js';
@@ -2796,13 +2797,14 @@ router.post('/query/stream', async (req, res) => {
     // writer that checks isBench() keeps nothing, with his real device and talk for the answer.
     // Turns running now: background model work (talk-threads.js naming) waits for none.
     globalThis.__panTurnsRunning = (globalThis.__panTurnsRunning || 0) + 1;
+    turnBegan(turnId, realId, !!bench);   // model calls that overlap it get written down (turn-watch.js)
     try {
       // The turn id rides along so a model call deep inside can log its reads (board 1171).
       const turnTag = { turn: turnId, device: realId };
       if (bench) await benchContext.run({ bench: true, ...turnTag }, runTurn);
       else if (forget) await benchContext.run({ bench: true, forget: true, ...turnTag }, runTurn);
       else await benchContext.run(turnTag, runTurn);
-    } finally { globalThis.__panTurnsRunning = Math.max(0, (globalThis.__panTurnsRunning || 1) - 1); }
+    } finally { globalThis.__panTurnsRunning = Math.max(0, (globalThis.__panTurnsRunning || 1) - 1); globalThis.__panTurnEndedAt = Date.now(); turnEnded(turnId); }
   } catch (err) {
     // An abort is not a failure: it means a newer utterance superseded this
     // turn. Saying "Something went wrong" there would speak an error at the

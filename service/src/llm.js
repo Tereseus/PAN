@@ -19,6 +19,7 @@ import { getSecret } from './secrets.js';
 import { runCli } from './cli-models.js';
 import { hubLlmUsable, callHubLlmStream, hubLlmModel, VOICE_SLOT, BACKGROUND_SLOT } from './hub-llm.js';
 import { noteReads } from './voice-timing.js';
+import { noteModelCall } from './turn-watch.js';
 
 const ANTHROPIC_URL = 'https://api.anthropic.com/v1/messages';
 
@@ -1255,6 +1256,8 @@ export function logUsage(caller, model, usage, promptPreview, opts = {}) {
     let latencyMs = null;
     if (typeof opts.latency_ms === 'number' && opts.latency_ms >= 0) latencyMs = Math.round(opts.latency_ms);
     else if (typeof opts.started_at === 'number') latencyMs = Math.max(0, Date.now() - opts.started_at);
+    // A call that ran while he was talking is written into that turn's rows (turn-watch.js, board 1179).
+    noteModelCall({ caller, model, started_at: opts.started_at, input_tokens: inputTokens, output_tokens: outputTokens });
     insert(
       `INSERT INTO ai_usage (caller, model, input_tokens, output_tokens, cost_cents, prompt_preview, source, device_id, latency_ms)
        VALUES (:caller, :model, :input, :output, :cost, :preview, :source, :device_id, :latency)`,
