@@ -467,6 +467,16 @@ class SherpaStreamingStt @Inject constructor(
         return t.second
     }
 
+    // The same turn's sound as it went up while he talked (network/TurnStream.kt), keyed the same way.
+    @Volatile private var lastTurnStream: Pair<String, dev.pan.app.network.TurnStream.Ticket>? = null
+
+    override fun takeTurnStream(text: String): dev.pan.app.network.TurnStream.Ticket? {
+        val t = lastTurnStream ?: return null
+        if (t.first != text) return null
+        lastTurnStream = null
+        return t.second
+    }
+
     // Text of the last turn that went out still sounding unfinished (INCOMPLETE_MAX_WAIT_MS ran out).
     @Volatile private var lastUnfinished: String? = null
 
@@ -900,7 +910,12 @@ class SherpaStreamingStt @Inject constructor(
             var turnLen = 0
             var turnClipped = false    // the start of this turn fell off the buffer
             var earFor = -1L           // the pause the interpreter's ear last started on
-            fun feed(w: FloatArray) {
+            fun feed(w: FloatArray, vad: Boolean = false) {
+                // The same window goes up to the hub as he talks (network/TurnStream.kt), the first
+                // one of a turn opening its stream. Not while interpreting: that line is heard on
+                // the hub by another model, from the sound sent with the turn.
+                if (interpreting || ear != null) dev.pan.app.network.TurnStream.spoil()
+                else dev.pan.app.network.TurnStream.feed(w, vad, turnStart = turnLen == 0)
                 st.acceptWaveform(w, SAMPLE_RATE)
                 val over = turnLen + w.size - UTT_AUDIO_MAX
                 if (over > 0) {
@@ -1216,7 +1231,7 @@ class SherpaStreamingStt @Inject constructor(
                         for (w in preroll.toList().takeLast(prerollFeed)) if (w !== frame) feed(w)
                     }
 
-                    feed(frame)
+                    feed(frame, isSpeech)
                     if (isSpeech) heardAt = now
                     while (rec.isReady(st)) rec.decode(st)
 
@@ -1295,6 +1310,9 @@ class SherpaStreamingStt @Inject constructor(
                         (if (model != null) waited >= EOT_VAD_SILENCE_MS else endpoint)
 
                     if (candidate) {
+                        // The line has likely ended: the hub starts hearing what came up so far
+                        // (network/TurnStream.kt). Once per pause; talking on sends the rest.
+                        dev.pan.app.network.TurnStream.tail()
                         // Ask the model about THIS pause, once.
                         if (model != null && judgedFor != heardAt && judge == null) {
                             val snap = turnAudio.copyOfRange(maxOf(0, turnLen - TURN_AUDIO_MAX), turnLen)
@@ -1434,6 +1452,11 @@ class SherpaStreamingStt @Inject constructor(
                                     backWords = -1
                                 }
                                 val pcm = if (turnClipped || backed) null else toPcm16(turnAudio, turnLen)
+                                // What already went up of this sound (network/TurnStream.kt). Only a
+                                // turn sent with its sound uses it; any other is dropped at the hub.
+                                val streamed = if (pcm != null) dev.pan.app.network.TurnStream.commit()
+                                    else { dev.pan.app.network.TurnStream.abandon(); null }
+                                var streamUsed = false
                                 val heardBy = listener?.onCommit(turnAudio.copyOf(turnLen), heardAt, text) == true
                                 stopAt = heardAt
                                 turnLen = 0
@@ -1447,6 +1470,7 @@ class SherpaStreamingStt @Inject constructor(
                                     log("no words from the ear for ${pcm.size * 1000 / SAMPLE_RATE} ms of sound: the hub will listen")
                                     VoiceEvents.emit("final_unheard", "ms" to pcm.size * 1000 / SAMPLE_RATE)
                                     lastTurn = UNHEARD to pcm
+                                    lastTurnStream = streamed?.let { streamUsed = true; UNHEARD to it }
                                     lastUnfinished = null
                                     lastHeardBeforePan = if (heardAt < ttsBeganAt) UNHEARD else null
                                     withContext(Dispatchers.Main) { callback?.invoke(UNHEARD, true) }
@@ -1465,12 +1489,14 @@ class SherpaStreamingStt @Inject constructor(
                                         // capitals, so compare against the lowercased text or
                                         // no turn is ever sent - which is what 0.4.43 did.)
                                         lastTurn = if (pcm != null && clean == text.lowercase().trim()) clean to pcm else null
+                                        lastTurnStream = if (lastTurn != null && streamed != null) { streamUsed = true; clean to streamed } else null
                                         // A number read out to the end is a whole line, not a word search.
                                         lastUnfinished = if (complete || reading) null else clean
                                         lastHeardBeforePan = if (heardAt < ttsBeganAt) clean else null
                                         withContext(Dispatchers.Main) { callback?.invoke(clean, true) }
                                     }
                                 }
+                                if (streamed != null && !streamUsed) dev.pan.app.network.TurnStream.drop(streamed)
                                 // Only now: a waiting reply must not start between the commit and
                                 // onSpeech getting these words, or they are dropped as tts_speaking.
                                 speechSinceCommit = false
@@ -1511,6 +1537,8 @@ class SherpaStreamingStt @Inject constructor(
                     runCatching { wordsCheck?.join() }
                 }
                 runCatching { turnModel?.close() }
+                // A turn that was still being said goes nowhere: the hub drops its sound.
+                runCatching { dev.pan.app.network.TurnStream.abandon() }
                 runCatching { recorder.stop() }
                 runCatching { recorder.release() }
                 MusicDetector.get(context).stopRaw()

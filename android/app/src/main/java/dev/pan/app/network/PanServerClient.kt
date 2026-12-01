@@ -23,7 +23,14 @@ class PanServerClient @Inject constructor(
 ) {
     companion object {
         private const val TAG = "PanServer"
+        // How long a turn waits for the last pieces of its streamed sound to be answered before it
+        // goes. They usually are already (the last one went at the pause); the hub waits for any
+        // still on their way.
+        private const val STREAM_ACK_WAIT_MS = 250L
     }
+
+    // The turn's sound goes up while he talks over this same client (TurnStream.kt).
+    init { TurnStream.client = okHttpClient }
 
     private val _isConnected = MutableStateFlow(false)
     val isConnected: StateFlow<Boolean> = _isConnected
@@ -391,17 +398,6 @@ class PanServerClient @Inject constructor(
     }
 
     /** His turn is coming: the hub reads this history now, and the turn only reads his words. */
-    /** G.711 mu-law: one byte for a 16-bit sample. */
-    private fun ulaw(sample: Int): Byte {
-        val sign = if (sample < 0) 0x80 else 0
-        var x = minOf(kotlin.math.abs(sample), 32635) + 0x84
-        var exp = 7
-        var mask = 0x4000
-        while ((x and mask) == 0 && exp > 0) { exp--; mask = mask shr 1 }
-        val man = (x shr (exp + 3)) and 0x0f
-        return ((sign or (exp shl 4) or man).inv() and 0xff).toByte()
-    }
-
     fun warm(conversationHistory: String, bench: Boolean) {
         val body = JSONObject().apply {
             if (bench) put("bench", true)
@@ -436,6 +432,7 @@ class PanServerClient @Inject constructor(
         sensorJson: String? = null,
         canCamera: Boolean = false,
         audio: ShortArray? = null,
+        audioStream: TurnStream.Ticket? = null,
         bench: Boolean = false,
         unfinished: Boolean = false,
         tentative: Boolean = false,
@@ -455,7 +452,12 @@ class PanServerClient @Inject constructor(
         onChunk: (String) -> Unit
     ): QueryResponse? = withContext(Dispatchers.IO) {
         try {
-            val body = JSONObject().apply {
+            // The sound already went up while he talked (TurnStream.kt): the turn names it. Not for a
+            // bench turn, and not when a piece of it failed: then the sound goes with the turn.
+            var streamed = audioStream != null && !bench && audio != null && audio.isNotEmpty() &&
+                audioStream.allUp(STREAM_ACK_WAIT_MS)
+            if (audioStream != null && !streamed) TurnStream.drop(audioStream)
+            fun body(streamed: Boolean) = JSONObject().apply {
                 put("text", text)
                 // The device's ear wrote no words for this sound: the hub listens (stt/SttEngine.kt UNHEARD).
                 if (text == dev.pan.app.stt.UNHEARD) put("words_unheard", true)
@@ -491,28 +493,42 @@ class PanServerClient @Inject constructor(
                 // lines the same both ways (the two that differed were Spanish and Japanese, garbled both ways).
                 // The silence before he starts, after he stops and inside long pauses stays on the phone
                 // (util/TrimSilence.kt, Dec 1: 39% of the sound sent was silence).
-                if (audio != null && audio.isNotEmpty()) {
+                // Streamed (board 1193): the hub has the sound already and usually heard it already.
+                if (streamed && audioStream != null) {
+                    put("audio_stream_id", audioStream.id)
+                    put("audio_stream_chunks", audioStream.chunks)
+                } else if (audio != null && audio.isNotEmpty()) {
                     val sound = dev.pan.app.util.TrimSilence.trim(audio)
-                    val u = ByteArray(sound.size) { i -> ulaw(sound[i].toInt()) }
-                    put("audio_ulaw", android.util.Base64.encodeToString(u, android.util.Base64.NO_WRAP))
+                    put("audio_ulaw", android.util.Base64.encodeToString(dev.pan.app.util.Ulaw.encode(sound), android.util.Base64.NO_WRAP))
                 }
             }.toString().toRequestBody("application/json".toMediaType())
 
             // Build against default URL — the OkHttp interceptor will rewrite to Tailscale if active
-            val request = Request.Builder()
+            fun request(body: okhttp3.RequestBody) = Request.Builder()
                 .url("${Constants.PLACEHOLDER_BASE_URL}/api/v1/query/stream")
                 .post(body)
                 .addHeader("Accept", "text/event-stream")
                 .build()
 
-            val call = okHttpClient.newCall(request)
+            var sent = body(streamed)
+            var call = okHttpClient.newCall(request(sent))
             onCall?.invoke(call)
             // The hub starts its answer the moment the whole request is in (it sends the stream's
             // headers before doing anything else), so this is how long the turn took to go up and
             // the first byte to come back: the part of the wait that is the network, not the hub.
             val sentAt = android.os.SystemClock.elapsedRealtime()
-            val response = call.execute()
-            onSent?.invoke(body.contentLength(), android.os.SystemClock.elapsedRealtime() - sentAt)
+            var response = call.execute()
+            // The hub does not have the whole stream (a restart, a lost piece): send the sound now.
+            if (streamed && response.code == 409) {
+                response.close()
+                Log.w(TAG, "Hub does not have the streamed sound: sending it with the turn")
+                streamed = false
+                sent = body(false)
+                call = okHttpClient.newCall(request(sent))
+                onCall?.invoke(call)
+                response = call.execute()
+            }
+            onSent?.invoke(sent.contentLength(), android.os.SystemClock.elapsedRealtime() - sentAt)
             if (!response.isSuccessful) {
                 Log.e(TAG, "Stream request failed: ${response.code}")
                 return@withContext null

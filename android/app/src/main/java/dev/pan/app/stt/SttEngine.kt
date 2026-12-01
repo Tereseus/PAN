@@ -47,6 +47,12 @@ interface SttEngine {
     fun takeTurnAudio(text: String): ShortArray? = null
 
     /**
+     * The same turn's sound as it already went up to the hub while he talked (network/TurnStream.kt),
+     * or null when it did not. Hands it over once, with takeTurnAudio, which stays the fallback.
+     */
+    fun takeTurnStream(text: String): dev.pan.app.network.TurnStream.Ticket? = null
+
+    /**
      * True if the turn whose final text was [text] went out because he stopped mid-sentence and
      * the wait for the rest ran out, not because it sounded finished. The hub uses it to tell a
      * word search ("that movie with the dreams inside dreams, the...") from a question.

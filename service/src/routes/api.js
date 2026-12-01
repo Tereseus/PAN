@@ -19,6 +19,7 @@ import { turnBegan, turnEnded } from '../turn-watch.js';
 import { checkTurn } from '../turn-check.js';
 import { recordTiming, turnTimings, startSteps, step, stepsSoFar, endSteps, speechGaps } from '../voice-timing.js';
 import { keepTurnAudio } from '../turn-audio.js';
+import { audioStreams, ulawToPcm16 } from '../audio-stream.js';
 import { turnParts, answeredBy } from '../turn-parts.js';
 import { buildDiagnostics } from '../diagnostics.js';
 import { setPhoneTimeZone } from '../intuition/time.js';
@@ -203,6 +204,30 @@ const streamControllers = new Map(); // stream_id → { controller, expiresAt }
 const newestTurnSentAt = new Map();
 const STREAM_TTL_MS = 60_000;
 const turnSlotsLive = turnSlots(streamControllers, newestTurnSentAt, { ttlMs: STREAM_TTL_MS, log: (m) => console.log(`[/query/stream] ${m}`) });
+// The turn's sound as it comes up while he talks (audio-stream.js, board 1193). The hub hears the
+// line when the phone says it has likely ended, so /query/stream finds the words ready.
+const turnStreams = audioStreams({
+  transcribe: async (pcm, s) => {
+    // A note written in the background stops first, as for a turn (memory/things.js).
+    try { pauseForTalk(); } catch {}
+    const t0 = Date.now();
+    const text = await transcribePcm16(pcm.toString('base64'));
+    console.log(`[audio-stream] ${s.device} ${s.id}: heard ${Math.round(pcm.length / 32)} ms of sound in ${Date.now() - t0} ms`);
+    return text;
+  },
+  // Interpreting hears the line with another model (hub-asr.js transcribeAnyLanguage): the turn does that.
+  shouldTranscribe: (device) => !interpretingNow(device),
+  log: (m) => console.log(`[audio-stream] ${m}`),
+});
+setInterval(() => turnStreams.sweep(), 15_000).unref?.();
+// router.js is imported lazily in this file (see /query/stream): here on the first piece of sound.
+// Until it has loaded, early hearing runs.
+let interpretingFn = null;
+let interpretingLoad = null;
+function interpretingNow(device) {
+  if (!interpretingFn && !interpretingLoad) interpretingLoad = import('../router.js').then((m) => { interpretingFn = m.interpretingFor; }).catch(() => {});
+  try { return !!interpretingFn?.(device); } catch { return false; }
+}
 function registerStream(streamId, controller) {
   streamControllers.set(streamId, { controller, expiresAt: Date.now() + STREAM_TTL_MS });
 }
@@ -2263,19 +2288,50 @@ router.delete('/voice/profile', async (req, res) => {
   try { const v = await import('../voice-id.js'); v.resetProfile(req.query.device || null); res.json(v.profileState(req.query.device || null)); } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
+// One piece of a turn's sound while he talks (app 0.5.81+, audio-stream.js, board 1193).
+// Body: { id, seq, ulaw (G.711 mu-law, base64, 16 kHz), tail?, drop? }. The device is the one this
+// request comes from (X-Device-Id), never a field in the body. The owner's devices only: a person's
+// device gets 403 and sends its sound with the turn as before.
+router.post('/voice/audio-chunk', (req, res) => {
+  if (req.user?.person) return res.status(403).json({ ok: false, error: 'owner_only' });
+  const device = req.headers['x-device-id'] || req.headers['x-device-name'] || null;
+  if (!device) return res.status(400).json({ ok: false, error: 'no_device' });
+  const { id, seq, ulaw, tail, drop } = req.body || {};
+  if (drop) return res.json({ ok: true, dropped: turnStreams.drop(device, String(id || '')) });
+  let pcm;
+  try { pcm = ulawToPcm16(Buffer.from(String(ulaw || ''), 'base64')); }
+  catch { return res.status(400).json({ ok: false, error: 'bad_sound' }); }
+  // He is talking: background model jobs wait (see /voice/last-turn).
+  globalThis.__panLastVoiceAt = Date.now();
+  const r = turnStreams.addChunk({ device, id: String(id || ''), seq: Number(seq), pcm, tail: tail === true });
+  res.status(r.ok ? 200 : (r.error === 'too_big' ? 413 : 400)).json(r);
+});
+
 router.post('/query/stream', async (req, res) => {
+  // App 0.5.81+: the turn's sound already came up while he talked (/voice/audio-chunk). The turn
+  // names the stream and its number of pieces; the hub usually heard the line already. A stream the
+  // hub does not have whole (a restart, a lost piece) gets 409 before anything else, and the phone
+  // sends the turn again with audio_ulaw.
+  let streamHear = null;
+  let streamEarly = false;
+  if (req.body.audio_stream_id && !req.body.audio && !req.body.audio_ulaw) {
+    const device = req.user?.person || req.body.bench ? null : (req.headers['x-device-id'] || req.headers['x-device-name'] || null);
+    const got = device
+      ? await turnStreams.take({ device, id: String(req.body.audio_stream_id), count: Number(req.body.audio_stream_chunks), waitMs: 1500 })
+      : { error: 'not_allowed' };
+    if (got.error) {
+      console.log(`[/query/stream] streamed sound ${String(req.body.audio_stream_id).slice(0, 64)} not whole (${got.error}): the phone sends it with the turn`);
+      return res.status(409).json({ error: 'audio_stream_incomplete', reason: got.error, resend: 'audio_ulaw' });
+    }
+    req.body.audio = got.pcm.toString('base64');
+    streamHear = got.hear;
+    streamEarly = got.early;
+  }
   // App 0.4.106+: the turn's audio as G.711 mu-law (half the bytes of PCM16; on his 4G hotspot the
   // upload was most of the wait, Nov 14). Back to PCM16 here, so everything after is unchanged.
   if (req.body.audio_ulaw && !req.body.audio) {
-    try {
-      const u = Buffer.from(String(req.body.audio_ulaw), 'base64');
-      const pcm = Buffer.alloc(u.length * 2);
-      for (let i = 0; i < u.length; i++) {
-        const v = ~u[i] & 0xff, exp = (v >> 4) & 7, x = ((((v & 0x0f) << 3) + 0x84) << exp) - 0x84;
-        pcm.writeInt16LE(v & 0x80 ? -x : x, i * 2);
-      }
-      req.body.audio = pcm.toString('base64');
-    } catch (e) { console.warn('[/query/stream] mu-law audio unreadable:', e.message); }
+    try { req.body.audio = ulawToPcm16(Buffer.from(String(req.body.audio_ulaw), 'base64')).toString('base64'); }
+    catch (e) { console.warn('[/query/stream] mu-law audio unreadable:', e.message); }
   }
   const { text: phoneText, context, intent_hint, sensors, can_camera, audio, bench } = req.body;
   if (!phoneText) return res.status(400).json({ error: 'missing text' });
@@ -2470,14 +2526,15 @@ router.post('/query/stream', async (req, res) => {
     const any = interp ? await transcribeAnyLanguage(audio, interp.code) : null;
     heardLang = any?.lang || null;
     if (any && !interp.code) learnInterpretingLanguage(key, any.lang, any.text);
-    const better = any && (any.lang !== 'en' || any.model === 'sensevoice') ? any.text : await transcribePcm16(audio);
+    // Streamed sound: the one hearing the hub started when the phone said the line had ended.
+    const better = any && (any.lang !== 'en' || any.model === 'sensevoice') ? any.text : await (streamHear ? streamHear() : transcribePcm16(audio));
     if (any) console.log(`[hub-asr] interpreting ${interp.code || '?'}: ${any.model} heard ${any.lang || '(no tag)'} ${JSON.stringify(any.text.slice(0, 60))}`);
     if (better) {
-      console.log(`[hub-asr] ${Date.now() - t0}ms phone=${JSON.stringify(String(phoneText).slice(0, 80))} hub=${JSON.stringify(better.slice(0, 80))}`);
+      console.log(`[hub-asr] ${Date.now() - t0}ms${streamHear ? (streamEarly ? ' (streamed, heard early)' : ' (streamed)') : ''} phone=${JSON.stringify(String(phoneText).slice(0, 80))} hub=${JSON.stringify(better.slice(0, 80))}`);
       text = better;
       send({ type: 'heard', text });
     }
-    recordTiming({ turn: turnId, device: realId, bench: !!bench || undefined, stage: 'asr', ms: Date.now() - t0 });
+    recordTiming({ turn: turnId, device: realId, bench: !!bench || undefined, stage: 'asr', ms: Date.now() - t0, streamed: streamHear ? (streamEarly ? 'early' : 'late') : undefined });
     step(turnId, 'hub_hears_again');
     // Every real turn's sound is kept for good, for his own bench and training (turn-audio.js,
     // the owner Nov 28). Never a bench, Don't remember, another person's device or the test device.

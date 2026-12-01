@@ -1913,6 +1913,9 @@ class PanForegroundService : Service() {
         lastAction.value = text
         // Taken here, keyed by this exact text, so it rides with THIS turn's query.
         var turnAudio = sttEngine.takeTurnAudio(text)
+        // The same sound as it already went up while he talked (network/TurnStream.kt): the turn
+        // names it and does not send it again. turnAudio stays the fallback.
+        var turnStream = sttEngine.takeTurnStream(text)
         // He stopped mid-sentence and the wait for the rest ran out. Read before a carry_on
         // merge: what matters is how the LAST piece ended.
         val unfinished = sttEngine.turnUnfinished(text)
@@ -2030,6 +2033,9 @@ class PanForegroundService : Service() {
             lower = text.lowercase().trim()
             val a = turnAudio
             turnAudio = if (prev.audio != null && a != null && prev.audio.size + a.size <= CARRY_AUDIO_MAX) prev.audio + a else null
+            // Two lines joined: their sound goes up together with the turn, as before.
+            turnStream?.let { dev.pan.app.network.TurnStream.drop(it) }
+            turnStream = null
             // Its line is the last one: nothing was said back to it.
             if (conversationHistory.lastOrNull()?.first == "User") conversationHistory.removeAt(conversationHistory.size - 1)
             VoiceEvents.emit("carry_on", "text" to text, "audio" to (turnAudio != null))
@@ -2503,6 +2509,7 @@ class PanForegroundService : Service() {
                     sensorJson = sensorJson,
                     canCamera = sensorContext.cameraEnabled,
                     audio = turnAudio,
+                    audioStream = turnStream,
                     bench = TestAudio.active,
                     unfinished = unfinished,
                     tentative = tentative,
