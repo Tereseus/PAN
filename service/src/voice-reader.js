@@ -5,6 +5,7 @@
 // Hub CPU, Syrinx r10, 2026-11-05: 0.98 s -> 0.2 s on a short conversation, 1.9 s -> 0.47 s on a
 // long one with read ahead alone. Model names: "reader:<ollama model>". See docs/FEATURES.md.
 import { noteReads, readsFromTimings } from './voice-timing.js';
+import { keepVoiceSlot } from './slot-keep.js';
 
 export const READER_PORT = 7786;
 const BASE = `http://127.0.0.1:${READER_PORT}`;
@@ -108,6 +109,7 @@ async function* completion(prompt, maxTokens, signal, usageOut, copy) {
         usageOut.output_tokens += obj.timings?.predicted_n || 0;
       }
       if (obj.stop && obj.timings) noteReads({ server: 'reader', part: 'reply', ...readsFromTimings(obj.timings) });
+      if (obj.stop) keepVoiceSlot(READER_PORT, 'reader').catch(() => {});
     }
   } } finally { reader.cancel().catch(() => {}); }
 }

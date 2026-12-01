@@ -690,7 +690,7 @@ async function* askAIStreamRaw(rawPrompt, { model, timeout = 20000, maxTokens = 
       for await (const chunk of callGeminiStream(prompt, model, maxTokens, controller.signal, streamUsage)) {
         yield chunk;
       }
-    } else if (model.startsWith('ollama:') && hubLlmUsable(model.slice('ollama:'.length))) {
+    } else if (model.startsWith('ollama:') && hubLlmUsable(model.slice('ollama:'.length), caller === 'router' ? VOICE_SLOT : BACKGROUND_SLOT)) {
       // A voice turn for the hub's bigger model: ΠAN's own server, which keeps the prompt start
       // (hub-llm.js). Ollama read the whole prompt again every turn, about 3 s. Before its first
       // piece a failure goes to Ollama, so the turn still gets its answer.
@@ -936,7 +936,7 @@ async function askAIRaw(rawPrompt, { model, timeout = 15000, maxTokens = 300, ca
       const ollamaUrl   = pickHealthyOllama(((perModelOllama && perModelOllama.url) || getOllamaUrl() || 'http://localhost:11434').replace(/\/$/, ''));
       // The hub model on ΠAN's own server (hub-llm.js), in the background slot: one copy of the model
       // in memory, not a second one pinned in Ollama. A failure before any text goes to Ollama.
-      if (hubLlmUsable(ollamaModel)) {
+      if (hubLlmUsable(ollamaModel, caller === 'router' ? VOICE_SLOT : BACKGROUND_SLOT)) {
         const hubUsage = { input_tokens: 0, output_tokens: 0 };
         let text = '', any = false;
         try {

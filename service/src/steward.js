@@ -16,7 +16,8 @@
 
 import { get, all, run, insert, getOllamaUrl, getConfiguredOllamaUrl } from './db.js';
 import { READER_PORT } from './voice-reader.js';
-import { HUB_LLM_PORT, hubLlmModel } from './hub-llm.js';
+import { HUB_LLM_PORT, HUB_BG_PORT, hubLlmModel } from './hub-llm.js';
+import { slotDir, slotFile, serverProps, restoreSlot } from './slot-keep.js';
 import { PHOTO_READER_PORT, modelFiles, photoReaderArgs } from './photo-reader.js';
 import { PROFILE } from './profiles.js';
 import { sendToClient } from './client-manager.js';
@@ -161,6 +162,33 @@ const READER_EXE = ON_WINDOWS
   ? join(dirname(PAN_LOCAL), 'Programs', 'Ollama', 'lib', 'ollama', 'llama-server.exe')
   : ([join(PAN_LOCAL, 'ollama', 'lib', 'ollama', 'llama-server'), '/usr/local/lib/ollama/llama-server', '/usr/lib/ollama/llama-server']
       .find((f) => existsSync(f)) || join(PAN_LOCAL, 'ollama', 'lib', 'ollama', 'llama-server'));
+// Which llama-server runs the voice reader and the hub model (board 1174). Setting
+// model_server_exe = the path of another llama-server (llama.cpp's own build); unset, or a path
+// that is not there, keeps the copy Ollama ships. Why: on the hub (Nov 30) Ollama's copy read a
+// question's new text at 141 to 153 tokens a second with 2,200 in the cache, and llama.cpp b12284
+// read the same at 353 to 396 (a cold 500 tokens: 200 against 556); writing the same, 20 a second.
+// Read at each launch, so a new path takes effect when the running server is ended.
+function modelServerExe() {
+  try {
+    const raw = String(get("SELECT value FROM settings WHERE key = 'model_server_exe'")?.value || '').trim();
+    let v = raw;
+    try { const j = JSON.parse(raw); if (typeof j === 'string') v = j; } catch {}
+    v = v.trim();
+    // Only a llama-server: a setting must not be a way to start any program on the hub.
+    if (v && /(^|[\\/])llama-server(\.exe)?$/i.test(v) && existsSync(v)) return v;
+  } catch {}
+  return READER_EXE;
+}
+// After a launch: wait for the server to answer, then put back its saved voice slot (slot-keep.js,
+// board 1173), so the first turn does not read the whole fixed block cold.
+async function restoreWhenUp(port, name) {
+  const until = Date.now() + 180_000;
+  while (Date.now() < until) {
+    try { if (JSON.parse(await readerHealth(port) || '{}').status === 'ok') break; } catch {}
+    await new Promise((r) => setTimeout(r, 3000));
+  }
+  try { const p = await serverProps(port); if (p.model) await restoreSlot(port, slotFile(name, p.model, p.build)); } catch {}
+}
 function pickReaderModel() {
   for (const key of ['voice_student_model', 'voice_student_backup']) {
     try {
@@ -239,13 +267,14 @@ function startVoiceReader() {
       if (!file || !existsSync(file)) throw new Error(`no model file for ${READER_MODEL}`);
       // 8 threads: one per core. --prio 1 is AboveNormal, what Ollama gives its own runners.
       await endReadersOnPort(READER_PORT);
-      spawn(READER_EXE, ['--model', file, '--port', String(READER_PORT), '--host', '127.0.0.1', '-c', '4096', '-t', '8', '-ngl', '0', '-np', '1',
-        '--swa-full', '-cms', '8', '--cache-ram', '256', '--prio', '1', '--no-webui', '-lv', '2'], {
+      spawn(modelServerExe(), ['--model', file, '--port', String(READER_PORT), '--host', '127.0.0.1', '-c', '4096', '-t', '8', '-ngl', '0', '-np', '1',
+        '--swa-full', '-cms', '8', '--cache-ram', '256', '--prio', '1', '--no-webui', '-lv', '2', '--slot-save-path', slotDir()], {
         detached: true,
         stdio: ['ignore', log, log],
         windowsHide: true,
       }).unref();
-      console.log(`[Steward] Launched the voice reader (${READER_MODEL})`);
+      console.log(`[Steward] Launched the voice reader (${READER_MODEL}) with ${modelServerExe()}`);
+      restoreWhenUp(READER_PORT, 'reader');
     } catch (err) {
       console.error('[Steward] Failed to launch the voice reader:', err.message);
     }
@@ -265,43 +294,58 @@ function startVoiceReader() {
 // its whole prompt again every turn (about 3 s, Nov 28). Setting hub_model_server = "on". Detached,
 // reused when already running, one launch a minute. The model file is the one Ollama holds, so the
 // two share it on disk and in the page cache.
-let _hubLlmLaunchedAt = 0;
-function startHubLlm() {
+// Two servers on the same model file, one slot each (Nov 30, board 1174): :7788 for his voice turns
+// (8 threads, AboveNormal, its slot saved to disk, slot-keep.js) and :7789 for the background jobs
+// on the same model (4 threads, Normal). Until then one server had two slots, and on the hub a
+// server with two slots read every prompt about 2.7 times slower than one with one slot, even with
+// the other slot idle: 131 against 344 to 353 tokens a second (2,200 cached, 172 new), a cold 500
+// tokens 179 against 509 (llama.cpp b12284 and Ollama's copy alike). Both map the same file, so the
+// weights are in memory once (a second server cost no measurable free memory).
+const HUB_SERVERS = {
+  voice: { port: HUB_LLM_PORT, log: 'hub-llm.log', label: 'hub model server',
+    args: ['-c', '6144', '-t', '8', '-np', '1', '--prio', '1'], restore: true },
+  background: { port: HUB_BG_PORT, log: 'hub-llm-bg.log', label: 'hub background model server',
+    args: ['-c', '6144', '-t', '4', '-np', '1', '--prio', '0'], restore: false },
+};
+const _hubLaunchedAt = {};
+function startHubServer(kind) {
+  const srv = HUB_SERVERS[kind];
   const launch = async () => {
-    if (Date.now() - _hubLlmLaunchedAt < 60_000) return;
-    _hubLlmLaunchedAt = Date.now();
+    if (Date.now() - (_hubLaunchedAt[kind] || 0) < 60_000) return;
+    _hubLaunchedAt[kind] = Date.now();
     let log = 'ignore';
-    try { log = openSync(join(PAN_LOCAL, 'logs', 'hub-llm.log'), 'a'); } catch {}
+    try { log = openSync(join(PAN_LOCAL, 'logs', srv.log), 'a'); } catch {}
     try {
       const r = await fetch(`${getConfiguredOllamaUrl()}/api/show`, { method: 'POST', body: JSON.stringify({ model: HUB_LLM_MODEL }), signal: AbortSignal.timeout(5000) });
       const file = (await r.json()).modelfile?.match(/^FROM (.+)$/m)?.[1]?.trim();
       if (!file || !existsSync(file)) throw new Error(`no model file for ${HUB_LLM_MODEL}`);
-      // One slot, so the next turn finds the last one's prompt start; --swa-full keeps it for a
-      // model with sliding window attention (Gemma). --jinja: the model's own chat template.
-      await endReadersOnPort(HUB_LLM_PORT);
-      // Two slots of 6144 each: slot 0 his voice turns, slot 1 the background jobs on the same model
-      // (hub-llm.js), so the model is in memory once and a job never pushes out the voice prompt start.
-      spawn(READER_EXE, ['--model', file, '--port', String(HUB_LLM_PORT), '--host', '127.0.0.1', '-c', '12288', '-t', '8', '-ngl', '0', '-np', '2',
-        '--swa-full', '-cms', '8', '--cache-ram', '256', '--prio', '1', '--jinja', '--no-webui', '-lv', '2'], {
+      // --swa-full keeps the prompt start for a model with sliding window attention (Gemma).
+      // --jinja: the model's own chat template.
+      await endReadersOnPort(srv.port);
+      spawn(modelServerExe(), ['--model', file, '--port', String(srv.port), '--host', '127.0.0.1', ...srv.args, '-ngl', '0',
+        '--swa-full', '-cms', '8', '--cache-ram', '256', '--jinja', '--no-webui', '-lv', '2', ...(srv.restore ? ['--slot-save-path', slotDir()] : [])], {
         detached: true,
         stdio: ['ignore', log, log],
         windowsHide: true,
       }).unref();
-      console.log(`[Steward] Launched the hub model server (${HUB_LLM_MODEL})`);
+      console.log(`[Steward] Launched the ${srv.label} (${HUB_LLM_MODEL}) with ${modelServerExe()}`);
+      if (srv.restore) restoreWhenUp(srv.port, 'hub');
     } catch (err) {
-      console.error('[Steward] Failed to launch the hub model server:', err.message);
+      console.error(`[Steward] Failed to launch the ${srv.label}:`, err.message);
     }
   };
-  readerHealth(HUB_LLM_PORT).then((body) => {
+  readerHealth(srv.port).then((body) => {
     try {
       if (JSON.parse(body || '{}').status === 'ok') {
-        console.log(`[Steward] Hub model server already serving on :${HUB_LLM_PORT} — reusing`);
+        console.log(`[Steward] The ${srv.label} is already serving on :${srv.port} — reusing`);
         return;
       }
     } catch {}
     launch();
   }).catch(() => launch());
 }
+function startHubLlm() { startHubServer('voice'); }
+function startHubBgLlm() { startHubServer('background'); }
 
 // Like the voice reader: detached, reused when already running, one launch a minute.
 let _photoReaderLaunchedAt = 0;
@@ -989,6 +1033,25 @@ const services = [
     dependsOn: [],
     interval: null, // always-on
     startFn: startHubLlm,
+    stopFn: null,
+    _status: 'unknown',
+    _lastCheck: null,
+    _lastError: null,
+    _lastRun: null,
+  }, {
+    id: 'hub-model-bg-server',
+    name: 'Hub background model server',
+    technicalName: 'Hub Background Model Server',
+    description: 'The same hub model for background jobs, on its own server so his voice turns read at full speed',
+    modelTier: 'local',
+    modelMinSize: 'N/A',
+    modelCurrent: HUB_LLM_MODEL,
+    port: HUB_BG_PORT,
+    healthCheck: 'port',
+    bootOrder: 3,
+    dependsOn: [],
+    interval: null, // always-on
+    startFn: startHubBgLlm,
     stopFn: null,
     _status: 'unknown',
     _lastCheck: null,
@@ -1877,10 +1940,10 @@ async function reapOrphanOllamaRunners() {
   _ollamaReapLastRun = now;
   try {
     const ps = `$out = @()
-$listen = @(Get-NetTCPConnection -State Listen -LocalPort ${READER_PORT},${PHOTO_READER_PORT},${HUB_LLM_PORT} -ErrorAction SilentlyContinue | ForEach-Object { $_.OwningProcess })
+$listen = @(Get-NetTCPConnection -State Listen -LocalPort ${READER_PORT},${PHOTO_READER_PORT},${HUB_LLM_PORT},${HUB_BG_PORT} -ErrorAction SilentlyContinue | ForEach-Object { $_.OwningProcess })
 Get-CimInstance Win32_Process -Filter "Name='llama-server.exe' OR Name='ollama_llama_server.exe' OR (Name='ollama.exe' AND CommandLine LIKE '%runner%')" | ForEach-Object {
   $r = $_
-  if ($r.CommandLine -like '*--port ${READER_PORT} *' -or $r.CommandLine -like '*--port ${PHOTO_READER_PORT} *' -or $r.CommandLine -like '*--port ${HUB_LLM_PORT} *') {
+  if ($r.CommandLine -like '*--port ${READER_PORT} *' -or $r.CommandLine -like '*--port ${PHOTO_READER_PORT} *' -or $r.CommandLine -like '*--port ${HUB_LLM_PORT} *' -or $r.CommandLine -like '*--port ${HUB_BG_PORT} *') {
     # ΠAN's own server: kept while it holds its port; a copy that lost the port to a newer one is dead weight.
     if ($listen -contains $r.ProcessId -or $r.CreationDate -gt (Get-Date).AddMinutes(-10)) { return }
     $out += [pscustomobject]@{ pid = $r.ProcessId; ppid = $r.ParentProcessId; parent = 'PAN (lost its port)'; started = $r.CreationDate.ToString('yyyy-MM-dd HH:mm'); mb = [math]::Round($r.PageFileUsage / 1KB) }

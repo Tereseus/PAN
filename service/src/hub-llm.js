@@ -12,8 +12,11 @@
 // it). Off, or the server down, everything goes to Ollama as before.
 import { get } from './db.js';
 import { noteReads, readsFromTimings } from './voice-timing.js';
+import { keepVoiceSlot } from './slot-keep.js';
 
 export const HUB_LLM_PORT = 7788;
+// The background jobs' server on the same model (steward.js, board 1174).
+export const HUB_BG_PORT = 7789;
 
 let _cache = { at: 0, model: null };
 /** The Ollama model name the hub model server serves, or null when it is off. */
@@ -29,24 +32,27 @@ export function hubLlmModel() {
   return model;
 }
 
-// A server that refused a connection is not asked again for a minute: the turn goes to Ollama.
-let _downUntil = 0;
-export function hubLlmUsable(model) {
-  return !!model && hubLlmModel() === model && Date.now() > _downUntil;
-}
-export function markHubLlmDown() { _downUntil = Date.now() + 60_000; }
-
-/** Streams the reply's text. Throws before the first piece when the server cannot answer. */
-// Two slots (steward.js -np 2): slot 0 is his voice turns, slot 1 every other caller of the same model
-// (smart steward, consolidation, task reconcile...). Before Nov 30 those went to Ollama, which kept a
-// second copy of the model loaded for good next to this one while the hub was short of memory, and a
-// background prompt in slot 0 would push out the voice prompt start this server keeps.
+// His voice turns (VOICE_SLOT) go to :7788, every other caller of the same model (smart steward,
+// consolidation, task reconcile...) to :7789 (BACKGROUND_SLOT). Before Nov 30 those went to Ollama,
+// which kept a second copy of the model loaded for good while the hub was short of memory. On Nov 30
+// they shared one server with two slots, which read every voice prompt 2.7 times slower (steward.js).
 export const VOICE_SLOT = 0;
 export const BACKGROUND_SLOT = 1;
+const portFor = (slot) => (slot === BACKGROUND_SLOT ? HUB_BG_PORT : HUB_LLM_PORT);
+
+// A server that refused a connection is not asked again for a minute: the call goes to Ollama.
+// Each server on its own, so a background server that is down never sends a voice turn away.
+const _downUntil = new Map();
+export function hubLlmUsable(model, slot = VOICE_SLOT) {
+  return !!model && hubLlmModel() === model && Date.now() > (_downUntil.get(portFor(slot)) || 0);
+}
+export function markHubLlmDown(slot = VOICE_SLOT) { _downUntil.set(portFor(slot), Date.now() + 60_000); }
+
+/** Streams the reply's text. Throws before the first piece when the server cannot answer. */
 export async function* callHubLlmStream(prompt, maxTokens, signal, usageOut = null, temperature = null, slot = VOICE_SLOT) {
   let resp;
   try {
-    resp = await fetch(`http://127.0.0.1:${HUB_LLM_PORT}/v1/chat/completions`, {
+    resp = await fetch(`http://127.0.0.1:${portFor(slot)}/v1/chat/completions`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -54,7 +60,7 @@ export async function* callHubLlmStream(prompt, maxTokens, signal, usageOut = nu
         stream: true,
         max_tokens: maxTokens,
         cache_prompt: true,
-        id_slot: slot,
+        id_slot: 0,
         chat_template_kwargs: { enable_thinking: false },
         stream_options: { include_usage: true },
         ...(typeof temperature === 'number' ? { temperature } : {}),
@@ -62,10 +68,10 @@ export async function* callHubLlmStream(prompt, maxTokens, signal, usageOut = nu
       signal,
     });
   } catch (e) {
-    if (e?.name !== 'AbortError') markHubLlmDown();
+    if (e?.name !== 'AbortError') markHubLlmDown(slot);
     throw e;
   }
-  if (!resp.ok) { markHubLlmDown(); throw new Error(`hub model server ${resp.status}`); }
+  if (!resp.ok) { markHubLlmDown(slot); throw new Error(`hub model server ${resp.status}`); }
   const reader = resp.body.getReader();
   const dec = new TextDecoder();
   let buf = '';
@@ -95,5 +101,7 @@ export async function* callHubLlmStream(prompt, maxTokens, signal, usageOut = nu
     // Read fresh vs from the cache for this turn (board 1171). The server sends its timings with
     // the last chunk; a caller that stopped early gets none, and nothing is logged.
     if (timings) noteReads({ server: 'hub', slot, model: hubLlmModel(), ...readsFromTimings(timings) });
+    // A finished voice turn: keep its slot on disk now and then, for after a restart (board 1173).
+    if (timings && slot === VOICE_SLOT) keepVoiceSlot(HUB_LLM_PORT, 'hub').catch(() => {});
   }
 }
