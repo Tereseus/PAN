@@ -3799,6 +3799,8 @@ below are before / after on the same day.
   change it (Settings > Voice and sounds > Smart model). Connect OpenRouter and the plain "needs a
   smart model" line are not built yet; GUIDE-SOURCES lists them. Same step in the install plan.
 
+- **Don't remember ends after an hour by default (app 0.5.80, Dec 1, task 1067).** The switch Settings > Privacy > "End Don't remember after an hour" is now on unless turned off (`ListenMode.forgetHourLimit` defaults to true); the first line he says after the hour puts ΠAN back to Normal and it says so. The entry below is the Nov 26 state.
+
 - **Don't remember lasts until it is turned off (app 0.5.59, versionCode 188, Nov 26; task 1067).**
   The hour limit is now a switch, Settings > Privacy > "End Don't remember after an hour", off by
   default (`audio/ListenMode.kt forgetHourLimit`, `forgetRanOut` checks it). The mode shows on Home

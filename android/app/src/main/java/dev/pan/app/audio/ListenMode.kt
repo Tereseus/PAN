@@ -51,14 +51,14 @@ object ListenMode {
         releaseWords.value = split(p.getString("release_words", "") ?: "")
         rememberWords.value = split(p.getString("remember_words", "") ?: "")
         forgetSince = p.getLong("forget_since", 0L)
-        forgetHourLimit = p.getBoolean("forget_hour_limit", false)
+        forgetHourLimit = p.getBoolean("forget_hour_limit", true)
     }
 
     /**
-     * Settings > Privacy: Don't remember ends by itself after an hour. Off by default (owner,
-     * Nov 26): the mode shows on Home, so people know they are in it; before, it always ended.
+     * Settings > Privacy: Don't remember ends by itself after an hour. On by default (the owner,
+     * Dec 1, task 1067); it can be turned off there. Nov 26 to Dec 1 it was off by default.
      */
-    @Volatile var forgetHourLimit = false
+    @Volatile var forgetHourLimit = true
         private set
     fun setForgetHourLimit(ctx: Context, on: Boolean) {
         forgetHourLimit = on
