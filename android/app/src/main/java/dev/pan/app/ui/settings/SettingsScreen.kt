@@ -482,6 +482,7 @@ fun SettingsScreen(
             // What is running now (owner's devices, only while something runs), then How ΠAN works
             // (TierCards.kt, task 1131), then how the hub is doing (Diagnostics.kt, app 0.5.71, for everyone).
             RunningNowCard(viewModel)
+            MachinesCard(viewModel)
             TierCards(viewModel, snackbarHostState)
             DiagnosticsSection(viewModel)
             }

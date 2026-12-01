@@ -137,6 +137,59 @@ function decideOllamaWatchdog({ platform, flagOn, unit, processHost }) {
 }
 // ── Ollama watchdog decision (pure) ── END ───────────────────────────────────
 
+// ── Machine watch decisions (pure) ── BEGIN ──────────────────────────────────
+// Board 1196 (the owner, Dec 1): the client keeps its own small log on this machine and tells the
+// hub only when something happens. These rules decide what counts; the test runs them alone
+// (service/src/__tests__/pan-client-watch.test.js), so nothing here may use an import.
+
+/** ProDesk 2 and 3 are left out of everything ΠAN does (the owner, Dec 1). */
+function watchLeftOut(...names) {
+  return names.some((n) => /pro\s*-?desk\s*-?[23](?:[^0-9]|$)/i.test(String(n || '')));
+}
+
+/** Memory nearly full: under 8% free, or under 1 GB free. */
+function memoryLow(freeMb, totalMb) {
+  if (!(totalMb > 0)) return false;
+  return freeMb < 1024 || freeMb / totalMb < 0.08;
+}
+
+/** Drives nearly full: under 10% free or under 15 GB free. drives: [{ name, freeGb, totalGb }]. */
+function drivesLow(drives) {
+  return (drives || []).filter((d) => d.totalGb >= 4 && (d.freeGb < 15 || d.freeGb / d.totalGb < 0.10));
+}
+
+/**
+ * Programs that look like a leak or a leftover. seen: { "name|pid": [{ at, mb }, ...] } oldest first.
+ * Growing: up 3 GB or more within 6 h and now at 4 GB or more. Holding: 8 GB or more for 3 days.
+ * keep: names he marked as normal on this machine.
+ */
+function programsToWarn(seen, now, keep = []) {
+  const out = [];
+  const keepSet = new Set((keep || []).map((k) => String(k).toLowerCase()));
+  for (const [key, samples] of Object.entries(seen || {})) {
+    const name = key.split('|')[0];
+    if (!samples?.length || keepSet.has(name.toLowerCase())) continue;
+    const last = samples[samples.length - 1];
+    if (now - last.at > 2 * 3600_000) continue;   // gone or not seen lately
+    const within = samples.filter((s) => now - s.at <= 6 * 3600_000);
+    const low = Math.min(...within.map((s) => s.mb));
+    if (last.mb >= 4096 && last.mb - low >= 3072) { out.push({ key, name, kind: 'growing', mb: last.mb, grew: last.mb - low }); continue; }
+    const first = samples[0];
+    if (last.mb >= 8192 && samples.every((s) => s.mb >= 8192) && now - first.at >= 72 * 3600_000) out.push({ key, name, kind: 'holding', mb: last.mb, days: Math.floor((now - first.at) / 86_400_000) });
+  }
+  return out;
+}
+
+/** The machine was off or frozen when the log has a gap longer than 3 log steps (and 10 min). */
+function downGap(lastAt, now, stepMs) {
+  if (lastAt == null || !Number.isFinite(lastAt)) return null;
+  const gap = now - lastAt;
+  return gap > Math.max(3 * stepMs, 10 * 60_000) ? { from: lastAt, to: now, minutes: Math.round(gap / 60_000) } : null;
+}
+
+function gb(mb) { return mb >= 10240 ? `${Math.round(mb / 1024)} GB` : `${(mb / 1024).toFixed(1)} GB`; }
+// ── Machine watch decisions (pure) ── END ────────────────────────────────────
+
 // The live plan, read again every 5 minutes so a unit enabled or removed later
 // is picked up without restarting pan-client.
 let _ollamaPlan = null;
@@ -519,6 +572,175 @@ function writeLocalStatus() {
 // responsive; cheap enough to be invisible on disk.
 writeLocalStatus();
 setInterval(writeLocalStatus, 5000);
+
+// ── Machine watch (board 1196) ───────────────────────────────────────────────
+// Its own small log on this machine (machine-watch.log next to this file, a line every 5 min, 3
+// days kept), and a word to the hub only when something happens (POST /api/v1/client/event). Off on
+// ProDesk 2 and 3, and with "machine_watch": false in pan-client-config.json.
+// Watched services, per machine, in the config: "watch_services": [{ "name": "Thread relay",
+// "heartbeat_file": "C:\\path\\x.heartbeat", "max_age_min": 10 }]. Programs that are normal there
+// and big: "watch_keep": ["ollama", "Memory Compression"].
+const WATCH_ON = config.machine_watch !== false && !watchLeftOut(hostname(), NAME, DEVICE_ID);
+const WATCH_LOG = join(__dirname, 'machine-watch.log');
+const WATCH_STEP_MS = 5 * 60_000;
+const watchState = { memLow: false, drives: new Set(), programs: new Set(), services: new Set(), seen: {}, pending: [] };
+
+function watchSend(kind, subject, line, detail = null) {
+  watchState.pending.push({ device_id: DEVICE_ID, device_name: NAME, kind, subject, line, detail });
+  if (watchState.pending.length > 20) watchState.pending.shift();
+  watchFlush();
+}
+let _watchFlushing = false;
+async function watchFlush() {
+  if (_watchFlushing) return;
+  _watchFlushing = true;
+  try {
+    while (watchState.pending.length) {
+      try {
+        const r = await httpRequest('POST', '/api/v1/client/event', watchState.pending[0]);
+        if (r.status >= 500) return;            // the hub is busy: next tick
+        watchState.pending.shift();             // sent, or refused for good (4xx)
+      } catch { return; }                       // hub not reachable: next tick
+    }
+  } finally { _watchFlushing = false; }
+}
+
+function watchLogLine(obj) {
+  try {
+    let text = existsSync(WATCH_LOG) ? readFileSync(WATCH_LOG, 'utf8') : '';
+    text += JSON.stringify(obj) + '\n';
+    const lines = text.split('\n').filter(Boolean);
+    if (lines.length > 900) text = lines.slice(-864).join('\n') + '\n';   // 3 days of 5 min lines
+    writeFileSync(WATCH_LOG, text);
+  } catch {}
+}
+function watchLastLine() {
+  try {
+    const lines = readFileSync(WATCH_LOG, 'utf8').split('\n').filter(Boolean);
+    return lines.length ? JSON.parse(lines[lines.length - 1]) : null;
+  } catch { return null; }
+}
+
+function topPrograms() {
+  try {
+    if (IS_WINDOWS) {
+      const ps = "Get-Process | Sort-Object WS -Descending | Select-Object -First 8 Name,Id,@{n='mb';e={[int]($_.WS/1MB)}} | ConvertTo-Json -Compress";
+      const out = execFileSync('powershell', ['-NoProfile', '-Command', ps], { windowsHide: true, timeout: 20_000, encoding: 'utf8' });
+      const a = JSON.parse(out);
+      return (Array.isArray(a) ? a : [a]).map((p) => ({ name: p.Name, pid: p.Id, mb: p.mb }));
+    }
+    const out = execSync('ps -eo pid,comm,rss --sort=-rss | head -9', { timeout: 10_000, encoding: 'utf8' });
+    return out.split('\n').slice(1).filter(Boolean).map((l) => l.trim().split(/\s+/))
+      .map(([pid, name, rss]) => ({ name, pid: Number(pid), mb: Math.round(Number(rss) / 1024) }));
+  } catch { return []; }
+}
+
+function drivesNow() {
+  const out = [];
+  if (!_fsMod?.statfsSync) return out;
+  const roots = IS_WINDOWS
+    ? 'CDEFGHIJKLMNOPQRSTUVWXYZ'.split('').map((l) => `${l}:\\`).filter((r) => existsSync(r))
+    : ['/', '/home', ...(config.watch_drives || [])];
+  const sizes = new Set();
+  for (const r of roots) {
+    try {
+      const s = _fsMod.statfsSync(r);
+      const totalGb = (s.blocks * s.bsize) / 1024 ** 3, freeGb = (s.bavail * s.bsize) / 1024 ** 3;
+      const key = `${Math.round(totalGb)}|${Math.round(freeGb)}`;
+      if (!IS_WINDOWS && sizes.has(key)) continue;   // /home on the same disk as /
+      sizes.add(key);
+      out.push({ name: IS_WINDOWS ? r.slice(0, 2) : r, freeGb: Math.round(freeGb * 10) / 10, totalGb: Math.round(totalGb) });
+    } catch {}
+  }
+  return out;
+}
+let _fsMod = null;
+import('fs').then((m) => { _fsMod = m; }).catch(() => {});
+
+function whyDown(fromMs) {
+  if (!IS_WINDOWS) return '';
+  try {
+    const since = new Date(fromMs - 60_000).toISOString();
+    const ps = `Get-WinEvent -FilterHashtable @{LogName='System'; Id=41,6008,1074; StartTime='${since}'} -MaxEvents 5 -ErrorAction SilentlyContinue | Select-Object Id | ConvertTo-Json -Compress`;
+    const out = execFileSync('powershell', ['-NoProfile', '-Command', ps], { windowsHide: true, timeout: 20_000, encoding: 'utf8' }).trim();
+    if (!out) return '';
+    const parsed = JSON.parse(out);
+    const ids = (Array.isArray(parsed) ? parsed : [parsed]).map((e) => e.Id);
+    if (ids.includes(41) || ids.includes(6008)) return 'Windows says it stopped without shutting down cleanly (a freeze, a crash or the power).';
+    if (ids.includes(1074)) return 'Windows says it was shut down or restarted on purpose.';
+    return '';
+  } catch { return ''; }
+}
+
+function watchMemory() {
+  const total = Math.round(totalmem() / 1048576), free = Math.round(freemem() / 1048576);
+  const low = memoryLow(free, total);
+  if (low && !watchState.memLow) {
+    const top = topPrograms().slice(0, 4);
+    watchSend('memory_low', '', `Memory nearly full: ${gb(free)} free of ${gb(total)}.${top.length ? ` Biggest: ${top.map((p) => `${p.name} ${gb(p.mb)}`).join(', ')}.` : ''}`,
+      { free_mb: free, total_mb: total, top });
+  } else if (!low && watchState.memLow) {
+    watchSend('ok', 'memory_low:', `Memory fine again: ${gb(free)} free.`);
+  }
+  watchState.memLow = low;
+}
+
+function watchServices() {
+  for (const s of config.watch_services || []) {
+    let dead = false, why = '';
+    try {
+      if (s.heartbeat_file) {
+        const age = existsSync(s.heartbeat_file) && _fsMod ? (Date.now() - _fsMod.statSync(s.heartbeat_file).mtimeMs) / 60_000 : Infinity;
+        if (age > (s.max_age_min || 15)) { dead = true; why = age === Infinity ? 'its heartbeat file is missing' : `no heartbeat for ${Math.round(age)} min`; }
+      }
+    } catch {}
+    const name = String(s.name || s.heartbeat_file || 'a service');
+    if (dead && !watchState.services.has(name)) watchSend('service_down', name, `${name} looks dead: ${why}.`);
+    if (!dead && watchState.services.has(name)) watchSend('ok', `service_down:${name}`, `${name} is running again.`);
+    if (dead) watchState.services.add(name); else watchState.services.delete(name);
+  }
+}
+
+function watchSlow() {
+  const now = Date.now();
+  const low = drivesLow(drivesNow());
+  const names = new Set(low.map((d) => d.name));
+  for (const d of low) if (!watchState.drives.has(d.name)) watchSend('disk_low', d.name, `Drive ${d.name} is nearly full: ${d.freeGb} GB free of ${d.totalGb} GB.`, d);
+  for (const n of watchState.drives) if (!names.has(n)) watchSend('ok', `disk_low:${n}`, `Drive ${n} has room again.`);
+  watchState.drives = names;
+  // Programs: a sample every 30 min, about 3 days kept per program.
+  for (const p of topPrograms()) {
+    const key = `${p.name}|${p.pid}`;
+    (watchState.seen[key] = watchState.seen[key] || []).push({ at: now, mb: p.mb });
+    if (watchState.seen[key].length > 160) watchState.seen[key].shift();
+  }
+  for (const [k, v] of Object.entries(watchState.seen)) if (now - v[v.length - 1].at > 6 * 3600_000) delete watchState.seen[k];
+  for (const w of programsToWarn(watchState.seen, now, config.watch_keep || [])) {
+    if (watchState.programs.has(w.key)) continue;
+    watchState.programs.add(w.key);
+    watchSend('process_growing', w.name, w.kind === 'growing'
+      ? `${w.name} has grown to ${gb(w.mb)} (up ${gb(w.grew)} in a few hours); it may be leaking.`
+      : `${w.name} has held ${gb(w.mb)} for ${w.days} days; a leftover?`, w);
+  }
+}
+
+if (WATCH_ON) {
+  // Was it off or frozen since its last log line? Told once, at start.
+  setTimeout(() => {
+    const last = watchLastLine();
+    const gap = downGap(last?.at, Date.now(), WATCH_STEP_MS);
+    if (gap) {
+      const t = (ms) => new Date(ms).toLocaleString('en-GB', { weekday: 'short', hour: '2-digit', minute: '2-digit' });
+      const why = whyDown(gap.from);
+      watchSend('was_down', '', `Was off or not running from ${t(gap.from)} to ${t(gap.to)} (${gap.minutes} min).${why ? ' ' + why : ''}${last?.mem_free_mb != null ? ` Memory before it: ${gb(last.mem_free_mb)} free.` : ''}`,
+        { ...gap, last });
+    }
+    watchLogLine({ at: Date.now(), mem_free_mb: Math.round(freemem() / 1048576), mem_total_mb: Math.round(totalmem() / 1048576), start: true });
+  }, 30_000).unref?.();
+  setInterval(() => { watchMemory(); watchServices(); watchFlush(); }, 60_000).unref?.();
+  setInterval(() => watchLogLine({ at: Date.now(), mem_free_mb: Math.round(freemem() / 1048576), mem_total_mb: Math.round(totalmem() / 1048576) }), WATCH_STEP_MS).unref?.();
+  setTimeout(() => { watchSlow(); setInterval(watchSlow, 30 * 60_000).unref?.(); }, 2 * 60_000).unref?.();
+}
 
 function getWsUrl() {
   const url = new URL(HUB_WS.replace(/^http/, 'ws'));

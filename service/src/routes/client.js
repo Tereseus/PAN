@@ -31,6 +31,7 @@ import { execSync, spawn } from 'child_process';
 import { getTunnelURL } from '../cloudflare-tunnel.js';
 
 import { saveHardware } from '../compute-store.js';
+import { noteEvent, machinesNow } from '../machine-watch.js';
 // Returns the best IP for a NEW device to reach this hub over LAN.
 // LAN IPs (192.168.x, 10.x, 172.16-31.x) are preferred because new devices
 // aren't on Tailscale yet — they must be on the same local network.
@@ -450,6 +451,27 @@ router.post('/heartbeat', (req, res) => {
   // simple in-memory queue. self_update lands here when WS isn't available.
   const pending = (_pendingClientCommands.get(device_id) || []).splice(0);
   res.json({ ok: true, connected: isClientConnected(device_id), commands: pending });
+});
+
+// ── Machine watch (machine-watch.js, board 1196) ─────────────────────────────
+// POST /api/v1/client/event { device_id, device_name, kind, subject?, line, detail? }: a client tells
+// the hub something happened on its machine. His phone gets one warning per problem.
+router.post('/event', async (req, res) => {
+  try {
+    const { enqueuePhoneNote } = await import('./api.js');
+    const r = noteEvent(req.body || {}, { notify: (title, body) => enqueuePhoneNote({ type: 'info', title: `${title}`, body }) });
+    if (r.ok) console.log(`[machine-watch] ${req.body.device_name || req.body.device_id} ${req.body.kind}: ${String(req.body.line || '').slice(0, 100)}${r.warn ? ' (phone told)' : ''}`);
+    res.status(r.ok ? 200 : 400).json(r);
+  } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
+});
+// GET /api/v1/client/machines: each machine, when last heard from, and its open problems (the app's
+// Diagnostics Machines card). Owner only.
+router.get('/machines', (req, res) => {
+  if (req.user?.role !== 'owner') return res.status(403).json({ error: 'owner only' });
+  try {
+    const devices = all(`SELECT hostname, name, online, last_seen, device_type FROM devices WHERE COALESCE(device_type,'pc') NOT IN ('phone','tablet','watch','glasses')`);
+    res.json({ machines: machinesNow({ devices }) });
+  } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
 // In-memory pending-command queue for HTTP-poll clients. Keyed by device_id.

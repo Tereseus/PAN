@@ -143,3 +143,51 @@ internal fun RunningNowCard(viewModel: SettingsViewModel) {
         }
     }
 }
+
+/**
+ * His machines (board 1196): one row each, OK or its open problems in words, and whether it is
+ * online. From the hub's GET /api/v1/client/machines. Owner's devices only. ProDesk 2 and 3 are
+ * never listed (the hub leaves them out).
+ */
+@Composable
+internal fun MachinesCard(viewModel: SettingsViewModel) {
+    var machines by remember { mutableStateOf<List<JSONObject>?>(null) }
+    LaunchedEffect(Unit) {
+        if (!viewModel.ownersDevice()) return@LaunchedEffect
+        while (true) {
+            viewModel.hub("GET", "/api/v1/client/machines")?.takeIf { it.first == 200 }?.let { r ->
+                val a = r.second.optJSONArray("machines")
+                machines = if (a == null) emptyList() else (0 until a.length()).map { a.getJSONObject(it) }
+            }
+            delay(30_000)
+        }
+    }
+    val list = machines ?: return
+    if (list.isEmpty()) return
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("Your machines", style = MaterialTheme.typography.titleMedium)
+            list.forEach { m ->
+                val problems = m.optJSONArray("problems")
+                val n = problems?.length() ?: 0
+                val online = m.optBoolean("online")
+                Column {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(m.optString("name"), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+                        Text(
+                            when { n > 0 -> if (n == 1) "1 problem" else "$n problems"; online -> "OK"; else -> "Offline" },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (n > 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    if (!online) Text("Not heard from since ${m.optString("last_seen").take(16)}", style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    for (i in 0 until n) {
+                        Text("• " + problems!!.getJSONObject(i).optString("line"), style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+        }
+    }
+}
