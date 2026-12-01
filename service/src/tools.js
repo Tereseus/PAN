@@ -12,6 +12,7 @@
 // timeout, and return '' on any failure. A dead API degrades to "I can't check
 // that" via the capability block - it must never delay a voice turn.
 
+import { localModelFor } from './ollama-present.js';
 import { buildWeatherBlock, looksLikeWeather, resolveLocation, locationNeededBlock } from './weather.js';
 import * as browser from './playwright-bridge.js';
 import { spawn } from 'child_process';
@@ -522,7 +523,7 @@ async function decideTool(text) {
     // and the cloud key is already at its 500/day free-tier ceiling - spending
     // it here would cost a conversation turn to save nothing.
     raw = await askAI(BUILD_PROMPT + q, {
-      model: 'ollama:gemma4:e4b',
+      model: localModelFor('tools.decide') || undefined,   // picked in the app (job_models), else the main model
       timeout: 20000, maxTokens: 500, caller: 'tools.decide', keepAlive: '10m',
     });
   } catch (e) {

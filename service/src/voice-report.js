@@ -19,11 +19,14 @@ import { getDataDir } from './platform.js';
 import { timingFilesFor } from './voice-timing.js';
 import { checkSteps, readSteps, busyCheck, reportLines } from './step-budget.js';
 import { noteFault } from './fault-reports.js';
+import { localModelFor } from './ollama-present.js';
 
 const DIR = join(getDataDir(), 'voice-reports');
 // Local models only: the judge reads his real lines and ΠAN's replies, and his real data never goes
 // to an outside API (the owner's rule). Gemini was first in this list until Nov 28.
-const JUDGE_MODELS = ['ollama:gemma4:e4b'];
+// The judge: the model picked for 'voice-report' in the app, else the main model, local only
+// (ollama-present.js localModelFor). Named gemma4:e4b until Dec 1.
+const judgeModels = () => [localModelFor('voice-report')].filter(Boolean);
 const MAX_JUDGED = 160;
 
 const pad = (n) => String(n).padStart(2, '0');
@@ -147,7 +150,7 @@ function readTurns(day) {
 
 async function judgeOne(prompt) {
   const { askAI } = await import('./llm.js');
-  for (const model of JUDGE_MODELS) {
+  for (const model of judgeModels()) {
     try {
       const out = await askAI(prompt, { model, timeout: 30000, maxTokens: 120, caller: 'voice-report', _skipAnonymize: true, keepAlive: '5m' });
       const j = JSON.parse(String(out).match(/\{[\s\S]*\}/)?.[0] || 'null');

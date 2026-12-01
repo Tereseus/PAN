@@ -13,6 +13,7 @@
 // (`<scheduled-task ...>`), with pasted text taken out, and not longer than a person types.
 import { all, get, run, insert } from '../db.js';
 import { askAIStream } from '../claude.js';
+import { localModelFor } from '../ollama-present.js';
 import { embed, toBlob } from './embeddings.js';
 // Dream promotes only his own words and ΠAN's own, never text from someone else (outside-text.js).
 import { isOwnEvent, wrapOutside, outsideId } from '../outside-text.js';
@@ -409,7 +410,33 @@ export function cleanThing(raw, name, evidence = '') {
   if (o.private === true || /^(true|yes)$/i.test(String(o.private))) out.private = true;
   const imp = Number(o.importance);
   out.importance = Number.isFinite(imp) ? Math.max(0, Math.min(1, imp)) : 0.5;
+  dropTemplateText(out, bare);
   return out;
+}
+
+// The prompt's own field descriptions, written back as if they were facts: Gemma r4 gave two
+// projects "needs: parts, tools or materials it needs" (notes bench, Dec 1). Any value that is
+// one of them goes.
+const TEMPLATE_TEXT = ['other names or spellings used in the notes', 'what it is to the owner, one short line',
+  "the owner's relation to it", 'a person or company', 'their part in it', 'how to reach them, only if the notes say',
+  'place, site or room', 'date or time', 'only if it repeats', 'where it stands now, one short line',
+  'the date of the latest note that shows that state', 'what is still open', 'who or what it waits on',
+  'parts, tools or materials it needs', 'a detail', 'its value', 'channels to act on it: a thread, an email, a phone number',
+  'names of related things'];
+function dropTemplateText(out, bare) {
+  const hints = new Set(TEMPLATE_TEXT.map(bare));
+  const hint = (v) => typeof v === 'string' && hints.has(bare(v));
+  for (const k of Object.keys(out)) {
+    const v = out[k];
+    if (hint(v)) delete out[k];
+    else if (Array.isArray(v)) {
+      const kept = v.filter((x) => (x && typeof x === 'object' ? !Object.values(x).every(hint) : !hint(x)));
+      if (kept.length) out[k] = kept; else delete out[k];
+    } else if (v && typeof v === 'object') {
+      for (const [fk, fv] of Object.entries(v)) if (hint(fk) || hint(fv)) delete v[fk];
+      if (!Object.keys(v).length) delete out[k];
+    }
+  }
 }
 
 /**
@@ -434,13 +461,11 @@ export function renderThing(o, keys = null) {
   return parts.join('\n  ');
 }
 
-// The model that writes records: job_models 'memory-things' if he set one, else gemma4:e4b on the
-// hub's own Ollama. gemma4:e2b (the consolidation default) wrote "PCBWay is where the reply to the
-// sheet is in your Gmail" from good notes (2026-11-23).
-function recordModel() {
-  try { const m = JSON.parse(get(`SELECT value FROM settings WHERE key = 'job_models'`)?.value || '{}')['memory-things']; if (m) return m; } catch {}
-  return 'ollama:gemma4:e4b';
-}
+// The model that writes records: the one picked for 'memory-things' in the app, else the main model
+// (ollama-present.js localModelFor). Stock gemma4:e2b wrote "PCBWay is where the reply to the sheet
+// is in your Gmail" from good notes (2026-11-23), so this named gemma4:e4b until Dec 1, when the
+// stock models left the hub and every job took the model picked in the app.
+const recordModel = () => localModelFor('memory-things') || undefined;
 
 // A note takes about a minute of the hub's CPU, the same CPU his voice turns run on. Any line heard
 // (pauseForTalk, from routeStream) stops the note being written and holds the next one off for

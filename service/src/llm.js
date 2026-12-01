@@ -20,6 +20,7 @@ import { runCli } from './cli-models.js';
 import { hubLlmUsable, callHubLlmStream, hubLlmModel, VOICE_SLOT, BACKGROUND_SLOT } from './hub-llm.js';
 import { noteReads } from './voice-timing.js';
 import { noteModelCall } from './turn-watch.js';
+import { presentModel } from './ollama-present.js';
 
 const ANTHROPIC_URL = 'https://api.anthropic.com/v1/messages';
 
@@ -666,9 +667,20 @@ async function _resolveModelLive(provider, modelId) {
 // #986 batch 2: accept an external `signal` (AbortSignal) so callers (router /chat/stream,
 // /cancel endpoint) can abort the in-flight fetch mid-stream. The internal
 // timeout controller still fires, and either abort source short-circuits the fetch.
+// A retired Ollama model named in code or a setting answers with the main model (ollama-present.js).
+// Only the hub's own Ollama is checked: a model given its own url in custom_models is left alone.
+async function installedOrMain(model) {
+  if (!String(model || '').startsWith('ollama:')) return model;
+  const bare = model.slice('ollama:'.length);
+  if (getCustomModelConfig(bare)?.url) return model;
+  const url = (getConfiguredOllamaUrl() || 'http://localhost:11434').replace(/\/$/, '');
+  return `ollama:${await presentModel(url, bare)}`;
+}
+
 async function* askAIStreamRaw(rawPrompt, { model, timeout = 20000, maxTokens = 300, caller = 'unknown', _skipAnonymize = false, source, device_id, signal: externalSignal = null, readerOpts, temperature = null, keepAlive = null } = {}) {
   const prompt = withOutsideRule(_skipAnonymize ? rawPrompt : anonymizeForAI(rawPrompt));
   if (!model) model = getModelForCaller(caller);
+  model = await installedOrMain(model);
   const startedAt = Date.now(); // #471: t0 for ai_usage.latency_ms
 
   const controller = new AbortController();
@@ -864,6 +876,7 @@ export async function askAI(rawPrompt, opts = {}) {
 async function askAIRaw(rawPrompt, { model, timeout = 15000, maxTokens = 300, caller = 'unknown', _skipAnonymize = false, source, device_id, keepAlive } = {}) {
   const prompt = withOutsideRule(_skipAnonymize ? rawPrompt : anonymizeForAI(rawPrompt));
   if (!model) model = getModelForCaller(caller);
+  model = await installedOrMain(model);
   const startedAt = Date.now(); // #471: t0 for ai_usage.latency_ms
 
   // Determine Provider
@@ -1149,7 +1162,8 @@ export async function analyzeImage(prompt, imageBase64, { caller = 'vision', tim
   // Captured so the vision_failed alert (raised at the exhausted/throw exits
   // below) can name why the mini PC Ollama primary failed.
   let ollamaFailReason = null;
-  const visionModel = model || _getVisionModel();
+  // A retired picture model (the model table still named stock gemma4:e2b on Dec 1) reads with the photo reader.
+  const visionModel = await presentModel((getConfiguredOllamaUrl() || 'http://localhost:11434').replace(/\/$/, ''), model || _getVisionModel(), { vision: true });
 
   // The photo reader (photo-reader.js): this same model on the hub's graphics chip, when the
   // steward runs one for it (5.1 s a new photo against 7.5 to 8.3 s in Ollama on the CPU). Only
