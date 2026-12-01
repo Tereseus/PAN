@@ -24,6 +24,7 @@ import devicesRouter from './routes/devices.js';
 import linkRouter, { callAdmin as linkAdmin } from './routes/link.js';
 import modelSetupRouter from './routes/model-setup.js';
 import smartModelRouter from './routes/smart-model.js';
+import jobsRunningRouter from './routes/jobs-running.js';
 import { personOfDevice, pairingsWaiting, claimPairings, personMaySend, asUser, personGone } from './people.js';
 import { tailscaleKeyRouter } from './routes/tailscale-key.js';
 import dashboardRouter, { createAlert } from './routes/dashboard.js';
@@ -1016,6 +1017,8 @@ app.use('/api/v1/link', linkRouter);
 app.use('/api/v1/setup/models', modelSetupRouter);
 // Is Claude signed in on this computer (the smart model), owner only (routes/smart-model.js).
 app.use('/api/v1/setup/smart-model', smartModelRouter);
+// What is running now, for the app's Settings "Running now" card, owner only (routes/jobs-running.js).
+app.use('/api/v1/jobs/running', jobsRunningRouter);
 // Tailscale keys for phones paired through PAN Link (the Tailscale fallback).
 app.use('/api/v1/tailscale', tailscaleKeyRouter(getSecret));
 

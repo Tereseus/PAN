@@ -41,6 +41,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.json.JSONObject
@@ -108,8 +109,10 @@ private fun benchSeconds(bench: String): Long? =
 internal fun TierCards(viewModel: SettingsViewModel, snackbar: SnackbarHostState) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
-    var tiers by remember { mutableStateOf<JSONObject?>(null) }
-    var choices by remember { mutableStateOf<JSONObject?>(null) }
+    // Drawn at once from the last copy (SettingsCache), then refreshed: the cards used to draw nothing
+    // until two hub calls in a row had answered, and the page jumped when they came in (Dec 1).
+    var tiers by remember { mutableStateOf<JSONObject?>(SettingsCache.get(ctx, "tiers")) }
+    var choices by remember { mutableStateOf<JSONObject?>(SettingsCache.get(ctx, "choices")) }
     var hubTest by remember { mutableStateOf<JSONObject?>(null) }
     var smartTest by remember { mutableStateOf<JSONObject?>(null) }
     var busy by remember { mutableStateOf(false) }
@@ -118,13 +121,20 @@ internal fun TierCards(viewModel: SettingsViewModel, snackbar: SnackbarHostState
 
     suspend fun load() {
         if (!viewModel.ownersDevice()) return
-        viewModel.hub("GET", "/api/v1/setup/models/tiers")?.takeIf { it.first == 200 }?.let {
-            tiers = it.second
-            hubTest = it.second.optJSONObject("test")
-        }
-        viewModel.hub("GET", "/api/v1/setup/smart-model/choices")?.takeIf { it.first == 200 }?.let {
-            choices = it.second
-            smartTest = it.second.optJSONObject("test")?.takeIf { t -> !t.optBoolean("finished", true) }
+        kotlinx.coroutines.coroutineScope {
+            // Both questions at once, not one after the other.
+            val t = async { viewModel.hub("GET", "/api/v1/setup/models/tiers") }
+            val c = async { viewModel.hub("GET", "/api/v1/setup/smart-model/choices") }
+            t.await()?.takeIf { it.first == 200 }?.let {
+                tiers = it.second
+                hubTest = it.second.optJSONObject("test")
+                SettingsCache.put(ctx, "tiers", it.second)
+            }
+            c.await()?.takeIf { it.first == 200 }?.let {
+                choices = it.second
+                smartTest = it.second.optJSONObject("test")?.takeIf { t -> !t.optBoolean("finished", true) }
+                SettingsCache.put(ctx, "choices", it.second)
+            }
         }
     }
     LaunchedEffect(Unit) { load() }

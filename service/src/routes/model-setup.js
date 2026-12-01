@@ -90,6 +90,8 @@ router.get('/tiers', ownerOnly, async (req, res) => {
 // POST /api/v1/setup/models/tiers/test { tier: 'hub' } -> { ok, test } (409 while one runs)
 // GET  /api/v1/setup/models/tiers/test -> { ok, test: { running, waiting, done, of, avg_ms, at } }
 let tierTest = null;
+/** The hub test now, for the Running now card (routes/jobs-running.js). */
+export function hubTestNow() { return tierTest; }
 router.post('/tiers/test', ownerOnly, async (req, res) => {
   if (String(req.body?.tier || 'hub') !== 'hub') return res.status(400).json({ ok: false, error: 'only the hub has this test; the smart model has its own' });
   if (tierTest?.running) return res.status(409).json({ ok: false, test: tierTest });

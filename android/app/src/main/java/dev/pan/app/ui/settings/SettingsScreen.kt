@@ -116,23 +116,17 @@ fun SettingsScreen(
         ) {
             // The first screen: one row per group. Each opens its own page, so nothing is a long scroll.
             if (page.isEmpty()) {
-                // How ΠAN works: the smart model, hub and phone cards (TierCards.kt, task 1131).
-                // Owner's devices only; draws nothing until the hub answers.
+                // Settings as cards (SettingsCards.kt, the owner Dec 1). What is running now first, while
+                // anything runs (owner's devices only); then How ΠAN works (TierCards.kt, task 1131), drawn
+                // at once from its last copy; then one card per page, each with a live line.
+                RunningNowCard(viewModel)
                 TierCards(viewModel, snackbarHostState)
-                Card(modifier = Modifier.fillMaxWidth()) {
-                    SETTINGS_PAGES.forEachIndexed { i, entry ->
-                        if (i > 0) HorizontalDivider()
-                        ListItem(
-                            headlineContent = { Text(entry.title) },
-                            supportingContent = { Text(entry.about) },
-                            leadingContent = { Icon(entry.icon, contentDescription = null) },
-                            trailingContent = { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null) },
-                            colors = ListItemDefaults.colors(containerColor = androidx.compose.ui.graphics.Color.Transparent),
-                            modifier = Modifier.clickable { page = entry.key }
-                        )
-                    }
+                Text("Settings", style = MaterialTheme.typography.titleMedium)
+                val lines = rememberPageLines(viewModel, deviceName, beepEnabled, vibrationEnabled, incognitoMode)
+                SETTINGS_PAGES.forEach { entry ->
+                    SettingsPageCard(entry.title, lines[entry.key] ?: entry.about, entry.icon) { page = entry.key }
                 }
-                Text("\u03A0AN " + dev.pan.app.BuildConfig.VERSION_NAME, style = MaterialTheme.typography.bodySmall,
+                Text("ΠAN " + dev.pan.app.BuildConfig.VERSION_NAME, style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             if (page == "connection") {
@@ -278,7 +272,11 @@ fun SettingsScreen(
             HorizontalDivider()
             // The smart model is picked on its card in How ΠAN works now (TierCards.kt, task 1131);
             // SmartModel.kt's section is no longer shown here.
-            // Personality (PAN voice/character — empty = default/off)
+            // Personality (PAN voice/character — empty = default/off). One setting for the whole hub, so
+            // only the owner's devices change it: a family member's edit changed it for everyone (Dec 1).
+            var ownerHere by remember { mutableStateOf(false) }
+            LaunchedEffect(Unit) { ownerHere = runCatching { viewModel.ownersDevice() }.getOrDefault(false) }
+            if (ownerHere) {
             Text("Personality", style = MaterialTheme.typography.titleMedium)
             Text(
                 "Describe how ΠAN should talk. Leave it empty for the usual ΠAN.",
@@ -317,6 +315,7 @@ fun SettingsScreen(
             }
 
             HorizontalDivider()
+            }
 
             // It draws its own line under itself, and nothing at all on a person's device.
             NotesDeviceSection(viewModel, snackbarHostState)

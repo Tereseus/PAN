@@ -28,6 +28,7 @@ Added Nov 26 2026 from a review of the app, the hub voice path and the hub platf
 add a feature, add its line here too.
 
 ### Phone app
+- **Settings is cards, with what is running now (app 0.5.82, Dec 1).** Every Settings group is a card in one style with a live line under its title (`ui/settings/SettingsCards.kt`). At the top, owner's devices only and only while something runs, a Running now card reads the hub's `GET /api/v1/jobs/running` every 10 s (`service/src/jobs-running.js`, `routes/jobs-running.js`): jobs inside ΠAN add themselves (memory notes while one is written, the nightly voice report, the hub speed test and the smart model test from the cards), and jobs outside it (a bench, a training run on a rented card) add themselves with `POST` and a time limit and end with `DELETE`. Each row says where it runs, how long, and whether it waits while he talks. The How ΠAN works cards now draw at once from their last answer (`SettingsCache`) and ask the hub both questions at the same time: they drew nothing until two calls in a row had answered, and the page jumped. Personality is shown on the owner's devices only: it is one setting for the whole hub. Test: `__tests__/jobs-running.test.js`.
 
 - **Tabs: Home, People, Memory, Settings**: the app's layout since 0.5.1. Syrinx: "App 0.5.1: three tabs", "People tab (app 0.5.17"
 - **Home typing box** (`TYPED_LINE`), live words: Syrinx: "One box for typing, on Home and in a conversation"

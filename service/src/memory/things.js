@@ -14,6 +14,7 @@
 import { all, get, run, insert } from '../db.js';
 import { askAIStream } from '../claude.js';
 import { localModelFor } from '../ollama-present.js';
+import { jobStarted, jobEnded } from '../jobs-running.js';
 import { embed, toBlob } from './embeddings.js';
 // Dream promotes only his own words and ΠAN's own, never text from someone else (outside-text.js).
 import { isOwnEvent, wrapOutside, outsideId } from '../outside-text.js';
@@ -495,6 +496,8 @@ export async function writeRecord(thing, { dry = false } = {}) {
   let text = '';
   const ac = new AbortController();
   _writing = ac;
+  // Shown in the app's Running now card while it writes (jobs-running.js).
+  jobStarted({ id: 'memory-notes', title: 'Memory notes', where: 'hub', detail: `writing the note on ${thing.name}`, waitsForTalk: true, ttlMs: 10 * 60_000 });
   try {
     for await (const c of askAIStream(RECORD_PROMPT(thing.name, notes, oldObj(thing), ownerName()), { model: recordModel(), maxTokens: 500, timeout: 180000, caller: 'memory-things', signal: ac.signal, keepAlive: '10m' })) {
       text += typeof c === 'string' ? c : (c?.text || '');
@@ -506,6 +509,7 @@ export async function writeRecord(thing, { dry = false } = {}) {
     return null;
   } finally {
     if (_writing === ac) _writing = null;
+    jobEnded('memory-notes');
   }
   if (ac.signal.aborted) return { aborted: true };
   // A public topic he only talked about (Lithuania in a talk on the Baltics, 2026-11-23) is not one of

@@ -20,6 +20,7 @@ import { timingFilesFor } from './voice-timing.js';
 import { checkSteps, readSteps, busyCheck, reportLines } from './step-budget.js';
 import { noteFault } from './fault-reports.js';
 import { localModelFor } from './ollama-present.js';
+import { asJob } from './jobs-running.js';
 
 const DIR = join(getDataDir(), 'voice-reports');
 // Local models only: the judge reads his real lines and ΠAN's replies, and his real data never goes
@@ -354,7 +355,7 @@ export async function maybeRun() {
     const recent = get(`SELECT MAX(at) AS t FROM situation_turns`)?.t || 0;
     if (Date.now() - recent < 10 * 60_000) return false;
   } catch {}
-  await buildReport(day);
+  await asJob({ id: 'voice-report', title: 'Nightly voice report', where: 'hub', detail: `the turns of ${day}`, ttlMs: 3 * 3600_000 }, () => buildReport(day));
   return true;
 }
 
