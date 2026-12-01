@@ -112,6 +112,8 @@ fun PanNavGraph() {
         val roomOn by peopleViewModel.roomOn.collectAsState()
         val roomsRinging by peopleViewModel.roomsRinging.collectAsState()
         val inCall = talkWith != 0 || callingMe != 0 || roomOn != null || roomsRinging.isNotEmpty()
+        // Each screen he opens, as a use (board 1191): the route name only.
+        LaunchedEffect(route) { route?.let { dev.pan.app.network.UseLog.used(it, "open") } }
         LaunchedEffect(inCall, route) {
             // While a call is open or ringing, keep its state fresh off the People tab too.
             while (inCall && route != Screen.People.route) {

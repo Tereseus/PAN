@@ -397,6 +397,8 @@ async function loadTiers() {
     const ids = smartOpts.map((o) => o.id);
     if (!ids.some((i) => i.startsWith('cli:codex'))) smartOpts.push({ name: 'ChatGPT', meta: '', on: false, signIn: true });
     if (!ids.some((i) => i.startsWith('cli:agy'))) smartOpts.push({ name: 'Google', meta: '', on: false, signIn: true });
+    // Connect OpenRouter (board 1127): one click on this computer, no key to copy; paid per question from its credit.
+    if (live.openrouter && !live.openrouter.connected) smartOpts.push({ name: 'OpenRouter', meta: '', on: false, connect: live.openrouter.start });
   }
   const picked = (choices.choices || []).find((o) => o.id === current);
   const pickedName = smartOpts.find((o) => o.on)?.name || 'none';
@@ -435,7 +437,7 @@ async function loadTiers() {
 function lineHtml(l) {
   const inner = l.group.length
     ? `<div class="group">${l.group.map(lineHtml).join('')}</div>`
-    : l.opts.map((o) => `<div class="opt${o.on ? ' on' : ''}"><div class="opt-name">${esc(o.name)}${o.on ? ' ✓' : ''}${o.signIn ? '<span class="opt-sign">Sign in on your hub</span>' : ''}</div>${o.meta && !o.signIn ? `<div class="opt-meta">${esc(o.meta)}</div>` : ''}</div>`).join('');
+    : l.opts.map((o) => `<div class="opt${o.on ? ' on' : ''}"><div class="opt-name">${esc(o.name)}${o.on ? ' ✓' : ''}${o.signIn ? '<span class="opt-sign">Sign in on your hub</span>' : ''}${o.connect ? `<a class="opt-sign" href="${esc(o.connect)}" target="_blank" rel="noopener">Connect</a>` : ''}</div>${o.meta && !o.signIn ? `<div class="opt-meta">${esc(o.meta)}</div>` : ''}</div>`).join('');
   return `<div class="line"><div class="line-head" data-line><span class="line-label">${esc(l.label)}</span><span class="line-now">${esc(l.now)}</span><span class="arrow">›</span></div><div class="opts">${inner}</div></div>`;
 }
 

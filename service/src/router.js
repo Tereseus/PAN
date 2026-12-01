@@ -56,7 +56,7 @@ function talkBefore(context, text) {
   if (lines.length && same(lines[lines.length - 1], text)) lines.pop();
   return lines.slice(-8);
 }
-import { asksTheWorld, asksForSomething, lostBy } from './intuition/reader.js';
+import { asksTheWorld, asksForSomething, lostBy, asksToBeTaught, lessonGoesOn } from './intuition/reader.js';
 import { participationOf, shapeOf, panAskedLast } from './intuition/participation.js';
 import { currentParams as situationParams } from './intuition/situation-learn.js';
 import { planFromResult as planProsody } from './tts-prosody.js';
@@ -426,7 +426,7 @@ const HUB_PRONOUNS = 'In his line, "I", "me" and "my" mean him, and "you" and "y
 const HUB_AMBIENT = 'reply with exactly [AMBIENT] and nothing else';
 // "Which brand is best" got "I don't know, check the reviews yourself" (Nov 30), right after two
 // refusals of a buy that was only a question; the line on brands keeps it answering.
-const HUB_WORLD = 'He asked something that needs real knowledge or judgment. Answer it correctly and plainly, the way a smart friend would out loud, in one to three short spoken sentences, talking to him as "you". Give the real figure, step or reason when there is one. If you are not sure, say so in a few words and give what you do know; never make up a term, a number or a product. When he asks which brand, make or option is best or what to buy, name the two or three best known ones and what each is known for, and say what the choice depends on: that is what you know, not something made up. Never tell him to look it up, read the reviews or check for himself. Stay on his question: nothing about his work, his projects or the background line unless he asked. When the conversation above is already on this subject, answer as its next line: build on what was said and use its details, and never start over with a general overview.';
+const HUB_WORLD = 'He asked something that needs real knowledge or judgment. Answer it correctly and plainly, the way a smart friend would out loud, in one to three short spoken sentences, talking to him as "you". Give the real figure, step or reason when there is one. If you are not sure, say so in a few words and give what you do know; never make up a term, a number or a product. When he asks which brand, make or option is best or what to buy, name the two or three best known ones and what each is known for, and say what the choice depends on: that is what you know, not something made up. Never tell him to look it up, read the reviews or check for himself. When the right answer depends on something about him you do not know (which car, what size, his budget, where exactly), give the one thing that is true either way in a sentence and ask him the one question that matters most, as a friend would ("What car is it, and do you know the tyre size?"). When he asks what you think will happen, give your real view and the reason for it from what the conversation says, never a bare yes or no. Stay on his question: nothing about his work, his projects or the background line unless he asked. When the conversation above is already on this subject, answer as its next line: build on what was said and use its details, and never start over with a general overview.';
 const HUB_RULES = {
   WORLD: HUB_WORLD,
   WORLD_MAYBE: `The WORLD rule, but if he was not talking to you (the TV, someone else in the room), ${HUB_AMBIENT}.`,
@@ -436,6 +436,8 @@ const HUB_RULES = {
   LOOKED_SEARCH_MAYBE: `The LOOKED_SEARCH rule, but if he was not talking to you (the TV, someone else in the room), ${HUB_AMBIENT}.`,
   ASKED: 'He asked you to come up with something yourself: a question for him, a joke, an idea, a story, your opinion. Do it now, in one to three short spoken sentences. If he wants a question, ask him one real, specific question about him or about what he is doing, and nothing else. Never just agree, and never ask what he would like.',
   ASKED_MAYBE: `The ASKED rule, but if he was not talking to you (the TV, someone else in the room), ${HUB_AMBIENT}.`,
+  TEACH: `He wants you to teach him or walk him through something, one step at a time. Give only the next step, in one or two short spoken sentences, with the real words and numbers he needs (never "let's do it" with no step, never the whole procedure at once). Then check he is with you, in a few words ("Got it?", "Tell me when that's done."). When he says he did it, give the next step. When he asks what a word means, explain it in a sentence, then say the step again. When the last step is done, tell him he has finished.`,
+  TEACH_MAYBE: `The TEACH rule, but if he was not talking to you (the TV, someone else in the room), ${HUB_AMBIENT}.`,
   WORD: `He stopped mid-sentence, reaching for a word or a name. If you are confident which word or name he means, your reply is only that word or name with a question mark, the way a friend helps out ("Inception?"). If you are not sure, ${HUB_AMBIENT}.`,
   DATA: `Answer from the data given, briefly, the way you would say it out loud; if his words are not asking for it, answer what he did say. If he was not talking to you (the TV, someone else in the room), ${HUB_AMBIENT}.`,
   SELF: `He asks who he is or who you are. Answer from the facts about you, in one or two short spoken sentences, talking to him as "you". If he was not talking to you, ${HUB_AMBIENT}.`,
@@ -523,6 +525,42 @@ for (const after of [25_000, 150_000]) setTimeout(async () => {
 // ("to" first, so the gate opens on the first word). "[AMBIENT]" becomes the ambient reply. A model
 // further down the chain that answers in JSON anyway (the voice model does) is passed through as is.
 const OPENERS = ['fair point. ', 'fair. ', 'fair enough. ', 'fair, ', 'fair point, ', 'fair enough, '];
+
+// ΠAN's last few lines in the talk, for the repeat check below.
+export function recentPanLines(history, n = 3) {
+  return String(history || '').split('\n').map((l) => l.trim()).filter((l) => /^(?:PAN|ΠAN|Pan):/.test(l))
+    .slice(-n).map((l) => l.replace(/^[^:]+:\s*/, ''));
+}
+const firstSentence = (s) => String(s || '').toLowerCase().replace(/[^\p{L}\p{N} ]+/gu, ' ').replace(/\s+/g, ' ').trim().split(/(?<=\S{2}) (?=[a-z])/).join(' ').slice(0, 200);
+const sentenceOf = (s) => { const m = String(s || '').match(/^[\s\S]*?[.!?](?=\s|$)/); return m ? m[0] : null; };
+/**
+ * A model reply that opens with a sentence ΠAN just said is asked again once, told not to say it
+ * (board 1188: the same two-sentence apology opened two replies in a row on Dec 1). make(note) returns the raw text stream; nothing is held back
+ * past the first sentence, so a normal reply starts as soon as it did before.
+ */
+export async function* noRepeat(make, recent) {
+  const said = (recent || []).map((l) => firstSentence(sentenceOf(l) || l)).filter(Boolean);
+  if (!said.length) { yield* make(''); return; }
+  const it = make('')[Symbol.asyncIterator]();
+  let buf = '';
+  while (true) {
+    const { value, done } = await it.next();
+    if (done) break;
+    buf += value;
+    const first = sentenceOf(buf);
+    if (first || buf.length > 240) {
+      if (first && said.includes(firstSentence(first))) {
+        try { await it.return?.(); } catch {}
+        console.log(`[routeStream] the model began with a line ΠAN just said - asked again: ${JSON.stringify(first.slice(0, 80))}`);
+        yield* make(`You just said "${first.trim()}". Do not say it again: answer his last line with something new.`);
+        return;
+      }
+      yield buf;
+      while (true) { const r = await it.next(); if (r.done) return; yield r.value; }
+    }
+  }
+  if (buf) yield buf;
+}
 
 async function* plainAsReply(stream, maxSentences = 0) {
   const esc = (s) => JSON.stringify(String(s).replace(/[\u0000-\u0009\u000b-\u001f]/g, ' ')).slice(1, -1);
@@ -3851,6 +3889,10 @@ export async function* routeStream(text, context = {}) {
   // the turn, and used below (talk-threads.js, board 1143). Everyday lines never look.
   const reach = !interpreting && !claudeQuiet && context.wearer !== false ? reachesBack(text) : null;
   const threadFind = reach ? findThread({ orgId: context.org_id || 'org_personal', device: context.device_id, text, bench: /-bench$/.test(String(context.device_id || '')) }).catch(() => null) : null;
+  // The project check reads only his words, so it starts now, beside the tool lookups, not after
+  // them (board 1184: in the car on Dec 1 tool_blocks and projects_check ran in a row, up to 300 ms
+  // each). Used at projects_check below; an error there is the same as no project.
+  const projectFind = !context.clean ? projectTurn(text).catch((e) => { console.warn('[routeStream] projects:', e.message); return null; }) : null;
   // "Make a note that ...", "send a report that ..." (his-reports.js, the owner Nov 28): code keeps
   // it and says what was kept. The voice model said "Done. I've noted that." and nothing was kept.
   // Only his own line said to ΠAN: not while interpreting, not in the dictation window, not with
@@ -4422,7 +4464,10 @@ answer an earlier question, and do not narrate what the context blocks mention.`
   // game"), so the bigger model rereads the talk and answers. Only while PAN is in the talk.
   const hasTalk = !!String(context.conversation_history || '').trim();
   const hisLast = recentTalk ? historyLines(context.conversation_history).filter((l) => l.his).slice(-2).map((l) => l.text) : [];
-  const lost = recentTalk && hasTalk && (lostBy(text) || hisLast.some(lostBy));
+  // A new question about the world after such a line is a new question: on Dec 1 a weather question
+  // came right after a complaint, was reread as still lost, got no lookup and a vague non-answer
+  // (board 1162).
+  const lost = recentTalk && hasTalk && (lostBy(text) || (!asksTheWorld(text) && hisLast.some(lostBy)));
   const aboutTalk = hasTalk && (ABOUT_THIS_TALK.test(String(text || '')) || POINTS_BACK.test(String(text || '')));
   const rereadPrompt = studentModel && !standing && !wordSearch && (lost || aboutTalk) ? [
     'You are PAN, his voice assistant and a friend in the room. Reply ONLY as JSON: {"intent":"query","addressed":0.9,"response":"..."}',
@@ -4448,14 +4493,17 @@ answer an earlier question, and do not narrate what the context blocks mention.`
   // notes, so a two word question naming one of his projects got the dictionary meaning of the word
   // (his phone, 2026-11-23). The bigger model gets the note. Too short for asksTheWorld.
   const asksAboutHisThing = shelf.named.length > 0 && /\?\s*$/.test(String(text).trim());
+  // Being taught (reader.js asksToBeTaught, lessonGoesOn; board 1124): the ask, and the short lines that carry the lesson on.
+  const teaching = asksToBeTaught(text) || lessonGoesOn(text, context.conversation_history);
   const worldQ = !!studentModel && !standing && !wordSearch && !(context.canCamera && looksVisual(text))
     && !/Relevant memories:|His own notes from/.test(String(memoryContext || ''))
-    && worldQuestionsOn(context.device_id) && (asksTheWorld(text) || asksForSomething(text) || followsWorld || asksAboutHisThing);
+    && worldQuestionsOn(context.device_id) && (asksTheWorld(text) || asksForSomething(text) || followsWorld || asksAboutHisThing || teaching);
   // A request to come up with something (a question for him, a joke): the same road to the bigger
   // model, its own rule there. The 2B voice model answered such a request with two words of
   // agreement, twice running (Nov 17).
-  const askedFor = worldQ && !asksTheWorld(text) && !followsWorld && !asksAboutHisThing;
-  const worldRule = (gate) => 'He asked something that needs real knowledge or judgment. Answer it correctly and plainly, the way a smart friend would out loud, in one to three short spoken sentences, talking to him as "you". Give the real figure, step or reason when there is one. If you are not sure, say so in a few words and give what you do know; never make up a term, a number or a product. When he asks which brand, make or option is best or what to buy, name the two or three best known ones and what each is known for, and say what the choice depends on: that is what you know, not something made up. Never tell him to look it up, read the reviews or check for himself. Stay on his question: nothing about his work, his projects or the background line unless he asked.'
+  const askedFor = worldQ && !teaching && !asksTheWorld(text) && !followsWorld && !asksAboutHisThing;
+  const worldRule = (gate) => 'He asked something that needs real knowledge or judgment. Answer it correctly and plainly, the way a smart friend would out loud, in one to three short spoken sentences, talking to him as "you". Give the real figure, step or reason when there is one. If you are not sure, say so in a few words and give what you do know; never make up a term, a number or a product. When he asks which brand, make or option is best or what to buy, name the two or three best known ones and what each is known for, and say what the choice depends on: that is what you know, not something made up. Never tell him to look it up, read the reviews or check for himself. When the right answer depends on something about him you do not know (which car, what size, his budget, where exactly), give the one thing that is true either way in a sentence and ask him the one question that matters most, as a friend would ("What car is it, and do you know the tyre size?"). When he asks what you think will happen, give your real view and the reason for it from what the conversation says, never a bare yes or no. Stay on his question: nothing about his work, his projects or the background line unless he asked.'
+      + (teaching ? ' He wants to be taught one step at a time: give only the next step with the words he needs, then check he is with you in a few words; when he says he did it, the next step.' : '')
       + (gate ? ' If he was not talking to you (the TV, someone else in the room), reply {"intent":"ambient","addressed":0.1,"response":"[AMBIENT]"}.' : '');
   const worldPrompt = (gate) => [
     'You are PAN, his voice assistant and a friend in the room. Reply ONLY as JSON: {"intent":"query","addressed":0.9,"response":"..."}',
@@ -4488,7 +4536,7 @@ answer an earlier question, and do not narrate what the context blocks mention.`
   // (lookup-source.js teasersOnly).
   const TITLES_HINT = 'These notes are only page titles, not answers: if they do not answer his question, answer it from what you know, plainly.';
   const worldPromptHub = (gate, notesIn, again = false) => worldPromptHubWith(gate, notesIn && teasersOnly(notesIn.map(shortNote)) ? null : notesIn, again);
-  const worldPromptHubWith = (gate, notes, again = false) => hubPrompt((askedFor ? 'ASKED' : notes ? (again ? 'LOOKED_SEARCH' : 'LOOKED') : 'WORLD') + (gate ? '_MAYBE' : ''), [worldHistory, nowLine(),
+  const worldPromptHubWith = (gate, notes, again = false) => hubPrompt((teaching ? 'TEACH' : askedFor ? 'ASKED' : notes ? (again ? 'LOOKED_SEARCH' : 'LOOKED') : 'WORLD') + (gate ? '_MAYBE' : ''), [worldHistory, nowLine(),
     shelf.block,
     // Looked up text is someone else's words (outside-text.js): marked, with its rule line.
     notes ? (notesFrom === 'wikipedia' ? 'Notes, from Wikipedia:\n' : 'Notes, looked up on the web just now:\n') + wrapOutside(notes.map((n) => '- ' + shortNote(n)).join('\n'), notesFrom === 'wikipedia' ? 'Wikipedia' : 'web page')
@@ -4613,7 +4661,8 @@ answer an earlier question, and do not narrate what the context blocks mention.`
     return mid;
   };
   const bigAsk = (prompt, kind, extra = '') => hubBig
-    ? plainAsReply(askAIStreamWithFallback(hubPrompt(kind, hubParts(prompt, kind, extra), hubSelf()), { ...streamOpts, chain: [hubBig, ...cloudFirst()].slice(0, 3), firstTokenMs: WORLD_LOCAL_MS, temperature: HUB_TEMPERATURE }), HUB_SENTENCES)
+    ? plainAsReply(noRepeat((note) => askAIStreamWithFallback(hubPrompt(kind, hubParts(prompt, kind, [extra, note].filter(Boolean).join(' ')), hubSelf()), { ...streamOpts, chain: [hubBig, ...cloudFirst()].slice(0, 3), firstTokenMs: WORLD_LOCAL_MS, temperature: HUB_TEMPERATURE }),
+      recentPanLines(context.conversation_history)), HUB_SENTENCES)
     : askAIStreamWithFallback(prompt, cloudOpts());
   // The situation goes first, as background: placed next to his line it pulled "How's it
   // going?" into room talk (hub bench, 2026-11-11, and 2026-11-03).
@@ -4795,8 +4844,7 @@ answer an earlier question, and do not narrate what the context blocks mention.`
       }
     }
     if (!standing && !context.clean) {
-      let proj = null;
-      try { proj = await projectTurn(text); } catch (e) { console.warn('[routeStream] projects:', e.message); }
+      const proj = await projectFind;
       mark('projects_check');
       if (proj?.say) {
         console.log(`[routeStream] project list (${proj.why}) from the notes, no model`);

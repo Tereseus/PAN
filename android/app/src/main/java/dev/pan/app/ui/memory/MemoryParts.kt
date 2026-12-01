@@ -27,7 +27,7 @@ internal fun MemoryPartPicker(part: MemoryPart, onPick: (MemoryPart) -> Unit) {
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             MemoryPart.entries.forEach { p ->
                 DropdownMenuItem(text = { Text(p.label, fontWeight = if (p == part) FontWeight.SemiBold else FontWeight.Normal) },
-                    onClick = { open = false; onPick(p) })
+                    onClick = { open = false; dev.pan.app.network.UseLog.used("memory", "part ${p.label}"); onPick(p) })
             }
         }
     }

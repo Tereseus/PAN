@@ -44,10 +44,15 @@ export function normalizeHeard(text) {
 // thing in front of him. That line took a photo of the dashboard in the car (2026-11-18).
 const A_THREAD = /\b(?:thread|threads|session|conversation|conversations)\b/;
 
+// "Look it up": a search, never a photo. SHOWING's "why don't you look" took a photo of the floor
+// for a line asking ΠAN to look the reason up (Dec 1, board 1186).
+const LOOK_UP = /\blook(?:ing)? (?:(?:it|that|this|them|those) )?up\b|\blook(?:ing)? into\b|\b(?:search|google)\b/;
+
 export function asksForCamera(text) {
   const t = normalizeHeard(text);
   if (PHRASES.some((p) => t.includes(p))) return true;
   if (WITH_CAMERA.test(t)) return true;
+  if (LOOK_UP.test(t)) return false;
   if (SHOWING.test(t) && !A_THREAD.test(t)) return true;
   const m = t.match(DEICTIC);
   return !!m && TAIL.test(m[3]);

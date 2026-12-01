@@ -23,6 +23,7 @@ class PanApplication : Application() {
         val incognito = ScopeHolder.saved(this)
             ?: (runCatching { runBlocking(Dispatchers.IO) { dataRepository.getSetting("incognito_mode") } }.getOrNull() == "true")
         ScopeHolder.set(this, incognito)
+        dev.pan.app.network.UseLog.shipper = logShipper
 
         // Catch uncaught exceptions and ship to PAN server before crashing
         val defaultHandler = Thread.getDefaultUncaughtExceptionHandler()

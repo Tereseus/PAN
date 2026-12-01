@@ -19,7 +19,12 @@ router.get('/', async (req, res) => {
 // The picker (smart-model-pick.js): every smart model this hub can use, and the person's pick.
 router.get('/choices', async (req, res) => {
   if (req.user?.role !== 'owner') return res.status(403).json({ error: 'owner only' });
-  try { res.json({ ok: true, current: smartModel(), choices: await smartModelChoices(), test: testState() }); }
+  try {
+    const { openRouterConnected } = await import('../openrouter-connect.js');
+    res.json({ ok: true, current: smartModel(), choices: await smartModelChoices(), test: testState(),
+      // Connect OpenRouter (board 1127): open `start` in a browser on the hub computer.
+      openrouter: { connected: openRouterConnected(), start: '/api/v1/setup/smart-model/openrouter/start' } });
+  }
   catch (e) { res.status(500).json({ ok: false, error: e.message }); }
 });
 // "Test it on this computer" (smart-model-test.js): the made-up twin bench with one choice, here.
@@ -36,6 +41,31 @@ router.post('/test', async (req, res) => {
 router.get('/test', (req, res) => {
   if (req.user?.role !== 'owner') return res.status(403).json({ error: 'owner only' });
   res.json({ ok: true, test: testState() });
+});
+// Connect OpenRouter (openrouter-connect.js, board 1127): opened in a browser on the hub computer.
+// /start sends the browser to openrouter.ai; OpenRouter sends it back to /callback with a code.
+router.get('/openrouter/start', async (req, res) => {
+  if (req.user?.role !== 'owner') return res.status(403).json({ error: 'owner only' });
+  const { startConnect } = await import('../openrouter-connect.js');
+  // OpenRouter sends the browser back to localhost only: the port this page was opened on, else 7777.
+  const host = String(req.headers.host || '');
+  const port = /^(?:localhost|127\.0\.0\.1)(?::\d+)?$/.test(host) ? (host.split(':')[1] || '80') : '7777';
+  res.redirect(startConnect(`http://localhost:${port}`).url);
+});
+router.get('/openrouter/callback', async (req, res) => {
+  if (req.user?.role !== 'owner') return res.status(403).json({ error: 'owner only' });
+  const { finishConnect, OPENROUTER_DEFAULT } = await import('../openrouter-connect.js');
+  const r = await finishConnect({ code: req.query.code, nonce: req.query.nonce });
+  let picked = false;
+  if (r.ok) {
+    console.log('[PAN Settings] OpenRouter connected (key kept, not shown)');
+    // Connected from the smart model screen means he wants it: it becomes the pick unless one is already set.
+    try { const { smartModelMissing } = await import('../smart-model-pick.js'); if (smartModelMissing()) picked = !!(await setSmartModel(OPENROUTER_DEFAULT)); } catch {}
+  }
+  const body = r.ok
+    ? `<h2>OpenRouter is connected.</h2><p>${picked ? 'ΠAN will ask DeepSeek V4.1 Flash through OpenRouter for hard questions.' : 'You can pick an OpenRouter model on the smart model screen.'} You can close this page.</p>`
+    : `<h2>OpenRouter is not connected.</h2><p>${r.error.replace(/[<>&]/g, '')}</p>`;
+  res.status(r.ok ? 200 : 400).type('html').send(`<!doctype html><meta charset="utf-8"><title>ΠAN</title><body style="font-family:sans-serif;max-width:32em;margin:3em auto">${body}</body>`);
 });
 router.put('/', async (req, res) => {
   if (req.user?.role !== 'owner') return res.status(403).json({ error: 'owner only' });

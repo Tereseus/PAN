@@ -105,6 +105,12 @@ export async function smartModelChoices() {
       out.push({ id: `cli:${t.id}${c.suffix}`, name: c.label || t.name.replace(/\s*\(.*\)$/, ''), kind: 'terminal', note: c.note });
     }
   }
+  // OpenRouter, once connected (openrouter-connect.js, board 1127): pay per question from their own credit.
+  try {
+    const { openRouterConnected, OPENROUTER_DEFAULT } = await import('./openrouter-connect.js');
+    if (openRouterConnected()) out.push({ id: OPENROUTER_DEFAULT, name: 'DeepSeek V4.1 Flash (OpenRouter)', kind: 'openrouter',
+      note: 'Your OpenRouter account, paid per question from its credit. Your hard questions go to OpenRouter and DeepSeek. About 1 second.' });
+  } catch {}
   out.push(...await localModels());
   for (const c of out) {
     const b = benchLine(c.id); if (b) c.bench = b;

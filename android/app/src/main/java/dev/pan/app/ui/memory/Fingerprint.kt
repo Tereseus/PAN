@@ -22,6 +22,9 @@ object Fingerprint {
 
     /** Shows the system sheet, or the PIN where there is no fingerprint. [onResult] gets true only for a real match. */
     fun ask(context: Context, title: String, subtitle: String, onResult: (Boolean) -> Unit) {
+        val inner = onResult
+        @Suppress("NAME_SHADOWING")
+        val onResult: (Boolean) -> Unit = { ok -> dev.pan.app.network.UseLog.used("fingerprint", title, ok); inner(ok) }
         if (!ready(context)) { if (Pin.allowed(context)) Pin.ask(context, title, onResult) else onResult(false); return }
         runCatching {
             val executor = context.mainExecutor

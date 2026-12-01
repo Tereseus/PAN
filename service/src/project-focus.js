@@ -10,6 +10,9 @@
 
 export const WAITING_ON_ME = /\b(?:who(?:'s| is| are)?|anyone|anybody|is anyone|is anybody)\b[^?.!]*\bwait(?:ing)? (?:on|for) (?:me|us)\b|\bwho (?:do|have) i (?:still )?(?:owe|need to (?:answer|reply to|get back to))\b|\bwho (?:haven'?t|have not) i (?:answered|replied to)\b/i;
 export const I_WAIT_ON = /\bwho (?:am i|are we) (?:still )?waiting (?:on|for)\b|\bwho (?:still )?owes (?:me|us)\b|\bwho do (?:i|we) wait (?:on|for)\b/i;
+// "What about my other projects?", "what projects do I have", "what am I working on" (Dec 1, board
+// 1187: the voice model said he had none). Answered with the notes' project names, no model.
+export const MY_PROJECTS = /\b(?:my|our) (?:other |current |main |own )?projects\b|\bwhat (?:projects|things) (?:do|am|are) (?:i|we) (?:have|working on|doing)\b|\bwhat am i working on\b/i;
 export const QUESTION = /\?\s*$|^(?:who|what|when|where|why|how|which|is|are|did|do|does|should|can|could|has|have|will|was)\b/i;
 export const SELF_NOW = /\bwhat version\b|\b(?:are|were) you\b[^?.!]{0,30}\b(?:updated?|on the latest|running|online|listening|muted|charged|awake)\b|\b(?:what'?s|what is) your (?:version|battery|status)\b/i;
 
@@ -80,6 +83,7 @@ export async function routeProject(notes, text, { meaning, MEANING = 0.78, skipE
   if (!t || t.length > 300 || !notes?.projects?.length) return null;
   if (WAITING_ON_ME.test(t)) return { list: 'waiting_on_you' };
   if (I_WAIT_ON.test(t)) return { list: 'you_wait_on' };
+  if (MY_PROJECTS.test(t)) return { list: 'all_projects' };
   if (!QUESTION.test(t)) return null;
   if (SELF_NOW.test(t)) return null;
   const waitingLines = [...(notes.waiting_on_owner || []), ...(notes.owner_waiting_on || [])];

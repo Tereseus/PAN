@@ -342,6 +342,11 @@ export async function projectTurn(text) {
     const say = sayList(notes.owner_waiting_on.map(whoOf), 'owe you something.');
     return say ? { say: `You're waiting on ${say.replace(/ owe you something\.$/, '')}.`, why: 'list_you_wait_on' } : null;
   }
+  if (r.list === 'all_projects') {
+    const names = notes.projects.map((p) => p.name).filter(Boolean);
+    const say = sayList(names, names.length === 1 ? 'is the project in your notes.' : 'are the projects in your notes.');
+    return say ? { say: `${say} Ask about any of them.`, why: 'list_all_projects' } : null;
+  }
   const f = focusNotes(notes, t, r);
   return { ask: answerPrompt(f.notes, t, notes.written_at), why: r.why, scope: f.scope };
 }

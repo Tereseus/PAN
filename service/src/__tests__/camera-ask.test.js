@@ -47,6 +47,8 @@ test('complaints, other cameras and names do not', () => {
     'what is that movie called, the one with the dreams',
     "I'm looking forward to it",
     'Hey how\'s it going?',
+    "well why don't you look it up and tell me why the bread went flat",
+    "why don't you look that up", 'can you look into it', 'search it', 'look it up please',
   ]) eq(asksForCamera(s), false, s);
 });
 

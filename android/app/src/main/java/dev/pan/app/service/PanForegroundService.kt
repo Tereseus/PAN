@@ -2467,6 +2467,10 @@ class PanForegroundService : Service() {
 
                 // Sentence buffer for streaming TTS — speak each sentence as it arrives
                 val sentenceBuf = StringBuilder()
+                // Every word of the reply that came in, so a reply cut short by his next line still
+                // shows on Home and stays in the talk (board 1183: in the car on Dec 1 replies showed
+                // and then vanished at his next question).
+                val streamedAll = StringBuilder()
                 var firstChunkTime = 0L
                 var sentBytes = 0L
                 var sentMs = 0L
@@ -2534,6 +2538,7 @@ class PanForegroundService : Service() {
                             currentFiller.value = ""
                         }
                         sentenceBuf.append(chunk)
+                        streamedAll.append(chunk)
                         // Speak each complete sentence as it arrives. 。！？ too: a reply in
                         // Japanese has no ASCII stop, so it waited for the whole reply.
                         val buf = sentenceBuf.toString()
@@ -2584,6 +2589,13 @@ class PanForegroundService : Service() {
                 if (dev.pan.app.audio.TurnRules.silentNoAnswer(stillWanted, response?.intent)) {
                     panLog("Turn no longer wanted (${response?.intent ?: "cancelled"}), silent: ${text.take(40)}")
                     if (response?.intent == "cancelled") VoiceEvents.emit("drop", "reason" to "cancelled", "text" to text)
+                    // Words of it already came in (and were spoken): they were said, so they stay.
+                    val cut = streamedAll.toString().trim()
+                    if (promoted && cut.isNotBlank() && cut != "[AMBIENT]") {
+                        withContext(Dispatchers.Main) { addToHistory("PAN", cut) }
+                        persistHistoryTurn("assistant", cut)
+                        runCatching { dataRepository.addPanResponse(cut, ms = if (firstChunkTime > 0L) firstChunkTime - startTime else null) }
+                    }
                     return@launch
                 }
                 if (!promoted) panLog("Tentative clip not for ΠAN (${response?.intent}/${response?.reason}): the waiting question stands")

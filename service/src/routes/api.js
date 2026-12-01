@@ -16,6 +16,7 @@ import { transcribePcm16, transcribeAnyLanguage, warmHubAsr } from '../hub-asr.j
 import { pauseForTalk, listThings, getThing, writeThingNow } from '../memory/things.js';
 import { benchContext } from '../bench-context.js';
 import { turnBegan, turnEnded } from '../turn-watch.js';
+import { checkTurn } from '../turn-check.js';
 import { recordTiming, turnTimings, startSteps, step, stepsSoFar, endSteps, speechGaps } from '../voice-timing.js';
 import { keepTurnAudio } from '../turn-audio.js';
 import { turnParts, answeredBy } from '../turn-parts.js';
@@ -2300,7 +2301,12 @@ router.post('/query/stream', async (req, res) => {
   res.setHeader('X-Accel-Buffering', 'no');
   res.flushHeaders();
 
+  // What the turn sent, for its own check at the end (turn-check.js, board 1185).
+  let doneResult = null;
+  let firstChunkMs = null;
   const send = (obj) => {
+    if (obj?.type === 'done') doneResult = obj.result || null;
+    else if (obj?.type === 'chunk' && firstChunkMs == null && String(obj.text || '').trim()) firstChunkMs = Date.now() - turnStart;
     if (!res.writableEnded) res.write(`data: ${JSON.stringify(obj)}\n\n`);
   };
   const sendKeepalive = () => {
@@ -2827,6 +2833,7 @@ router.post('/query/stream', async (req, res) => {
     let parts;
     try { parts = turnParts(stepsSoFar(turnId), turnTimings(turnId), answeredBy(turnId)) || undefined; } catch {}
     endSteps(turnId, { device: deviceName, bench: !!bench || undefined, parts });
+    checkTurn({ turn: turnId, device: realId, bench: !!bench, heard: text, result: doneResult, firstMs: firstChunkMs });
   }
 
   if (!res.writableEnded) res.end();

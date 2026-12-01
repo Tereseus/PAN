@@ -322,6 +322,29 @@ export function asksForSomething(text) {
   return false;
 }
 
+// ── Being taught ────────────────────────────────────────────────────────────
+// "Teach me to tie a bowline, step by step" got "I can. Let's do it." from the voice model, and "I
+// made the loop, what now?" got "The loop is the hardest part." (teaching bench, Nov 28, board 1124).
+// A teach ask, and the short lines that carry a lesson on, go to the bigger model's TEACH rule.
+const TEACH = /\b(?:teach me|coach me|show me how|walk me through|talk me through|guide me through|explain how (?:to|i|you|do)|step by step|one step at a time|how do (?:i|you) (?:make|tie|fix|do|set up|cook|bake|change|build|start|use|play|draw|fold|clean|replace|install|wire|solder|knit|sew)\b)/;
+
+/** His line asks to be taught or walked through something. */
+export function asksToBeTaught(text) {
+  return TEACH.test(String(text || '').toLowerCase().replace(/[‘’]/g, "'"));
+}
+
+/**
+ * A lesson is going on: he asked to be taught in his last few lines (the last 8 of the talk) and
+ * this line is short ("Eggs are whisked.", "What's a fret?", "Done. Next?"). A long line is
+ * something new and goes its own way.
+ */
+export function lessonGoesOn(text, history) {
+  const t = String(text || '').trim();
+  if (!t || t.split(/\s+/).length > 16) return false;
+  const lines = String(history || '').split('\n').filter((l) => l.trim()).slice(-8);
+  return lines.some((l) => /^(?:you|user)\s*:/i.test(l) && asksToBeTaught(l.replace(/^[^:]*:/, '')));
+}
+
 // ── Held readings ───────────────────────────────────────────────────────────
 // A Sims need does not reset every tick; neither does this. A new reading replaces the held
 // one only when it is clearly stronger, or the held one has faded.

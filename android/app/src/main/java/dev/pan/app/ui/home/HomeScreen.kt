@@ -441,10 +441,13 @@ private fun TalkPhoto(path: String) {
     var full by remember(path) { mutableStateOf(false) }
     bitmap?.let {
         Image(
+            // The whole picture, never a crop (board 1189, Dec 1: a sword was cut off in the talk).
             bitmap = it.asImageBitmap(), contentDescription = "Picture ΠAN took. Tap to see it full size",
-            contentScale = ContentScale.Crop,
-            modifier = Modifier.padding(bottom = 8.dp).fillMaxWidth().heightIn(max = 190.dp).clip(RoundedCornerShape(12.dp))
-                .clickable { full = true }
+            contentScale = ContentScale.Fit,
+            modifier = Modifier.padding(bottom = 8.dp).fillMaxWidth()
+                .aspectRatio((it.width.toFloat() / it.height.coerceAtLeast(1)).coerceIn(0.5f, 2.5f))
+                .heightIn(max = 420.dp).clip(RoundedCornerShape(12.dp))
+                .clickable { full = true; dev.pan.app.network.UseLog.used("talk", "photo full size") }
         )
     }
     if (full) {
