@@ -7,7 +7,7 @@
 import { appendFile } from 'fs';
 import { join } from 'path';
 import { getDataDir } from './platform.js';
-import { isBench } from './bench-context.js';
+import { isBench, turnOf } from './bench-context.js';
 
 // Kept for good (owner, Nov 26: "why would we ever get rid of the turn's timing?"). Until then one
 // 5 MB file rolled over into a single .1, and benchmark runs filled it, so real turns were gone
@@ -97,4 +97,30 @@ export function speechGaps(lines = []) {
     gaps.push({ ms: c.play - a.end, text_late: text, build_late: build });
   }
   return gaps;
+}
+
+/**
+ * What a model call read and wrote, logged against the voice turn it ran for (board 1171): how
+ * many prompt tokens were read fresh and how many came from the server's cache, and how long the
+ * read and the writing took. Before this nothing said whether a slow turn read its prompt cold,
+ * so a lost cache (a model load, a restart, a changed line near the top) could not be counted.
+ * Outside a turn (background work) nothing is written.
+ * fields: { server: 'hub'|'reader'|'ollama', part, slot, model, fresh, cached, read_ms, wrote, write_ms }
+ */
+export function noteReads(fields) {
+  const t = turnOf();
+  if (!t) return;
+  const row = { turn: t.turn, device: t.device, stage: 'reads' };
+  for (const [k, v] of Object.entries(fields)) {
+    if (v == null || v === '') continue;
+    row[k] = typeof v === 'number' ? Math.round(v * 10) / 10 : v;
+  }
+  if (row.fresh > 0 && row.read_ms > 0) row.read_per_s = Math.round(row.fresh / (row.read_ms / 1000));
+  if (row.wrote > 0 && row.write_ms > 0) row.write_per_s = Math.round(row.wrote / (row.write_ms / 1000) * 10) / 10;
+  try { recordTiming(row); } catch {}
+}
+
+/** llama-server's timings object as noteReads fields. */
+export function readsFromTimings(t = {}) {
+  return { fresh: t.prompt_n, cached: t.cache_n, read_ms: t.prompt_ms, wrote: t.predicted_n, write_ms: t.predicted_ms };
 }

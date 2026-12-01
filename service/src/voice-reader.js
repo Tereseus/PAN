@@ -4,6 +4,8 @@
 // of its reply instead of writing it, so the first spoken word doesn't wait on either.
 // Hub CPU, Syrinx r10, 2026-11-05: 0.98 s -> 0.2 s on a short conversation, 1.9 s -> 0.47 s on a
 // long one with read ahead alone. Model names: "reader:<ollama model>". See docs/FEATURES.md.
+import { noteReads, readsFromTimings } from './voice-timing.js';
+
 export const READER_PORT = 7786;
 const BASE = `http://127.0.0.1:${READER_PORT}`;
 
@@ -60,7 +62,9 @@ export function keepReaderWarm() {
 
 async function read(prompt) {
   const r = await post('/completion', { prompt, n_predict: 0, cache_prompt: true }, AbortSignal.timeout(10_000));
-  await r.text();
+  const body = await r.text();
+  // A read ahead inside a turn is logged too (board 1171): it is where the turn's reading went.
+  try { const t = JSON.parse(body)?.timings; if (t) noteReads({ server: 'reader', part: 'ahead', ...readsFromTimings(t) }); } catch {}
 }
 
 let _warmed = '';
@@ -103,6 +107,7 @@ async function* completion(prompt, maxTokens, signal, usageOut, copy) {
         usageOut.input_tokens += obj.timings?.prompt_n || 0;
         usageOut.output_tokens += obj.timings?.predicted_n || 0;
       }
+      if (obj.stop && obj.timings) noteReads({ server: 'reader', part: 'reply', ...readsFromTimings(obj.timings) });
     }
   } } finally { reader.cancel().catch(() => {}); }
 }
@@ -125,6 +130,7 @@ export async function* readerStream(prompt, maxTokens, signal, usageOut = null, 
   if (!r.ok) throw new Error(`voice reader ${r.status}`);
   const who = await r.json();
   if (usageOut) usageOut.input_tokens += who.timings?.prompt_n || 0;
+  if (who.timings) noteReads({ server: 'reader', part: 'who', ...readsFromTimings(who.timings) });
   const odds = who.completion_probabilities?.[0]?.top_logprobs || [];
   const pPan = Math.exp(odds.find((t) => t.token === 'pan')?.logprob ?? -Infinity);
   // probe: the caller's object gets the odds, so a bench can replay other thresholds (2026-11-12).

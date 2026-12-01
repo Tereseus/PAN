@@ -18,6 +18,7 @@ import { withOutsideRule } from './outside-text.js';
 import { getSecret } from './secrets.js';
 import { runCli } from './cli-models.js';
 import { hubLlmUsable, callHubLlmStream, VOICE_SLOT, BACKGROUND_SLOT } from './hub-llm.js';
+import { noteReads } from './voice-timing.js';
 
 const ANTHROPIC_URL = 'https://api.anthropic.com/v1/messages';
 
@@ -464,6 +465,8 @@ async function* callOllamaStream(prompt, ollamaModel, maxTokens, signal, usageOu
           usageOut.input_tokens  = obj.prompt_eval_count || 0;
           usageOut.output_tokens = obj.eval_count || 0;
         }
+        // Ollama counts only the tokens it read fresh; it says nothing of its cache (board 1171).
+        if (obj.done) noteReads({ server: 'ollama', model: ollamaModel, fresh: obj.prompt_eval_count, read_ms: obj.prompt_eval_duration / 1e6, wrote: obj.eval_count, write_ms: obj.eval_duration / 1e6 });
       }
     }
     if (!headDone && head) yield head;

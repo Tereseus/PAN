@@ -11,6 +11,7 @@
 // On with setting hub_model_server = "on" (steward starts the server, llm.js routes voice turns to
 // it). Off, or the server down, everything goes to Ollama as before.
 import { get } from './db.js';
+import { noteReads, readsFromTimings } from './voice-timing.js';
 
 export const HUB_LLM_PORT = 7788;
 
@@ -68,6 +69,7 @@ export async function* callHubLlmStream(prompt, maxTokens, signal, usageOut = nu
   const reader = resp.body.getReader();
   const dec = new TextDecoder();
   let buf = '';
+  let timings = null;
   try {
     while (true) {
       const { value, done } = await reader.read();
@@ -83,11 +85,15 @@ export async function* callHubLlmStream(prompt, maxTokens, signal, usageOut = nu
         let j;
         try { j = JSON.parse(data); } catch { continue; }
         if (j.usage && usageOut) { usageOut.input_tokens = j.usage.prompt_tokens || 0; usageOut.output_tokens = j.usage.completion_tokens || 0; }
+        if (j.timings) timings = j.timings;
         const piece = j.choices?.[0]?.delta?.content;
         if (piece) yield piece;
       }
     }
   } finally {
     try { reader.cancel(); } catch {}
+    // Read fresh vs from the cache for this turn (board 1171). The server sends its timings with
+    // the last chunk; a caller that stopped early gets none, and nothing is logged.
+    if (timings) noteReads({ server: 'hub', slot, model: hubLlmModel(), ...readsFromTimings(timings) });
   }
 }

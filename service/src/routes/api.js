@@ -2797,9 +2797,11 @@ router.post('/query/stream', async (req, res) => {
     // Turns running now: background model work (talk-threads.js naming) waits for none.
     globalThis.__panTurnsRunning = (globalThis.__panTurnsRunning || 0) + 1;
     try {
-      if (bench) await benchContext.run({ bench: true }, runTurn);
-      else if (forget) await benchContext.run({ bench: true, forget: true }, runTurn);
-      else await runTurn();
+      // The turn id rides along so a model call deep inside can log its reads (board 1171).
+      const turnTag = { turn: turnId, device: realId };
+      if (bench) await benchContext.run({ bench: true, ...turnTag }, runTurn);
+      else if (forget) await benchContext.run({ bench: true, forget: true, ...turnTag }, runTurn);
+      else await benchContext.run(turnTag, runTurn);
     } finally { globalThis.__panTurnsRunning = Math.max(0, (globalThis.__panTurnsRunning || 1) - 1); }
   } catch (err) {
     // An abort is not a failure: it means a newer utterance superseded this
