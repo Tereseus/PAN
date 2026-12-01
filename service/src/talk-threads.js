@@ -422,23 +422,31 @@ export async function findThread({ orgId = 'org_personal', device = null, text, 
   if (!st) return null;
   if (!bench) loadToday(orgId, st);
   const topicWords = String(text || '').replace(REACH_WORDS, ' ').replace(/\s+/g, ' ').trim() || String(text || '');
+  // Where the time goes (board 1184: his thread lookups took about 1.2 s on Dec 1), logged when slow.
+  const t0 = Date.now();
+  const took = {};
   const vecs = await embedBatch([topicWords], timeoutMs);
+  took.embed = Date.now() - t0;
   const q = vecs?.[0];
   if (!q) return null;
   const qStems = contentStems(topicWords);
   let pool = st.threads.filter((t) => bench || Date.now() - t.last_at <= DAY_MS);
-  if (W_CARD > 0) await freshCards(pool, Math.max(timeoutMs, 4000));
+  if (W_CARD > 0) { const c0 = Date.now(); await freshCards(pool, Math.max(timeoutMs, 4000)); took.cards = Date.now() - c0; }
   let best = null;
   const pick = (list) => { for (const th of list) { const s = score(th, q, qStems); if (!best || s > best.score) best = { thread: th, score: s }; } };
   pick(pool);
   if (!bench && (!best || best.score < FIND_MIN)) {
+    const o0 = Date.now();
     try {
       ensureSchema();
       const older = all(`SELECT * FROM talk_threads WHERE org_id = :org AND last_at < :since ORDER BY last_at DESC LIMIT 500`,
         { ':org': orgId, ':since': Date.now() - DAY_MS }).map(fromRow);
       pick(older);
     } catch (e) { console.warn('[threads] older:', e.message); }
+    took.older = Date.now() - o0;
   }
+  const all_ms = Date.now() - t0;
+  if (all_ms > 300) console.log(`[threads] find took ${all_ms} ms (${Object.entries(took).map(([k, v]) => `${k} ${v}`).join(', ')}; ${pool.length} today)`);
   if (!best || best.score < FIND_MIN) return best ? { thread: null, score: best.score } : null;
   return { ...best, lines: pickLines(st, best.thread, q) };
 }

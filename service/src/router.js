@@ -351,6 +351,7 @@ const EARLY_MS = 30_000;
 const _early = new Map();   // line, lower case -> { at, q, promise }
 export function lookupEarly(text, device) {
   const t = String(text || '').trim();
+  threadEarly(t);
   if (t.split(/\s+/).length < 3) return null;
   if (!(panSpokeWithin(TALK_MS) || callsPanInLine(t))) return null;
   if (!asksTheWorld(t) || opinionOnly(t) || asksToBeTaught(t)) return null;
@@ -371,6 +372,26 @@ export function lookupEarly(text, device) {
   _early.set(key, { at: now, q, promise });
   console.log(`[routeStream] looking up early, while he finishes: ${JSON.stringify(q.slice(0, 60))}`);
   return promise;
+}
+// A line that reaches back to an earlier topic: its thread is looked for in the same gap (board 1184:
+// the search took about 1.2 s and the turn waited on it). Only his own talk (the phone streams only
+// for the owner), keyed by his words; the turn uses it when the words are the same.
+const _earlyThread = new Map();   // line, lower case -> { at, promise }
+function threadEarly(t) {
+  if (!t || !reachesBack(t)) return;
+  const key = t.toLowerCase();
+  const now = Date.now();
+  for (const [k, e] of _earlyThread) if (now - e.at > EARLY_MS) _earlyThread.delete(k);
+  if (_earlyThread.has(key)) return;
+  _earlyThread.set(key, { at: now, promise: findThread({ orgId: 'org_personal', text: t }).catch(() => null) });
+  console.log('[routeStream] looking for the earlier topic early, while he finishes');
+}
+function takeEarlyThread(text, orgId) {
+  const key = String(text || '').trim().toLowerCase();
+  const e = _earlyThread.get(key);
+  if (!e) return null;
+  _earlyThread.delete(key);
+  return (orgId || 'org_personal') === 'org_personal' && Date.now() - e.at <= EARLY_MS ? e.promise : null;
 }
 function takeEarly(text, q) {
   const key = String(text || '').trim().toLowerCase();
@@ -3947,7 +3968,7 @@ export async function* routeStream(text, context = {}) {
   // pick for dinner", "my AI picked ..."): its talk thread is looked up now, alongside the rest of
   // the turn, and used below (talk-threads.js, board 1143). Everyday lines never look.
   const reach = !interpreting && !claudeQuiet && context.wearer !== false ? reachesBack(text) : null;
-  const threadFind = reach ? findThread({ orgId: context.org_id || 'org_personal', device: context.device_id, text, bench: /-bench$/.test(String(context.device_id || '')) }).catch(() => null) : null;
+  const threadFind = reach ? (takeEarlyThread(text, context.org_id) || findThread({ orgId: context.org_id || 'org_personal', device: context.device_id, text, bench: /-bench$/.test(String(context.device_id || '')) }).catch(() => null)) : null;
   // The project check reads only his words, so it starts now, beside the tool lookups, not after
   // them (board 1184: in the car on Dec 1 tool_blocks and projects_check ran in a row, up to 300 ms
   // each). Used at projects_check below; an error there is the same as no project.
