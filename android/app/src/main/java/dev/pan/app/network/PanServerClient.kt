@@ -489,8 +489,11 @@ class PanServerClient @Inject constructor(
                 // Sent as G.711 mu-law, half the bytes (Nov 14: on his 4G hotspot the upload was most
                 // of the wait). The hub turns it back into PCM16; its speech model heard 28 of 30 test
                 // lines the same both ways (the two that differed were Spanish and Japanese, garbled both ways).
+                // The silence before he starts, after he stops and inside long pauses stays on the phone
+                // (util/TrimSilence.kt, Dec 1: 39% of the sound sent was silence).
                 if (audio != null && audio.isNotEmpty()) {
-                    val u = ByteArray(audio.size) { i -> ulaw(audio[i].toInt()) }
+                    val sound = dev.pan.app.util.TrimSilence.trim(audio)
+                    val u = ByteArray(sound.size) { i -> ulaw(sound[i].toInt()) }
                     put("audio_ulaw", android.util.Base64.encodeToString(u, android.util.Base64.NO_WRAP))
                 }
             }.toString().toRequestBody("application/json".toMediaType())
