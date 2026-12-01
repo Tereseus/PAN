@@ -342,8 +342,15 @@ export function lessonGoesOn(text, history) {
   const t = String(text || '').trim();
   if (!t || t.split(/\s+/).length > 16) return false;
   const lines = String(history || '').split('\n').filter((l) => l.trim()).slice(-8);
-  return lines.some((l) => /^(?:you|user)\s*:/i.test(l) && asksToBeTaught(l.replace(/^[^:]*:/, '')));
+  const his = (l) => /^(?:you|user)\s*:/i.test(l);
+  // ΠAN's last line has to be a lesson step, which ends with its check (withTeachCheck in
+  // router.js). Without it, a teach ask that went nowhere (the reply could not help) made every
+  // short question for the next half hour end in "Got it?", and he asked why (Dec 1).
+  const panLast = [...lines].reverse().find((l) => !his(l));
+  if (!panLast || !(LESSON_CHECK.test(panLast) || /\?\s*$/.test(panLast))) return false;   // a step may end in its own question
+  return lines.some((l) => his(l) && asksToBeTaught(l.replace(/^[^:]*:/, '')));
 }
+const LESSON_CHECK = /\b(?:got it|tell me when|let me know when|say when|ready for the next|with me)\b[^.!?]*[.!?]?\s*$/i;
 
 // ── Held readings ───────────────────────────────────────────────────────────
 // A Sims need does not reset every tick; neither does this. A new reading replaces the held

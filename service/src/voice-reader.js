@@ -70,6 +70,22 @@ async function read(prompt) {
 
 let _warmed = '';
 
+// Where a turn's prompt first differs from what the server read last (Dec 1: his turns read about
+// 520 new tokens each, 2 to 3.5 s, with only about 450 from the cache). Only the hub's own log.
+export function splitAt(prev, next) {
+  let i = 0;
+  const n = Math.min(prev.length, next.length);
+  while (i < n && prev.charCodeAt(i) === next.charCodeAt(i)) i++;
+  return i;
+}
+function logSplit(prev, next) {
+  if (!prev) return;
+  const i = splitAt(prev, next);
+  if (next.length - i < 400) return;   // about 100 tokens or fewer to read: fine
+  const clip = (s) => s.replace(/\n/g, '⏎').slice(0, 140);
+  console.log(`[voice-reader] cache split at char ${i} of ${next.length} (last read ${prev.length}): was «${clip(prev.slice(Math.max(0, i - 60), i + 80))}» now «${clip(next.slice(Math.max(0, i - 60), i + 80))}»`);
+}
+
 /**
  * Reads what is known before his words arrive. The history goes first and on its own: the server
  * only keeps a restore point at the end of a read, and without one there a new minute in the
@@ -124,6 +140,7 @@ async function* completion(prompt, maxTokens, signal, usageOut, copy) {
  */
 export async function* readerStream(prompt, maxTokens, signal, usageOut = null, { minPan = 1, needPan = null, copy = false, probe = null, whoMs = 4000 } = {}) {
   const chat = OPEN + prompt + CLOSE;
+  logSplit(_lastPrompt, chat + TO);
   // Waits behind a read already running (1.6 s at worst), but a stuck server must not hold the turn.
   // whoMs: a bench turn arrives cold (nothing read ahead), so it gets longer; at 4 s 272 of 872
   // convbench turns fell back to Ollama and skipped this decision (hub, 2026-11-12).

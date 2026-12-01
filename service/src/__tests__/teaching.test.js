@@ -32,5 +32,13 @@ test('no lesson, or a long new line', () => {
   assert.equal(lessonGoesOn('Next?', old), false);
 });
 
+test('a teach ask that went nowhere is no lesson (Dec 1)', () => {
+  const nowhere = "You: show me how to fix this lamp\nPAN: I can't tell from here.\nYou: will it rain on Friday\nPAN: No, dry all day.";
+  assert.equal(lessonGoesOn('How soon before it is ready?', nowhere), false);
+  const finished = lesson + "\nYou: Done.\nPAN: Fold it over and slide it onto a plate. You're done, enjoy it.";
+  assert.equal(lessonGoesOn('Thanks, what time is it?', finished), false);
+  assert.equal(lessonGoesOn('What does fold mean?', lesson + "\nYou: Done.\nPAN: Pour the eggs into the hot pan. Got it?"), true);
+});
+
 console.log(failed ? `${failed} failed` : 'all passed');
 process.exit(failed ? 1 : 0);
