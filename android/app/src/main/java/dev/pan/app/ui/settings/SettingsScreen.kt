@@ -39,7 +39,7 @@ private val SETTINGS_PAGES = listOf(
     SettingsPage("voice", "Voice and sounds", "How ΠAN talks, where it reads reminders out, tones and vibration", Icons.Default.Notifications),
     SettingsPage("accessories", "Accessories", "Glasses, headphones, a watch", Icons.Default.Star),
     SettingsPage("privacy", "Privacy", "Incognito, the lock on Memory, what each device may use, the Data Dividend", Icons.Default.Lock),
-    SettingsPage("diagnostics", "Diagnostics", "How your hub is doing: speed, models, errors", Icons.Default.Build),
+    SettingsPage("diagnostics", "Diagnostics", "What is running, how ΠAN works, how your hub is doing", Icons.Default.Build),
     SettingsPage("about", "Updates and about", "This version, new versions, credits, send a report", Icons.Default.Refresh),
 )
 
@@ -116,12 +116,9 @@ fun SettingsScreen(
         ) {
             // The first screen: one row per group. Each opens its own page, so nothing is a long scroll.
             if (page.isEmpty()) {
-                // Settings as cards (SettingsCards.kt, the owner Dec 1). What is running now first, while
-                // anything runs (owner's devices only); then How ΠAN works (TierCards.kt, task 1131), drawn
-                // at once from its last copy; then one card per page, each with a live line.
-                RunningNowCard(viewModel)
-                TierCards(viewModel, snackbarHostState)
-                Text("Settings", style = MaterialTheme.typography.titleMedium)
+                // Settings as cards (SettingsCards.kt, the owner Dec 1): one card per page, each with a live
+                // line. What is running and How ΠAN works live in Diagnostics (0.5.83): people rarely change
+                // them, and the first screen stays a short, calm list.
                 val lines = rememberPageLines(viewModel, deviceName, beepEnabled, vibrationEnabled, incognitoMode)
                 SETTINGS_PAGES.forEach { entry ->
                     SettingsPageCard(entry.title, lines[entry.key] ?: entry.about, entry.icon) { page = entry.key }
@@ -482,7 +479,10 @@ fun SettingsScreen(
             DividendSwitch(viewModel, snackbarHostState)
             }
             if (page == "diagnostics") {
-            // How the hub is doing, in plain sections (Diagnostics.kt, app 0.5.71). For everyone.
+            // What is running now (owner's devices, only while something runs), then How ΠAN works
+            // (TierCards.kt, task 1131), then how the hub is doing (Diagnostics.kt, app 0.5.71, for everyone).
+            RunningNowCard(viewModel)
+            TierCards(viewModel, snackbarHostState)
             DiagnosticsSection(viewModel)
             }
             if (page == "about") {
