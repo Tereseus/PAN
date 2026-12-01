@@ -301,6 +301,25 @@ function startVoiceReader() {
 // the other slot idle: 131 against 344 to 353 tokens a second (2,200 cached, 172 new), a cold 500
 // tokens 179 against 509 (llama.cpp b12284 and Ollama's copy alike). Both map the same file, so the
 // weights are in memory once (a second server cost no measurable free memory).
+// Google's drafter for Gemma 4 E2B on the voice server (board 1170): setting hub_draft_model = the
+// path of its GGUF (google/gemma-4-E2B-it-assistant, Apache 2.0, converted with llama.cpp b12284).
+// It guesses one token ahead and Gemma checks it in the same pass. Hub, Nov 30, 21 made-up prompts:
+// writing 24.0 to 32.7 tokens a second in English (63% of guesses kept), 23.7 to 30.1 in Japanese
+// (54%), 23.5 to 26.1 in Greek (34%); two ahead was no better (Greek 24.0). The drafter server will
+// not start with --swa-full, and llama.cpp b12284 keeps the prompt start without it (restore points,
+// --ctx-checkpoints): 2,209 of 2,383 tokens came from the cache, reads 344 to 361 a second. Needs a
+// llama-server that knows draft-mtp (model_server_exe); unset or missing file: no drafter.
+function hubDraftModel() {
+  try {
+    const raw = String(get("SELECT value FROM settings WHERE key = 'hub_draft_model'")?.value || '').trim();
+    let v = raw;
+    try { const j = JSON.parse(raw); if (typeof j === 'string') v = j; } catch {}
+    v = v.trim();
+    if (v && /\.gguf$/i.test(v) && existsSync(v) && modelServerExe() !== READER_EXE) return v;
+  } catch {}
+  return null;
+}
+const draftArgs = (file) => ['--model-draft', file, '--spec-type', 'draft-mtp', '--spec-draft-n-max', '1'];
 const HUB_SERVERS = {
   voice: { port: HUB_LLM_PORT, log: 'hub-llm.log', label: 'hub model server',
     args: ['-c', '6144', '-t', '8', '-np', '1', '--prio', '1'], restore: true },
@@ -322,13 +341,14 @@ function startHubServer(kind) {
       // --swa-full keeps the prompt start for a model with sliding window attention (Gemma).
       // --jinja: the model's own chat template.
       await endReadersOnPort(srv.port);
+      const draft = kind === 'voice' ? hubDraftModel() : null;
       spawn(modelServerExe(), ['--model', file, '--port', String(srv.port), '--host', '127.0.0.1', ...srv.args, '-ngl', '0',
-        '--swa-full', '-cms', '8', '--cache-ram', '256', '--jinja', '--no-webui', '-lv', '2', ...(srv.restore ? ['--slot-save-path', slotDir()] : [])], {
+        ...(draft ? draftArgs(draft) : ['--swa-full']), '-cms', '8', '--cache-ram', '256', '--jinja', '--no-webui', '-lv', '2', ...(srv.restore ? ['--slot-save-path', slotDir()] : [])], {
         detached: true,
         stdio: ['ignore', log, log],
         windowsHide: true,
       }).unref();
-      console.log(`[Steward] Launched the ${srv.label} (${HUB_LLM_MODEL}) with ${modelServerExe()}`);
+      console.log(`[Steward] Launched the ${srv.label} (${HUB_LLM_MODEL}) with ${modelServerExe()}${draft ? `, drafter ${draft}` : ''}`);
       if (srv.restore) restoreWhenUp(srv.port, 'hub');
     } catch (err) {
       console.error(`[Steward] Failed to launch the ${srv.label}:`, err.message);

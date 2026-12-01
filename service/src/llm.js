@@ -17,7 +17,7 @@ import { tierOf } from './turn-parts.js';
 import { withOutsideRule } from './outside-text.js';
 import { getSecret } from './secrets.js';
 import { runCli } from './cli-models.js';
-import { hubLlmUsable, callHubLlmStream, VOICE_SLOT, BACKGROUND_SLOT } from './hub-llm.js';
+import { hubLlmUsable, callHubLlmStream, hubLlmModel, VOICE_SLOT, BACKGROUND_SLOT } from './hub-llm.js';
 import { noteReads } from './voice-timing.js';
 
 const ANTHROPIC_URL = 'https://api.anthropic.com/v1/messages';
@@ -259,6 +259,11 @@ async function* callGeminiStream(prompt, model, maxTokens, signal, usageOut = nu
 // Nov 30 a dev boot's warm-up pinned phi4-mini (4.8 GB, the dev database's world model) on the hub
 // while the hub was short of memory.
 const PIN = process.env.PAN_DEV === '1' ? '5m' : -1;
+// The model ΠAN's own hub model server holds (hub-llm.js) is only asked of Ollama while that server
+// is down or restarting, so Ollama keeps it a few minutes, not for good: pinned, every restart of
+// the server left a second 4.1 GB copy in Ollama next to it (seen three times on Nov 30, free
+// memory 2.2 GB of 29; the same second copy made the hub page out on Nov 30 morning).
+const pinFor = (model) => (model && model === hubLlmModel() ? '3m' : PIN);
 const VRAM_CHECK_EVERY_MS = 2 * 60 * 1000;
 const VRAM_REPAIR_COOLDOWN_MS = 10 * 60 * 1000;
 // The host PAN was configured to use on the previous call. When that changes
@@ -382,7 +387,7 @@ async function* callOllamaStream(prompt, ollamaModel, maxTokens, signal, usageOu
         // only unpinned one and the only latency-critical one. It is not about
         // load time - see guardModelOnGpu below for what it actually prevents.
         // A caller that runs now and then passes its own (askAI keepAlive).
-        keep_alive: keepAlive ?? PIN,
+        keep_alive: keepAlive ?? pinFor(ollamaModel),
         // temperature: only when the caller sets one (the hub's spoken answers, router.js HUB_TEMPERATURE).
         options: { num_predict: maxTokens, ...(typeof temperature === 'number' ? { temperature } : {}) },
       }),
@@ -964,7 +969,7 @@ async function askAIRaw(rawPrompt, { model, timeout = 15000, maxTokens = 300, ca
               // the model from reloading onto the CPU during a low-VRAM window. A caller that runs
               // once a day passes its own (voice-report's judge, 9.8 GB, sat loaded all day and
               // pushed the live models out to disk, Nov 30).
-              keep_alive: keepAlive ?? PIN,
+              keep_alive: keepAlive ?? pinFor(ollamaModel),
               options: { num_predict: maxTokens },
             }),
             signal: controller.signal,

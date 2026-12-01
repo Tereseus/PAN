@@ -258,6 +258,17 @@ export function subjectSpans(question, max = 16) {
   return out;
 }
 
+// Words he names with a capital that are not just the start of the sentence or the assistant's name.
+const NOT_NAMED = new Set(['pan', 'παν', 'i', 'hey', 'ok', 'okay', 'please', 'what', 'who', 'where', 'when', 'why', 'how', 'which', 'tell', 'is', 'are', 'do', 'does', 'can', 'could']);
+/** True when the question names something (a capitalised word) and no note mentions any of them. */
+export function missesNamed(question, notes = []) {
+  const words = String(question || '').match(/[\p{L}][\p{L}'-]*/gu) || [];
+  const named = words.slice(1).filter((w) => /^\p{Lu}/u.test(w) && w.length >= 3 && !NOT_NAMED.has(w.toLowerCase()));
+  if (!named.length) return false;
+  const text = notes.join(' ').toLowerCase();
+  return !named.some((w) => text.includes(w.toLowerCase().replace(/'s$/, '')));
+}
+
 /**
  * Notes for a question from offline Wikipedia: { notes: [line, ...], titles, ms, engine } or null.
  * Up to two articles; the lines that share most with the question (web-lookup.js pick), else the
@@ -289,6 +300,11 @@ export async function wikiNotes(question, { budget = 450 } = {}) {
     const lines = found.flatMap((x, k) => sentences(x.text).map((t, i) => ({ text: t, top: k === 0 && i < 2 })));
     let notes = pick(question, lines, budget);
     if (!notes.length) notes = [sentences(found[0].text)[0] || found[0].text.slice(0, 240)];
+    // Notes that never name what he named are about something else: "the tallest mountain in
+    // <a country>" found the article "Tallest mountain" (Mauna Kea, Olympus Mons on Mars), the hub
+    // model went quiet and the re-ask named the wrong peak; for Japan it answered in Vietnamese
+    // (Nov 30, board 1177). No notes then: the web lookup runs, or the model answers from what it knows.
+    if (missesNamed(question, notes)) return null;
     return { notes, titles: found.map((x) => x.title), ms: Date.now() - t0, engine: 'wikipedia' };
   } catch { return null; }
 }
