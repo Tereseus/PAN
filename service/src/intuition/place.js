@@ -82,6 +82,9 @@ function hm(ms, tz) {
 export function daylightLine(tz, now = Date.now()) {
   const p = lastPlace();
   if (!p) return '';
+  // The place's own zone when the weather for it is known (Dec 2: the car unit's clock is not on the
+  // place's time, and abroad the line said "sunrise today was 00:30"). Else his zone as before.
+  tz = placeZone(p) || tz;
   const today = sunTimes(p.lat, p.lng, new Date(now));
   if (!today) return '';
   const tomorrow = sunTimes(p.lat, p.lng, new Date(now + 86400000));
@@ -103,7 +106,7 @@ const WX_CODES = {
   71: 'light snow', 73: 'snow', 75: 'heavy snow', 80: 'showers', 81: 'showers', 82: 'heavy showers',
   95: 'thunderstorms', 96: 'thunderstorms', 99: 'thunderstorms',
 };
-let _wx = null;            // { text, at, lat, lng }
+let _wx = null;            // { text, at, lat, lng, tz }
 let _wxBusy = false;
 
 async function refreshWeather(p) {
@@ -121,8 +124,15 @@ async function refreshWeather(p) {
     if (c.temperature_2m != null) bits.push(`${Math.round(c.temperature_2m)}C ${WX_CODES[c.weather_code] || ''}`.trim());
     if (d.temperature_2m_min?.[0] != null) bits.push(`today ${Math.round(d.temperature_2m_min[0])} to ${Math.round(d.temperature_2m_max[0])}C`);
     if (d.precipitation_probability_max?.[0] != null) bits.push(`${d.precipitation_probability_max[0]}% chance of rain`);
-    if (bits.length) _wx = { text: bits.join(', '), at: Date.now(), lat: p.lat, lng: p.lng };
+    // timezone=auto: the place's own zone comes back with the weather (used for its sunrise below).
+    if (bits.length) _wx = { text: bits.join(', '), at: Date.now(), lat: p.lat, lng: p.lng, tz: typeof j.timezone === 'string' ? j.timezone : null };
   } catch {} finally { _wxBusy = false; }
+}
+
+/** The time zone of the place (from the weather service, timezone=auto), or null. */
+export function placeZone(p = lastPlace()) {
+  if (!p || !_wx?.tz) return null;
+  return Math.abs(_wx.lat - p.lat) < 0.5 && Math.abs(_wx.lng - p.lng) < 0.5 ? _wx.tz : null;
 }
 
 /** "weather 14C clear, today 9 to 17C, 0% chance of rain", or '' (then starts a fetch). */
