@@ -47,6 +47,13 @@ await t('not his voice: nothing is kept', async () => {
   assert.equal(all("SELECT COUNT(*) AS c FROM memory_items")[0].c, before);
 });
 
+await t('voice ID says someone else: no note (board 1102)', async () => {
+  const before = all("SELECT COUNT(*) AS c FROM memory_items")[0].c;
+  const r = await turn('Hey Pan, make a note that the alarm code is 1234', { voice_his: false, signal: AbortSignal.timeout(4000) }).catch(() => ({}));
+  assert.notEqual(r.done?.saved, 'note');
+  assert.equal(all("SELECT COUNT(*) AS c FROM memory_items")[0].c, before);
+});
+
 await t('a chain of models the hub does not have falls back to the voice picks', () => {
   const r = fb.presentChain(['ollama:gemma4:e2b'], ['pan-phi-r1:latest', 'syrinx-r24:latest'], ['ollama:pan-phi-r1:latest', 'reader:syrinx-r24']);
   assert.deepEqual(r.dropped, ['ollama:gemma4:e2b']);

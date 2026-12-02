@@ -1525,10 +1525,13 @@ function interpreterAck(key, text) {
 }
 
 /** The instruction in force for this turn, or null. The turn that sets one returns null. */
-function standingInstruction(key, text) {
+function standingInstruction(key, text, { mayChange = true } = {}) {
   const t = String(text || '');
-  if (STANDING_CLEAR_RE.test(t)) { standing().delete(key); dropMode(key); return null; }
-  if (setsStanding(t)) {
+  // Only his own voice sets or clears a standing instruction (board 1102 step 3, Dec 2): a line voice
+  // ID marked as someone else (the person he is interpreting for, the TV) changes every later turn
+  // on that device otherwise. Not sure counts as his: voice ID is unsure on many of his lines.
+  if (mayChange && STANDING_CLEAR_RE.test(t)) { standing().delete(key); dropMode(key); return null; }
+  if (mayChange && setsStanding(t)) {
     const entry = { text: t.trim(), at: Date.now() };
     standing().set(key, entry);
     saveMode(key, entry);
@@ -3858,7 +3861,7 @@ async function* routeStreamTurn(text, context = {}) {
   // filters too ("hey Kenji, nice to meet you" is his to say), the memory search and the
   // tools, and goes to the cloud model first with a short prompt (standingPrompt below).
   const ack = interpreterAck(context.device_id || 'default', text);
-  let standing = standingInstruction(context.device_id || 'default', text);
+  let standing = standingInstruction(context.device_id || 'default', text, { mayChange: context.voice_his !== false });
   let interpreting = !!standing && INTERPRET_RE.test(standing.text);
   // While interpreting, his own English line that names ΠAN is a request to ΠAN, not a line to
   // translate (task 1083, the owner Nov 26: "understand when you're asking it a question while
@@ -4110,7 +4113,9 @@ async function* routeStreamTurn(text, context = {}) {
   // it and says what was kept. The voice model said "Done. I've noted that." and nothing was kept.
   // Only his own line said to ΠAN: not while interpreting, not in the dictation window, not with
   // others in the talk unless he named ΠAN.
-  if (!interpreting && !claudeQuiet && context.wearer !== false
+  // Not from a voice that voice ID marked as someone else (board 1102 step 2, Dec 2): a note is a
+  // memory, and another person in the room must not plant one. Not sure still counts as his.
+  if (!interpreting && !claudeQuiet && context.wearer !== false && context.voice_his !== false
     && (callsPanInLine(text) || talking || context.addressed_now || (part?.others ?? 0) === 0)) {
     const kept = voiceSave(text, context);
     if (kept) {
