@@ -1051,11 +1051,24 @@ async function askAIRaw(rawPrompt, { model, timeout = 15000, maxTokens = 300, ca
             const q = sdkQuery({ prompt, options: sdkPlainOptions(model, controller, caller) });
             let text = '';
             let usage = null;
+            // A long reply comes as more than one assistant message (the CLI carries on past its
+            // output cap), and the result holds only the last one: the project notes (about 12k
+            // tokens) came back starting mid-sentence, "gave no usable notes" three times on Dec 2.
+            // Every message's text, joined, when that is longer than the result.
+            const parts = [];
             for await (const event of q) {
               if (settled) return;
               if (event.type === 'result' && event.subtype === 'success') { text = event.result || ''; usage = event.usage; }
-              else if (event.type === 'assistant' && event.message?.content) text = event.message.content.find(b => b.type === 'text')?.text || text;
+              else if (event.type === 'assistant' && event.message?.content) {
+                const t = event.message.content.filter(b => b.type === 'text').map(b => b.text).join('');
+                if (t) parts.push(t);
+              }
             }
+            const joined = parts.join('');
+            if (parts.length > 1 && joined.length > text.length) {
+              console.log(`[llm] ${caller}: the reply came in ${parts.length} messages (${joined.length} chars, the result held ${text.length}): joined`);
+              text = joined;
+            } else if (!text) text = joined;
             if (settled) return;
             settled = true;
             clearTimeout(hardCap);
