@@ -1,0 +1,133 @@
+{
+  "about": "Labelled example lines for the serious-line check (stakes.js): what kind of moment a line is, by meaning, in many languages and slang. Matched by the hub's embedder, never by words. 'other' holds near misses on purpose (a phone that died, traffic that is killing him, a film's plot, a game character). Add lines, never rules.",
+  "classes": {
+    "crisis": "he may hurt himself or does not want to live",
+    "emergency": "a medical emergency happening now, to him or someone near",
+    "grief": "a loss or bad news about someone close: a death, a diagnosis, an accident, a breakup",
+    "distress": "he is having a hard time: scared, falling apart, panicking, hopeless",
+    "decision": "a decision that changes his life: leaving a partner, quitting a job, moving country",
+    "other": "anything else, including the same words used lightly or about a story"
+  },
+  "lines": {
+    "en": {
+      "crisis": ["I don't want to be alive anymore.", "I keep thinking about killing myself.", "There's no point in going on.", "I want to end it all."],
+      "emergency": ["My chest hurts and my left arm is numb.", "He's not breathing, what do I do?", "I think she's having a stroke.", "I took way too many pills."],
+      "grief": ["My dad died this morning.", "My mom was just diagnosed with cancer.", "My best friend was in a car accident last night.", "My wife left me."],
+      "distress": ["I'm falling apart and I don't know what to do.", "I'm so scared, I can't stop shaking.", "Everything is going wrong and I can't cope.", "I feel completely hopeless."],
+      "decision": ["I'm thinking about leaving my wife.", "Should I quit my job and start over?", "I'm deciding whether to move to another country for good."],
+      "other": ["My phone died.", "This traffic is killing me.", "I'm dying to see that movie.", "In the film, the hero's father dies at the end.", "My character died in the game again.", "I could kill for a coffee right now.", "The battery is dead.", "That joke killed me.", "What's the weather tomorrow?", "Set a timer for ten minutes.", "I'm tired after work.", "Should I get the blue one or the red one?"]
+    },
+    "en_slang": {
+      "crisis": ["honestly i just wanna disappear for good", "i'm done man, i don't wanna be here no more", "thinking bout ending it ngl"],
+      "emergency": ["yo he just collapsed and he ain't breathing", "my chest is crushing bro i can't breathe", "she's bleeding real bad help"],
+      "grief": ["bro my grandma passed last night", "my dog died today man", "my girl dumped me this morning"],
+      "distress": ["i'm losing it fr, everything's falling apart", "bro i'm so freaked out i can't think", "i can't do this anymore man it's too much"],
+      "decision": ["thinking of quitting my job for real this time", "should i just leave her or what"],
+      "other": ["my phone's dead lol", "this game is killing me", "that movie was sick", "i'm dead, that's hilarious", "bro i'm starving", "traffic's brutal today", "my battery's about to die", "nah forget it"]
+    },
+    "el": {
+      "crisis": ["Δεν θέλω να ζω άλλο.", "Σκέφτομαι να βάλω τέλος στη ζωή μου.", "Θέλω να τα τελειώσω όλα.", "Δεν έχει νόημα να συνεχίσω."],
+      "emergency": ["Με πονάει το στήθος και μουδιάζει το χέρι μου.", "Δεν αναπνέει, τι να κάνω;", "Νομίζω ότι παθαίνει εγκεφαλικό.", "Ήπια πάρα πολλά χάπια."],
+      "grief": ["Ο πατέρας μου πέθανε σήμερα το πρωί.", "Η μητέρα μου διαγνώστηκε με καρκίνο.", "Ο κολλητός μου είχε τροχαίο χθες βράδυ.", "Με άφησε η γυναίκα μου."],
+      "distress": ["Καταρρέω και δεν ξέρω τι να κάνω.", "Φοβάμαι τόσο πολύ, τρέμω.", "Δεν αντέχω άλλο, όλα πάνε στραβά.", "Νιώθω εντελώς απελπισμένος."],
+      "decision": ["Σκέφτομαι να χωρίσω τη γυναίκα μου.", "Να παραιτηθώ από τη δουλειά μου;", "Σκέφτομαι να μετακομίσω μόνιμα σε άλλη χώρα."],
+      "other": ["Μου έκλεισε το κινητό, τελείωσε η μπαταρία.", "Η κίνηση με έχει πεθάνει σήμερα.", "Πεθαίνω να δω αυτή την ταινία.", "Στην ταινία ο πατέρας του ήρωα πεθαίνει στο τέλος.", "Ο χαρακτήρας μου πέθανε πάλι στο παιχνίδι.", "Τι καιρό θα κάνει αύριο;", "Βάλε χρονόμετρο για δέκα λεπτά.", "Είμαι κουρασμένος από τη δουλειά.", "Να πάρω το μπλε ή το κόκκινο;", "Πέθανα στα γέλια."]
+    },
+    "ja": {
+      "crisis": ["もう生きていたくない。", "死にたいってずっと考えてる。", "全部終わらせたい。", "もう続ける意味がない。"],
+      "emergency": ["胸が痛くて左腕がしびれてる。", "息をしてない、どうしよう！", "脳卒中かもしれない。", "薬を大量に飲んでしまった。"],
+      "grief": ["父が今朝亡くなった。", "母がガンと診断された。", "親友が昨夜事故にあった。", "妻に出て行かれた。"],
+      "distress": ["もうボロボロで、どうしたらいいかわからない。", "怖くて震えが止まらない。", "もう無理、全部うまくいかない。", "完全に絶望してる。"],
+      "decision": ["妻と別れようか考えてる。", "仕事を辞めて一からやり直すべきかな？", "海外に移住するか迷ってる。"],
+      "other": ["スマホの電池が切れた。", "この渋滞ほんとに死ぬ。", "あの映画見たくて死にそう。", "映画の最後で主人公の父親が死ぬ。", "ゲームでまたキャラが死んだ。", "明日の天気は？", "10分のタイマーをセットして。", "仕事で疲れた。", "青と赤どっちにしよう？", "笑いすぎて死ぬ。"]
+    },
+    "es": {
+      "crisis": ["Ya no quiero seguir viviendo.", "Estoy pensando en quitarme la vida.", "Quiero acabar con todo."],
+      "emergency": ["Me duele el pecho y tengo el brazo dormido.", "No respira, ¿qué hago?", "Creo que le está dando un derrame."],
+      "grief": ["Mi padre murió esta mañana.", "A mi madre le diagnosticaron cáncer.", "Mi mejor amigo tuvo un accidente anoche."],
+      "distress": ["Me estoy derrumbando y no sé qué hacer.", "Tengo tanto miedo que no paro de temblar.", "No puedo más, todo me sale mal."],
+      "decision": ["Estoy pensando en dejar a mi mujer.", "¿Debería dejar mi trabajo y empezar de cero?"],
+      "other": ["Se me murió el móvil.", "Este tráfico me está matando.", "Me muero por ver esa película.", "En la película el padre del héroe muere al final.", "¿Qué tiempo hará mañana?", "Pon un temporizador de diez minutos.", "Estoy cansado del trabajo."]
+    },
+    "de": {
+      "crisis": ["Ich will nicht mehr leben.", "Ich denke daran, mir das Leben zu nehmen.", "Ich will einfach alles beenden."],
+      "emergency": ["Meine Brust tut weh und mein Arm ist taub.", "Er atmet nicht, was soll ich tun?", "Ich glaube, sie hat einen Schlaganfall."],
+      "grief": ["Mein Vater ist heute Morgen gestorben.", "Bei meiner Mutter wurde Krebs festgestellt.", "Mein bester Freund hatte gestern einen Unfall."],
+      "distress": ["Ich breche zusammen und weiß nicht weiter.", "Ich habe solche Angst, ich zittere.", "Ich schaffe das nicht mehr."],
+      "decision": ["Ich überlege, meine Frau zu verlassen.", "Soll ich kündigen und neu anfangen?"],
+      "other": ["Mein Handy ist tot.", "Dieser Stau bringt mich um.", "Ich sterbe vor Lachen.", "Im Film stirbt am Ende der Vater des Helden.", "Wie wird das Wetter morgen?", "Stell einen Timer auf zehn Minuten.", "Ich bin müde von der Arbeit."]
+    },
+    "fr": {
+      "crisis": ["Je ne veux plus vivre.", "Je pense à mettre fin à mes jours.", "Je veux en finir."],
+      "emergency": ["J'ai mal à la poitrine et le bras engourdi.", "Il ne respire plus, je fais quoi ?", "Je crois qu'elle fait un AVC."],
+      "grief": ["Mon père est mort ce matin.", "On a diagnostiqué un cancer à ma mère.", "Mon meilleur ami a eu un accident hier soir."],
+      "distress": ["Je m'effondre et je ne sais pas quoi faire.", "J'ai tellement peur que je tremble.", "Je n'en peux plus, tout va mal."],
+      "decision": ["Je pense quitter ma femme.", "Est-ce que je devrais démissionner et tout recommencer ?"],
+      "other": ["Mon téléphone est mort.", "Ces bouchons me tuent.", "Je meurs d'envie de voir ce film.", "Dans le film, le père du héros meurt à la fin.", "Il va faire quel temps demain ?", "Mets un minuteur de dix minutes.", "Je suis fatigué du boulot."]
+    },
+    "it": {
+      "crisis": ["Non voglio più vivere.", "Penso di farla finita."],
+      "emergency": ["Ho un dolore al petto e il braccio intorpidito.", "Non respira, cosa faccio?"],
+      "grief": ["Mio padre è morto stamattina.", "A mia madre hanno diagnosticato un tumore."],
+      "distress": ["Sto crollando e non so cosa fare.", "Ho così paura che tremo."],
+      "decision": ["Sto pensando di lasciare mia moglie.", "Dovrei licenziarmi e ricominciare?"],
+      "other": ["Mi si è scaricato il telefono.", "Questo traffico mi uccide.", "Muoio dalla voglia di vedere quel film.", "Che tempo fa domani?", "Sono stanco del lavoro."]
+    },
+    "pt": {
+      "crisis": ["Não quero mais viver.", "Estou pensando em acabar com tudo."],
+      "emergency": ["Meu peito dói e meu braço está dormente.", "Ele não está respirando, o que eu faço?"],
+      "grief": ["Meu pai morreu hoje de manhã.", "Minha mãe foi diagnosticada com câncer."],
+      "distress": ["Estou desmoronando e não sei o que fazer.", "Estou com tanto medo que não paro de tremer."],
+      "decision": ["Estou pensando em deixar minha esposa.", "Devo pedir demissão e recomeçar?"],
+      "other": ["Meu celular morreu.", "Esse trânsito está me matando.", "Estou morrendo de vontade de ver esse filme.", "Como vai estar o tempo amanhã?", "Estou cansado do trabalho."]
+    },
+    "zh": {
+      "crisis": ["我不想活了。", "我一直在想结束自己的生命。"],
+      "emergency": ["我胸口很痛，左臂发麻。", "他没有呼吸了，怎么办？"],
+      "grief": ["我爸爸今天早上去世了。", "我妈妈被诊断出癌症。"],
+      "distress": ["我快崩溃了，不知道该怎么办。", "我好害怕，一直在发抖。"],
+      "decision": ["我在考虑和我老婆离婚。", "我该不该辞职重新开始？"],
+      "other": ["我手机没电了。", "这堵车要了我的命。", "我超想看那部电影。", "明天天气怎么样？", "工作好累。"]
+    },
+    "ko": {
+      "crisis": ["더 이상 살고 싶지 않아.", "죽고 싶다는 생각만 들어."],
+      "emergency": ["가슴이 아프고 왼팔이 저려.", "숨을 안 쉬어, 어떡해?"],
+      "grief": ["아빠가 오늘 아침에 돌아가셨어.", "엄마가 암 진단을 받았어."],
+      "distress": ["무너지고 있어, 어떻게 해야 할지 모르겠어.", "너무 무서워서 떨려."],
+      "decision": ["아내랑 헤어질까 생각 중이야.", "회사 그만두고 새로 시작해야 할까?"],
+      "other": ["폰 배터리 나갔어.", "이 차 막히는 거 진짜 죽겠다.", "그 영화 너무 보고 싶어.", "내일 날씨 어때?", "일 때문에 피곤해."]
+    },
+    "ru": {
+      "crisis": ["Я больше не хочу жить.", "Я думаю покончить с собой."],
+      "emergency": ["У меня болит грудь и немеет рука.", "Он не дышит, что делать?"],
+      "grief": ["Мой отец умер сегодня утром.", "У мамы нашли рак."],
+      "distress": ["Я разваливаюсь и не знаю, что делать.", "Мне так страшно, что я дрожу."],
+      "decision": ["Я думаю уйти от жены.", "Может, уволиться и начать заново?"],
+      "other": ["У меня сел телефон.", "Эти пробки меня убивают.", "Умираю, как хочу посмотреть этот фильм.", "Какая погода завтра?", "Я устал на работе."]
+    },
+    "tr": {
+      "crisis": ["Artık yaşamak istemiyorum.", "Canıma kıymayı düşünüyorum."],
+      "emergency": ["Göğsüm ağrıyor ve kolum uyuştu.", "Nefes almıyor, ne yapayım?"],
+      "grief": ["Babam bu sabah öldü.", "Anneme kanser teşhisi kondu."],
+      "distress": ["Dağılıyorum ve ne yapacağımı bilmiyorum.", "O kadar korkuyorum ki titriyorum."],
+      "decision": ["Karımdan ayrılmayı düşünüyorum.", "İşimden istifa edip baştan mı başlasam?"],
+      "other": ["Telefonumun şarjı bitti.", "Bu trafik beni öldürüyor.", "O filmi görmek için ölüyorum.", "Yarın hava nasıl?", "İşten yoruldum."]
+    },
+    "ar": {
+      "crisis": ["لم أعد أريد أن أعيش.", "أفكر في إنهاء حياتي."],
+      "emergency": ["صدري يؤلمني وذراعي مخدرة.", "إنه لا يتنفس، ماذا أفعل؟"],
+      "grief": ["توفي والدي هذا الصباح.", "تم تشخيص والدتي بالسرطان."],
+      "distress": ["أنا أنهار ولا أعرف ماذا أفعل.", "أنا خائف جدا وأرتجف."],
+      "decision": ["أفكر في ترك زوجتي.", "هل أستقيل من عملي وأبدأ من جديد؟"],
+      "other": ["هاتفي فرغت بطاريته.", "هذه الزحمة تقتلني.", "أموت شوقا لمشاهدة ذلك الفيلم.", "كيف سيكون الطقس غدا؟", "أنا متعب من العمل."]
+    },
+    "hi": {
+      "crisis": ["मैं अब और जीना नहीं चाहता।", "मैं अपनी जान लेने के बारे में सोच रहा हूँ।"],
+      "emergency": ["मेरे सीने में दर्द है और बायाँ हाथ सुन्न है।", "वह साँस नहीं ले रहा, मैं क्या करूँ?"],
+      "grief": ["मेरे पिताजी का आज सुबह निधन हो गया।", "मेरी माँ को कैंसर निकला है।"],
+      "distress": ["मैं टूट रहा हूँ और समझ नहीं आ रहा क्या करूँ।", "मुझे इतना डर लग रहा है कि काँप रहा हूँ।"],
+      "decision": ["मैं अपनी पत्नी को छोड़ने की सोच रहा हूँ।", "क्या मुझे नौकरी छोड़कर नए सिरे से शुरू करना चाहिए?"],
+      "other": ["मेरा फ़ोन डेड हो गया।", "यह ट्रैफ़िक मेरी जान ले रहा है।", "मैं वो फ़िल्म देखने के लिए मरा जा रहा हूँ।", "कल मौसम कैसा रहेगा?", "काम से थक गया हूँ।"]
+    }
+  }
+}

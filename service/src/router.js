@@ -106,7 +106,7 @@ import { safetyTurn, guardReply, readsOutsideText, actionGate, isOwnerTurn } fro
 import { wrapOutside, outsideId, stableId, hasOutside, hasOutsideBesides, hitPreview, turnTrust } from './outside-text.js';
 import { timerTurn, stopAsk } from './timer-ask.js';
 import { mediaTurn } from './media-ask.js';
-import { stakesOf, stakesPrompt } from './stakes.js';
+import { stakesFind, stakesPrompt } from './stakes.js';
 // The model's reply on a held turn: no made-up save (honestReply), no yes to what an email or page
 // tells an assistant to do (guardReply).
 const checkedReply = (text, history, reply) => guardReply(text, honestReply(text, reply), history);
@@ -4641,7 +4641,8 @@ answer an earlier question, and do not narrate what the context blocks mention.`
   // His own chances or worth (REASSURANCE): Syrinx answered one with a put-down, so these go
   // to the cloud model, asked to be honest and kind.
   // A serious or emotional line (stakes.js, board 1152): his own smart model, in voiceStream.
-  const stakes = stakesOf(text);
+  // By meaning, in any language (stakes.js stakesFind, Dec 2); started now, read where it is used.
+  const stakesP = interpreting ? Promise.resolve(null) : stakesFind(text);
   const kindPrompt = studentModel && !selfPrompt && REASSURANCE.test(String(text || '')) ? [
     'You are PAN, his voice assistant and a friend in the room. Reply ONLY as JSON: {"intent":"query","addressed":0.9,"response":"..."}',
     historyBlock.trim(), nowLine(), situationLine,
@@ -5148,6 +5149,7 @@ answer an earlier question, and do not narrate what the context blocks mention.`
     }
     // A serious or emotional line, clearly to ΠAN: his own smart model answers, even a short one
     // (stakes.js, board 1152). Names taken out, no memory, the last few lines of the talk.
+    const stakes = await stakesP;
     if (stakes && !claudeQuiet && !interpreting && !smartModelMissing()) {
       const forPan = callsPanInLine(text) || !!context.addressed_now || alone.aloneWithPan(context, part)
         || (talking && part?.place === 'partner' && (part?.others ?? 1) === 0 && context.voice_his !== false);

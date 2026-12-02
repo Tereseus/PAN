@@ -21,12 +21,11 @@ import { askAI } from './llm.js';
 // Dream promotes only his own words and ΠAN's own, never text from someone else.
 import { wrapOutside, outsideId } from './outside-text.js';
 import { smartModel } from './smart-model-pick.js';
-import { embedQuery, embedBatch, cosineSimilarity, EMBED_MODEL } from './memory/embeddings.js';
+import { embedQuery, cosineSimilarity } from './memory/embeddings.js';
+import { labelSet, lineVector } from './meaning-gate.js';
 import { routeProject, focusNotes, NOT_NAMES, renderNotes, answerPrompt, classScores } from './project-focus.js';
-import { readFileSync, writeFileSync, existsSync } from 'fs';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
-import { getDataDir } from './platform.js';
 export { renderNotes };
 
 const EVERY_MS = 30 * 60 * 1000;     // look for new memory this often
@@ -352,50 +351,24 @@ function sayList(names, end) {
 
 // ── What a line asks, by meaning (project-focus.js routeProject) ──────────────────────────────
 
-// Labelled lines in many languages and slang (project-labels.json), embedded once and kept on disk
-// beside the database, keyed by embedder and text: a new line in the file is embedded on its own.
-const LABELS_FILE = join(dirname(fileURLToPath(import.meta.url)), 'project-labels.json');
-const CLASS_OF = { waiting_on_you: 'waiting', you_wait_on: 'waiting', all_projects: 'all_projects', project: 'project', other: 'other' };
-let _labels = null;        // [{ v, cls }] once embedded
-let _labelsWork = null;
-export function labelLines() {
-  const j = JSON.parse(readFileSync(LABELS_FILE, 'utf8'));
-  const out = [];
-  for (const byClass of Object.values(j.lines || {})) for (const [c, ls] of Object.entries(byClass)) for (const t of ls) if (CLASS_OF[c]) out.push({ t, cls: CLASS_OF[c] });
-  return out;
-}
+// Labelled lines in many languages and slang (project-labels.json), embedded once and cached on disk
+// (meaning-gate.js labelSet; the cache file is <data>/project-label-vectors.json as before).
+const LABELS = labelSet('project-label', join(dirname(fileURLToPath(import.meta.url)), 'project-labels.json'),
+  { waiting_on_you: 'waiting', you_wait_on: 'waiting', all_projects: 'all_projects', project: 'project', other: 'other' });
+export const labelLines = () => LABELS.lines();
 /** Embeds the labelled lines (cached). Resolves true when ready. Never throws. */
-export function prepareLabels() {
-  if (_labels) return Promise.resolve(true);
-  if (_labelsWork) return _labelsWork;
-  _labelsWork = (async () => {
-    const lines = labelLines();
-    const file = join(getDataDir(), 'project-label-vectors.json');
-    let cache = {};
-    try { if (existsSync(file)) { const c = JSON.parse(readFileSync(file, 'utf8')); if (c.model === EMBED_MODEL) cache = c.v || {}; } } catch {}
-    const need = [...new Set(lines.map((x) => x.t).filter((t) => !cache[t]))];
-    for (let i = 0; i < need.length; i += 32) {
-      const vs = await embedBatch(need.slice(i, i + 32), 60_000);
-      if (!vs) throw new Error('embedder not reachable');
-      vs.forEach((v, j) => { cache[need[i + j]] = v; });
-    }
-    if (need.length) writeFileSync(file, JSON.stringify({ model: EMBED_MODEL, v: cache }));
-    _labels = lines.map((x) => ({ v: cache[x.t], cls: x.cls })).filter((x) => x.v);
-    console.log(`[projects] ${_labels.length} labelled lines ready (${need.length} embedded now)`);
-    return true;
-  })().catch((e) => { console.warn('[projects] labelled lines:', e.message); return false; }).finally(() => { _labelsWork = null; });
-  return _labelsWork;
-}
+export const prepareLabels = () => LABELS.prepare();
 
 // The line against the labelled lines and the notes' questions (as "project"): the classes best first,
 // and the best score per project. Null while the labelled lines are not ready (the turn goes on as usual).
+// The line's embedding is shared with the other meaning checks of the turn (meaning-gate.js lineVector).
 async function lineScores(text) {
   const vs = vectors();
-  if (!_labels) { prepareLabels(); return null; }
-  const v = await embedQuery(text, 1200);
-  if (!v) return null;
-  const q = Array.from(v);
-  const refs = _labels.concat(vs.map((x) => ({ v: x.v, cls: 'project' })));
+  const labels = LABELS.refs();
+  if (!labels) { prepareLabels(); return null; }
+  const q = await lineVector(text);
+  if (!q) return null;
+  const refs = labels.concat(vs.map((x) => ({ v: x.v, cls: 'project' })));
   const classes = classScores(q, refs, { cos: cosineSimilarity });
   const best = new Map();
   for (const x of vs) { const s = cosineSimilarity(q, x.v); if (s > (best.get(x.project) ?? -1)) best.set(x.project, s); }

@@ -3361,6 +3361,17 @@ below are before / after on the same day.
   ΠAN), and only when a smart model is set up; else the usual road. The prompt holds his line and the
   last 4 lines, names taken out, no memory; one to three spoken sentences. Test:
   `__tests__/stakes.test.js`.
+  **By meaning, in any language (Dec 2, Craft 200; `stakesFind`, `meaning-gate.js`).** The kind is
+  no longer an English word list: the line's embedding is compared with labelled lines
+  (`stakes-labels.json`, 15 languages and slang with near misses, and `stakes-more.json`, made up
+  serious lines plus about 3,800 everyday lines from MASSIVE, YODAS and WildChat so short scraps of
+  talk are not read as serious). The closest kind wins at 0.5 and 0.05 clear of "other"
+  (`STAKES_BAR`). Held out bench (`evals/projects/stakes_bench.mjs`): 335 of 450 serious lines
+  caught (crisis and emergency 148 of 180), 6 of 225 everyday lines and 1 of 245 of his real lines
+  flagged; the word list caught 16 of 450 (none in Greek or Japanese). With the embedder down or the
+  labels not ready it falls back to the word list. The labelled vectors are kept on disk as raw
+  floats (`<data>/stakes-label-vectors.bin`), embedded once after boot. Test:
+  `__tests__/meaning-gate.test.js`.
 
 ---
 
