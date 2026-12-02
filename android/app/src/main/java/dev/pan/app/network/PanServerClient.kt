@@ -27,6 +27,24 @@ class PanServerClient @Inject constructor(
         // goes. They usually are already (the last one went at the pause); the hub waits for any
         // still on their way.
         private const val STREAM_ACK_WAIT_MS = 250L
+        // The hub sends something on a turn's stream at least every 5 s (a keepalive while it
+        // thinks). Nothing for this long means the stream is stuck on the way, not that the hub is
+        // slow: the car on Dec 2 waited out the old 30 s twice for answers the hub had sent in 3 s.
+        internal const val STALL_MS = 12_000L
+        // Then the turn's answer is asked for on a new connection (hub turn-results.js), this long.
+        internal const val RESULT_WAIT_MS = 20_000L
+        internal const val RESULT_POLL_MS = 1_500L
+    }
+
+    // A turn's reply stream: the read gives up after STALL_MS of silence instead of 30 s.
+    private val turnStreamClient by lazy {
+        okHttpClient.newBuilder().readTimeout(STALL_MS, java.util.concurrent.TimeUnit.MILLISECONDS).build()
+    }
+    // Its own connections, so asking for a stuck turn's answer never reuses a connection that may be
+    // stuck the same way (a new request on the same link was answered in 283 ms, Dec 2).
+    private val resultClient by lazy {
+        okHttpClient.newBuilder().connectionPool(okhttp3.ConnectionPool())
+            .readTimeout(5, java.util.concurrent.TimeUnit.SECONDS).build()
     }
 
     // The turn's sound goes up while he talks over this same client (TurnStream.kt).
@@ -457,8 +475,11 @@ class PanServerClient @Inject constructor(
             var streamed = audioStream != null && !bench && audio != null && audio.isNotEmpty() &&
                 audioStream.allUp(STREAM_ACK_WAIT_MS)
             if (audioStream != null && !streamed) TurnStream.drop(audioStream)
+            // This turn's own name: if the reply stream gets stuck, the hub gives its answer again under it.
+            val turnKey = java.util.UUID.randomUUID().toString()
             fun body(streamed: Boolean) = JSONObject().apply {
                 put("text", text)
+                put("turn_key", turnKey)
                 // The device's ear wrote no words for this sound: the hub listens (stt/SttEngine.kt UNHEARD).
                 if (text == dev.pan.app.stt.UNHEARD) put("words_unheard", true)
                 // Conversation benchmark turn: the hub answers it the same way and
@@ -511,22 +532,36 @@ class PanServerClient @Inject constructor(
                 .build()
 
             var sent = body(streamed)
-            var call = okHttpClient.newCall(request(sent))
+            var call = turnStreamClient.newCall(request(sent))
             onCall?.invoke(call)
             // The hub starts its answer the moment the whole request is in (it sends the stream's
             // headers before doing anything else), so this is how long the turn took to go up and
             // the first byte to come back: the part of the wait that is the network, not the hub.
             val sentAt = android.os.SystemClock.elapsedRealtime()
-            var response = call.execute()
+            // The words of the reply that came in (not the "one moment" filler), so an answer fetched
+            // after a stall only adds what is missing.
+            val streamedWords = StringBuilder()
+            // Nothing came for STALL_MS (the stream is stuck on the way, Dec 2): the hub's answer is asked
+            // for on a new connection. Not when this turn was cancelled here.
+            suspend fun afterStall(e: java.io.IOException, sawHeaders: Boolean): QueryResponse? {
+                if (call.isCanceled() || e !is java.io.InterruptedIOException) throw e
+                Log.w(TAG, "Turn stream stuck (${if (sawHeaders) "after the hub began" else "no answer yet"}): asking for the turn's answer")
+                val got = fetchTurnResult(turnKey) ?: return null
+                val said = got.response_text.trim()
+                val before = streamedWords.toString().trim()
+                if (before.isNotEmpty() && said.startsWith(before) && said.length > before.length) onChunk(said.substring(before.length))
+                return got
+            }
+            var response = try { call.execute() } catch (e: java.io.IOException) { return@withContext afterStall(e, false) }
             // The hub does not have the whole stream (a restart, a lost piece): send the sound now.
             if (streamed && response.code == 409) {
                 response.close()
                 Log.w(TAG, "Hub does not have the streamed sound: sending it with the turn")
                 streamed = false
                 sent = body(false)
-                call = okHttpClient.newCall(request(sent))
+                call = turnStreamClient.newCall(request(sent))
                 onCall?.invoke(call)
-                response = call.execute()
+                response = try { call.execute() } catch (e: java.io.IOException) { return@withContext afterStall(e, false) }
             }
             onSent?.invoke(sent.contentLength(), android.os.SystemClock.elapsedRealtime() - sentAt)
             if (!response.isSuccessful) {
@@ -537,71 +572,59 @@ class PanServerClient @Inject constructor(
             val source = response.body?.source() ?: return@withContext null
             var finalResult: QueryResponse? = null
 
-            while (!source.exhausted()) {
-                val line = source.readUtf8Line() ?: break
-                if (!line.startsWith("data: ")) continue
-                val data = line.removePrefix("data: ").trim()
-                if (data.isEmpty()) continue
+            try {
+                while (!source.exhausted()) {
+                    val line = source.readUtf8Line() ?: break
+                    if (!line.startsWith("data: ")) continue
+                    val data = line.removePrefix("data: ").trim()
+                    if (data.isEmpty()) continue
 
-                try {
-                    val json = JSONObject(data)
-                    when (json.optString("type")) {
-                        "chunk" -> {
-                            val chunk = json.optString("text", "")
-                            if (chunk.isNotEmpty()) onChunk(chunk)
-                        }
-                        "heard" -> {
-                            val heard = json.optString("text", "")
-                            if (heard.isNotEmpty()) onHeard?.invoke(heard)
-                        }
-                        // Sent before any chunk while he has PAN interpreting.
-                        "interpreting" -> onInterpreting?.invoke()
-                        // Before the chunks of an interpreted reply: the language it is in (hub of 2026-11-18 on).
-                        "line_lang" -> json.optString("lang", "").takeIf { it.isNotBlank() }?.let { onLineLang?.invoke(it) }
-                        // The hub changed the listening mode (a mode command it heard), before any chunk.
-                        "listen_mode" -> json.optString("mode", "").takeIf { it.isNotBlank() }?.let { onListenMode?.invoke(it) }
-                        // After the reply: whether he has PAN interpreting now, and into what.
-                        "interpreter" -> onInterpreter?.invoke(json.optString("lang", "").ifBlank { null })
-                        "ambient" -> {
-                            // #462: server flagged this as ambient — silently drop, no TTS.
-                            // Final 'done' will follow with empty response; we tag intent=ambient
-                            // here so caller can short-circuit even if 'done' is missed.
-                            finalResult = QueryResponse(
-                                response_text = "",
-                                intent = "ambient",
-                                route = "ambient",
-                                query = null,
-                                actions = emptyList()
-                            )
-                        }
-                        "done" -> {
-                            val result = json.optJSONObject("result")
-                            if (result != null) {
+                    try {
+                        val json = JSONObject(data)
+                        when (json.optString("type")) {
+                            "chunk" -> {
+                                val chunk = json.optString("text", "")
+                                if (chunk.isNotEmpty()) onChunk(chunk)
+                                if (!json.optBoolean("filler", false)) streamedWords.append(chunk)
+                            }
+                            "heard" -> {
+                                val heard = json.optString("text", "")
+                                if (heard.isNotEmpty()) onHeard?.invoke(heard)
+                            }
+                            // Sent before any chunk while he has PAN interpreting.
+                            "interpreting" -> onInterpreting?.invoke()
+                            // Before the chunks of an interpreted reply: the language it is in (hub of 2026-11-18 on).
+                            "line_lang" -> json.optString("lang", "").takeIf { it.isNotBlank() }?.let { onLineLang?.invoke(it) }
+                            // The hub changed the listening mode (a mode command it heard), before any chunk.
+                            "listen_mode" -> json.optString("mode", "").takeIf { it.isNotBlank() }?.let { onListenMode?.invoke(it) }
+                            // After the reply: whether he has PAN interpreting now, and into what.
+                            "interpreter" -> onInterpreter?.invoke(json.optString("lang", "").ifBlank { null })
+                            "ambient" -> {
+                                // #462: server flagged this as ambient — silently drop, no TTS.
+                                // Final 'done' will follow with empty response; we tag intent=ambient
+                                // here so caller can short-circuit even if 'done' is missed.
                                 finalResult = QueryResponse(
-                                    response_text = result.optString("response", ""),
-                                    intent = result.optString("intent", "query"),
-                                    route = result.optString("intent", null),
-                                    query = result.optString("query", null),
-                                    // What the hub wants this device to do with the reply (the navigate
-                                    // action for "take me to <place>", hub of Nov 28 on). Before 0.5.68 they were always dropped.
-                                    actions = actionsOf(result),
-                                    addressed = if (result.has("addressed") && !result.isNull("addressed")) result.optDouble("addressed") else null,
-                                    hold_ms = result.optLong("hold_ms", 0L),
-                                    camera = result.optBoolean("camera", false),
-                                    mute = result.optBoolean("mute", false),
-                                    listen_mode = result.optString("listen_mode", "").ifBlank { null },
-                                    reason = result.optString("reason", "").ifBlank {
-                                        if (result.optBoolean("to_claude", false)) "dictating" else null
-                                    },
-                                    timing = result.optJSONObject("timing")?.toString()
+                                    response_text = "",
+                                    intent = "ambient",
+                                    route = "ambient",
+                                    query = null,
+                                    actions = emptyList()
                                 )
                             }
-                            break
+                            "done" -> {
+                                val result = json.optJSONObject("result")
+                                if (result != null) finalResult = doneResponse(result)
+                                break
+                            }
                         }
+                    } catch (e: Exception) {
+                        Log.w(TAG, "SSE parse error: ${e.message}")
                     }
-                } catch (e: Exception) {
-                    Log.w(TAG, "SSE parse error: ${e.message}")
                 }
+            } catch (e: java.io.IOException) {
+                // A stall after an "ambient" note still has its answer: nothing to say. The stuck
+                // stream stays open while the answer is fetched: the hub ends a turn whose device hung up.
+                return@withContext try { finalResult ?: afterStall(e, true) } finally { response.body?.close() }
             }
 
             response.body?.close()
@@ -610,6 +633,60 @@ class PanServerClient @Inject constructor(
             Log.e(TAG, "Stream failed: ${e.message}")
             null
         }
+    }
+
+    /** The done event's result as a [QueryResponse]. */
+    private fun doneResponse(result: JSONObject) = QueryResponse(
+        response_text = result.optString("response", ""),
+        intent = result.optString("intent", "query"),
+        route = result.optString("intent", null),
+        query = result.optString("query", null),
+        // What the hub wants this device to do with the reply (the navigate
+        // action for "take me to <place>", hub of Nov 28 on). Before 0.5.68 they were always dropped.
+        actions = actionsOf(result),
+        addressed = if (result.has("addressed") && !result.isNull("addressed")) result.optDouble("addressed") else null,
+        hold_ms = result.optLong("hold_ms", 0L),
+        camera = result.optBoolean("camera", false),
+        mute = result.optBoolean("mute", false),
+        listen_mode = result.optString("listen_mode", "").ifBlank { null },
+        reason = result.optString("reason", "").ifBlank {
+            if (result.optBoolean("to_claude", false)) "dictating" else null
+        },
+        timing = result.optJSONObject("timing")?.toString()
+    )
+
+    /**
+     * A turn's answer from the hub after its reply stream got stuck (hub turn-results.js), on a new
+     * connection: polled while the hub says the turn is still running, for up to RESULT_WAIT_MS.
+     * Null when the hub never had the turn, does not keep answers (an older hub), or cannot be reached.
+     */
+    private suspend fun fetchTurnResult(turnKey: String): QueryResponse? {
+        resultClient.connectionPool.evictAll()
+        val until = android.os.SystemClock.elapsedRealtime() + RESULT_WAIT_MS
+        while (android.os.SystemClock.elapsedRealtime() < until) {
+            val req = Request.Builder()
+                .url("${Constants.PLACEHOLDER_BASE_URL}/api/v1/query/stream/result?key=${java.net.URLEncoder.encode(turnKey, "UTF-8")}")
+                .get().build()
+            val (kind, result) = try {
+                resultClient.newCall(req).execute().use { r ->
+                    val body = runCatching { JSONObject(r.body?.string() ?: "{}") }.getOrNull()
+                    TurnResult.kind(r.code, body?.optString("state")) to body?.optJSONObject("done")?.optJSONObject("result")
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) {
+                Log.w(TAG, "Turn answer fetch failed: ${e.message}")
+                TurnResult.Kind.RETRY to null   // the link may be back in a moment
+            }
+            when (kind) {
+                TurnResult.Kind.DONE -> {
+                    Log.i(TAG, "Turn answer fetched after the stream got stuck")
+                    // Cancelled is no answer: the hub may have ended it because the stream closed.
+                    return result?.let { doneResponse(it) }?.takeIf { it.intent != "cancelled" }
+                }
+                TurnResult.Kind.STOP -> return null
+                TurnResult.Kind.RUNNING, TurnResult.Kind.RETRY -> kotlinx.coroutines.delay(RESULT_POLL_MS)
+            }
+        }
+        return null
     }
 
     /** The done event's actions array as [Action]s; empty when there is none or it is broken. */

@@ -40,6 +40,7 @@ import { linkDevice } from '../pan-link-auth.js';
 import { getDataDir as notesDataDir } from '../platform.js';
 import { createScreenControl } from '../screen-control.js';
 import { turnSlots } from '../turn-slots.js';
+import { turnResults } from '../turn-results.js';
 import { callsOwnName } from '../pan-name.js';
 import { faultReports, dropFault } from '../fault-reports.js';
 import dividendRouter from './dividend.js';
@@ -222,6 +223,9 @@ const turnStreams = audioStreams({
   log: (m) => console.log(`[audio-stream] ${m}`),
 });
 setInterval(() => turnStreams.sweep(), 15_000).unref?.();
+// Each voice turn's done event for 2 minutes, by device and the device's own turn_key
+// (turn-results.js): a device whose reply stream got stuck on the way asks for it again.
+const voiceTurnResults = turnResults();
 // router.js is imported lazily in this file (see /query/stream): here on the first piece of sound.
 // Until it has loaded, early hearing runs.
 let interpretingFn = null;
@@ -2310,6 +2314,24 @@ router.post('/voice/audio-chunk', (req, res) => {
   res.status(r.ok ? 200 : (r.error === 'too_big' ? 413 : 400)).json(r);
 });
 
+// A turn's done event again, for a device whose /query/stream stopped bringing anything
+// (turn-results.js). GET /api/v1/query/stream/result?key=<turn_key>
+// -> { ok, state: 'done', done } | { ok, state: 'running' } | 404 { ok: false, state: 'unknown' }.
+// The device is the one asking (the same rule as /query/stream), never a query field.
+router.get('/query/stream/result', (req, res) => {
+  const device = streamDevice(req);
+  const r = voiceTurnResults.get(device, String(req.query.key || ''));
+  if (r.state === 'unknown') return res.status(404).json({ ok: false, state: 'unknown' });
+  res.json({ ok: true, ...r });
+});
+
+// Which device a voice turn is from: a person's by its PAN Link key, the owner's by its header.
+function streamDevice(req) {
+  const person = req.user?.person ? req.user : null;
+  return person ? `person${person.id}-${String(req.panLinkDevice?.id || 'device')}`
+    : (req.headers['x-device-id'] || req.headers['x-device-name'] || null);
+}
+
 router.post('/query/stream', async (req, res) => {
   // App 0.5.81+: the turn's sound already came up while he talked (/voice/audio-chunk). The turn
   // names the stream and its number of pieces; the hub usually heard the line already. A stream the
@@ -2343,8 +2365,10 @@ router.post('/query/stream', async (req, res) => {
   // pick up his standing instruction. Nothing of the owner's is read for the turn and nothing of
   // it is stored (router.js personTurn).
   const person = req.user?.person ? req.user : null;
-  const deviceName = person ? `person${person.id}-${String(req.panLinkDevice?.id || 'device')}`
-    : (req.headers['x-device-id'] || req.headers['x-device-name'] || null);
+  const deviceName = streamDevice(req);
+  // The device's own name for this turn (app 0.5.85+): its done event is kept under it (turn-results.js).
+  const turnKey = typeof req.body.turn_key === 'string' ? req.body.turn_key : '';
+  voiceTurnResults.begin(deviceName, turnKey);
   let text = phoneText;
   // Don't remember (listen-mode.js): this turn leaves nothing behind (see runTurn below).
   const forget = req.body.listen_mode === 'forget' && !bench;
@@ -2364,7 +2388,7 @@ router.post('/query/stream', async (req, res) => {
   let doneResult = null;
   let firstChunkMs = null;
   const send = (obj) => {
-    if (obj?.type === 'done') doneResult = obj.result || null;
+    if (obj?.type === 'done') { doneResult = obj.result || null; voiceTurnResults.finish(deviceName, turnKey, obj); }
     else if (obj?.type === 'chunk' && firstChunkMs == null && String(obj.text || '').trim()) firstChunkMs = Date.now() - turnStart;
     if (!res.writableEnded) res.write(`data: ${JSON.stringify(obj)}\n\n`);
   };
