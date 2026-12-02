@@ -446,6 +446,11 @@ function recordVoiceTurn(req, { text, result, deviceId, turnId, sensors, voice =
         text, intent, result: response, addressed: result?.addressed ?? null,
         camera: !!result?.camera, device_id: deviceId, turn_id: turnId, source: 'phone-voice',
         place: sensors?.phone?.gps?.address || null,
+        // Whose voice it was, so a later check can find his own words among the stored lines (board
+        // 1102: a memory or an action only from a line that is his; Dec 2). voice_his: true his,
+        // false someone else, null not sure or not heard by the hub; likeness: the score.
+        voice_his: typeof voice.voice_his === 'boolean' ? voice.voice_his : null,
+        voice_likeness: Number.isFinite(voice.likeness) ? voice.likeness : null,
       }), undefined, { trustOrigin: turnTrust(voice, result) });
       // Talk threads (talk-threads.js, board 1143): the turn joins its topic's thread, in the
       // background. Only his main memory: an incognito or other scope keeps no thread.
@@ -2715,6 +2720,8 @@ router.post('/query/stream', async (req, res) => {
     const turnVoice = {
       wearer: person ? undefined : typeof req.body.wearer === 'boolean' ? req.body.wearer : voiceWearer,
       voice_his: person ? undefined : typeof req.body.voice_his === 'boolean' ? req.body.voice_his : (typeof voiceWho?.verdict === 'boolean' ? voiceWho.verdict : undefined),
+      // The hub's own score for his voice on this line, kept with the stored line (board 1102).
+      likeness: person ? undefined : (Number.isFinite(voiceWho?.likeness) ? Math.round(voiceWho.likeness * 100) / 100 : undefined),
     };
     // The voice reader's odds for this turn land here (router.js reader_probe) for the quiet gate.
     const readerProbe = {};
