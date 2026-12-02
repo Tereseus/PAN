@@ -3303,6 +3303,10 @@ below are before / after on the same day.
   acts gone for 3 real questions lost; on the turns after app 0.4.106 with the odds the hub really
   had live, 18 of 186 gone and none lost (`recheck_1154.py` in the session scratchpad). Test:
   `__tests__/quiet-gate.test.js`.
+  **A "not sure" reply has its own, lower bar (Dec 2, board 1154; `NOT_SURE_BAR` 0.8).** At 0.95 the
+  rule silenced a real question in the car Dec 1 (odds 0.825). Replayed on the 1,335 judged turns:
+  under 0.8 it still removes 64 of the 72 wrong acts, for 4 real questions lost instead of 5. Noise
+  and echo keep 0.95.
 - **Only "done" when the turn carries the action** (`service/src/action-receipt.js`, after the
   quiet gate; board 1148). When his line asks for something done (set, play, call, text, navigate,
   open, turn on...), the reply is held whole and checked against the turn's own receipt: its
@@ -3372,6 +3376,14 @@ below are before / after on the same day.
   labels not ready it falls back to the word list. The labelled vectors are kept on disk as raw
   floats (`<data>/stakes-label-vectors.bin`), embedded once after boot. Test:
   `__tests__/meaning-gate.test.js`.
+  **The sign-in check reads the same Claude login as the calls (Dec 2, Craft 203;
+  `smart-model.js claudeConfigDir`, moved from `llm.js`).** The hub runs as SYSTEM: its Claude calls
+  use the login folder of the person who signed in, but `claude auth status` ran with SYSTEM's own
+  folder (an old expired login) and said signed out. For 10 minutes after each check
+  `smartModelMissing` said `signed_out`, so serious lines stayed with the voice model (live test:
+  a Japanese crisis line got "dying is easy") and a laid-out problem would have been told Claude is
+  not signed in. Live after: 6 of 6 Greek and Japanese serious lines to the smart model. The router
+  logs why a serious line stays with the voice model (flags only).
 
 ---
 
@@ -3481,7 +3493,14 @@ below are before / after on the same day.
   the last 2 minutes, and no rule said the line was not his to ΠAN (dictating, another voice, said
   to someone, music). Talk about other things ("the bus took forever", "my brother said that's
   wrong") does not count. Kind `complaint`, the 5 turns before it; one per 3 minutes, more in that
-  time are merged into it (words joined with " / ", counted up). (4) **The diagnosis**: every
+  time are merged into it (words joined with " / ", counted up). **By meaning since Dec 2**
+  (`complaintFind`, `complaint-labels.json`, `meaning-gate.js`): the patterns are English and exact,
+  and "your replies take forever" or "your whole project aspect is not working" (Dec 1) filed
+  nothing. The line is compared with made-up complaints of each kind in 15 languages and slang and
+  with near misses (slow traffic, a waiter who got it wrong, another app failing, ΠAN doing well,
+  and the everyday lines of `stakes-more.json`); the patterns only stand in while the labels are
+  not ready. `afterTurn` is async now (it may wait on the line's embedding, after the reply). Bench:
+  `evals/projects/complaint_bench.mjs`. (4) **The diagnosis**: every
   report (voice, complaint, app) is read in the background by his own Claude (the smart model when it
   is Claude, else Claude itself, through his login; never an outside API), with the prompt
   anonymized first (`diagnosisPrompt`), and the answer (what went wrong, the likely cause in ΠAN's

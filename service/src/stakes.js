@@ -97,9 +97,14 @@ export async function stakesFind(text) {
   const t = String(text || '').trim();
   if (!t || t.length > 400) return null;
   const refs = STAKES.refs();
-  if (!refs) { STAKES.prepare(); return stakesOf(t); }
+  if (!refs) { STAKES.prepare(); console.log('[stakes] labels not ready: the word list decides'); return stakesOf(t); }
+  const t0 = Date.now();
   const v = await lineVector(t);
-  if (!v) return stakesOf(t);
-  return stakesFromScores(classScores(v, refs, { cos: cosineSimilarity }));
+  if (!v) { console.log(`[stakes] no embedding of the line in ${Date.now() - t0} ms: the word list decides`); return stakesOf(t); }
+  const classes = classScores(v, refs, { cos: cosineSimilarity });
+  const kind = stakesFromScores(classes);
+  // Only a line that came near a serious kind is logged (scores, never the words).
+  if (classes[0] && classes[0].cls !== 'other') console.log(`[stakes] ${kind || 'none'}: ${classes.slice(0, 3).map((x) => `${x.cls} ${x.s.toFixed(2)}`).join(', ')}`);
+  return kind;
 }
 

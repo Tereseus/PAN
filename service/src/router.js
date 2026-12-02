@@ -5161,6 +5161,9 @@ answer an earlier question, and do not narrate what the context blocks mention.`
         return;
       }
     }
+    // Why a serious line did not go to the smart model (Dec 2: a Japanese crisis line went to the
+    // voice model with the kind found). Flags only, never the words.
+    if (stakes) console.log(`[routeStream] a serious line (${stakes}) stays with the voice model: quiet ${claudeQuiet}, interpreting ${interpreting}, smart model ${smartModelMissing() || 'ok'}, named ${callsPanInLine(text)}, button ${!!context.addressed_now}`);
     if (rereadPrompt && !claudeQuiet) {
       console.log(`[routeStream] ${lost ? 'he is lost with the last answers' : 'asked about this talk'} - ${bigName} rereads it, not ${studentModel}`);
       notePath('reread');

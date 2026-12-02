@@ -21,6 +21,11 @@
 import { cleanName, callsOwnName } from './pan-name.js';
 
 export const BAR = 0.95;
+// A "not sure" reply is kept quiet only under lower odds (board 1154, Dec 2): at 0.95 the rule
+// silenced a real question in the car Dec 1 ("are you sure they will work and fit", odds 0.825).
+// Replayed on the 1,335 judged turns: under 0.8 it still takes 64 of the 72 wrong acts away, for 4
+// real questions lost instead of 5 (scratchpad wab_1154.py).
+export const NOT_SURE_BAR = 0.8;
 
 const PAN_START = /^(?:hey|hi|hello|ok|okay|yo)[,\s]+(?:pan|pam|pa+h?n+d?)\b/i;
 const PAN_END = /\b(?:pan|pam|pa+h?n+d?)[\s?.!]*$/i;
@@ -96,7 +101,7 @@ export function quietReason({ text, history = '', panName = '', addressedNow = f
   if (known && pPan >= BAR) return null;
   if (FAULT.test(reply)) return 'fault_unclear';
   if (!known) return null;
-  if (NOT_SURE.test(reply)) return 'not_sure';
+  if (NOT_SURE.test(reply) && pPan < NOT_SURE_BAR) return 'not_sure';
   if (echoLine(text, history) || (noiseLine(text) && !askedBack(history) && !followUp({ his, sincePanMs }))) return 'noise';
   return null;
 }
@@ -149,7 +154,7 @@ export async function* quietGate(events, line = {}, probe = {}, log = console.lo
     }
     if (FAULT.test(said)) continue;
     if (!firstSentenceDone(said) && said.length < 90) continue;
-    if (typeof p === 'number' && (NOT_SURE.test(said) || MAYBE_NOT_SURE.test(said))) continue;
+    if (typeof p === 'number' && p < NOT_SURE_BAR && (NOT_SURE.test(said) || MAYBE_NOT_SURE.test(said))) continue;
     yield* flush();
   }
   if (held.length) yield* flush();

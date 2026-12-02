@@ -24,30 +24,10 @@ import { presentModel } from './ollama-present.js';
 
 const ANTHROPIC_URL = 'https://api.anthropic.com/v1/messages';
 
-/**
- * Which Claude login ΠAN's own calls use. The hub runs as SYSTEM (its start-at-boot task), and Claude
- * run as SYSTEM reads C:\Windows\System32\config\systemprofile\.claude: a login made once on Aug 7
- * that had long expired. Every cloud fallback failed, and the slow model on the hub CPU took the turn
- * (car, Nov 24: his question got no reply for 36 s). Running as SYSTEM, the calls now use the Claude
- * folder of the person who signs in on this computer (`claude auth login`), the most recently
- * renewed one if there are several. CLAUDE_CONFIG_DIR, when set, wins. Null = Claude's own default.
- */
-export function claudeConfigDir(env = process.env, fsx = { readdirSync, statSync }, platform = process.platform) {
-  if (env.CLAUDE_CONFIG_DIR) return env.CLAUDE_CONFIG_DIR;
-  if (platform !== 'win32' || !/\\config\\systemprofile/i.test(env.USERPROFILE || '')) return null;
-  const root = `${env.SystemDrive || 'C:'}\\Users`;
-  let best = null, bestAt = 0;
-  let names = [];
-  try { names = fsx.readdirSync(root); } catch { return null; }
-  for (const name of names) {
-    const dir = `${root}\\${name}\\.claude`;
-    try {
-      const at = fsx.statSync(`${dir}\\.credentials.json`).mtimeMs;
-      if (at > bestAt) { best = dir; bestAt = at; }
-    } catch {}
-  }
-  return best;
-}
+// Which Claude login ΠAN's own calls use: smart-model.js claudeConfigDir (the sign-in check reads
+// the same one, Dec 2).
+export { claudeConfigDir } from './smart-model.js';
+import { claudeConfigDir } from './smart-model.js';
 
 /**
  * Options for a plain one-turn Claude call through the Agent SDK: the prompt in, words out, and

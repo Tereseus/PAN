@@ -29,6 +29,9 @@ assert.equal(quietReason({ text: 'and Saturday?', his: true, sincePanMs: 60000 }
 assert.equal(quietReason({ text: 'the bakery opens at seven', his: true, sincePanMs: 1200, history: 'PAN: The bakery opens at seven tomorrow.' }, ans('Great.'), 0.4), 'noise', 'an echo heard as his voice is still caught');
 assert.equal(quietReason({ text: 'and then the blue one goes on top of the shelf' }, ans("I'm not sure."), 0.6), 'not_sure');
 assert.equal(quietReason({ text: 'and then the blue one goes on top of the shelf' }, ans("What do you mean by the blue one?"), 0.6), 'not_sure');
+// Board 1154 (Dec 2): a real question with fair odds gets its "not sure" answer spoken.
+assert.equal(quietReason({ text: 'are you sure the brackets will fit' }, ans("I'm not sure."), 0.825), null);
+assert.equal(quietReason({ text: 'are you sure the brackets will fit' }, ans("I'm not sure."), 0.79), 'not_sure');
 assert.equal(quietReason({ text: 'and then the blue one goes on top of the shelf' }, ans('The blue one is heavier.'), 0.6), null);
 assert.equal(quietReason({ text: 'and then the blue one goes on top of the shelf' }, ans('Sorry, I ran into a problem thinking that through. Try again.'), undefined), 'fault_unclear', 'fault line: odds unknown');
 assert.equal(quietReason({ text: 'what is the tallest tree in the world' }, ans('Sorry, I ran into a problem thinking that through. Try again.'), 0.99), null, 'fault line on a line clearly for PAN');

@@ -22,6 +22,11 @@ import { addReport, updateReport, getReport } from './fault-reports.js';
 import { anonymizeForAI } from './anonymize.js';
 import { benchContext, isBench } from './bench-context.js';
 import { markTopic, currentTopic, turnsForReport } from './talk-topics.js';
+import { labelSet, lineVector } from './meaning-gate.js';
+import { classScores } from './project-focus.js';
+import { cosineSimilarity } from './memory/embeddings.js';
+import { join, dirname } from 'path';
+import { fileURLToPath } from 'url';
 
 // ── Voice: what he asked to keep ────────────────────────────────────────────────────────────────
 
@@ -259,6 +264,37 @@ export function complaintOf(text) {
   return null;
 }
 
+// ── By meaning (Dec 2) ───────────────────────────────────────────────────────────────────────
+// The patterns above are English and exact: "your replies take forever" and "your whole project
+// aspect is not working" (Dec 1) filed nothing, and nothing in Greek or Japanese ever could. Now
+// the line's embedding is compared with labelled lines (complaint-labels.json: made-up complaints
+// of each kind in 15 languages and slang, and near misses: slow traffic, a waiter who got it wrong,
+// another app failing, ΠAN doing well). The patterns only stand in while the labels are not ready
+// or the embedder is down. The line is already embedded by the turn's own checks (lineVector).
+const COMPLAINT_LABELS = labelSet('complaint-label', join(dirname(fileURLToPath(import.meta.url)), 'complaint-labels.json'),
+  { wrong: 'wrong', no_answer: 'no_answer', slow: 'slow', rude: 'rude', misread: 'misread', broken: 'broken', other: 'other' });
+export const COMPLAINT_BAR = { at: 0.55, over: 0.05 };
+setTimeout(() => { COMPLAINT_LABELS.prepare(); }, 90_000).unref?.();
+
+/** The complaint kind from class scores [{ cls, s }] best first, or null. Pure. */
+export function complaintFromScores(classes, bar = COMPLAINT_BAR) {
+  const top = classes?.[0];
+  if (!top || top.cls === 'other') return null;
+  const other = classes.find((x) => x.cls === 'other')?.s ?? 0;
+  return top.s >= bar.at && top.s - other >= bar.over ? top.cls : null;
+}
+
+/** Is the line a complaint about ΠAN, by meaning; the patterns when meaning cannot be read. */
+export async function complaintFind(text) {
+  const t = String(text || '').trim();
+  if (!t || t.length > 300) return null;
+  const refs = COMPLAINT_LABELS.refs();
+  if (!refs) return complaintOf(t);
+  const v = await lineVector(t);
+  if (!v) return complaintOf(t);
+  return complaintFromScores(classScores(v, refs, { cos: cosineSimilarity }));
+}
+
 // A rule decided the line was not his to ΠAN: no complaint can come from it.
 const NOT_HIS = new Set(['dictating', 'other_voice', 'named_other', 'music_playing', 'pan_own_voice', 'pan_echo', 'long_line_room']);
 
@@ -267,8 +303,8 @@ const NOT_HIS = new Set(['dictating', 'other_voice', 'named_other', 'music_playi
  * sincePanMs = how long ago ΠAN last spoke on that device (null = not known), prevSpokeAt = when
  * ΠAN's last spoken turn ended (from the ring). ΠAN must have spoken in the last 2 minutes.
  */
-export function complaintTurn({ text, result = {}, sincePanMs = null, prevSpokeAt = null, now = Date.now() }) {
-  const kind = complaintOf(text);
+export function complaintTurn({ text, result = {}, sincePanMs = null, prevSpokeAt = null, now = Date.now(), kind: found }) {
+  const kind = found === undefined ? complaintOf(text) : found;
   if (!kind) return null;
   if (NOT_HIS.has(result?.reason) || result?.to_claude) return null;
   const recent = (Number.isFinite(sincePanMs) && sincePanMs < 120_000) || (Number.isFinite(prevSpokeAt) && now - prevSpokeAt < 120_000);
@@ -300,9 +336,10 @@ export function fileComplaint({ text, kind, deviceId, turns, now = Date.now() })
 
 /**
  * After every real voice turn (routes/api.js, once the reply has gone out): keep the turn for the
- * next report, and file a complaint when the line is one. Never throws, never waits on a model.
+ * next report, and file a complaint when the line is one. Never throws, never waits on a model
+ * (only on the line's embedding, after the reply). Resolves to the report id or null.
  */
-export function afterTurn({ text, result = {}, deviceId = null, sincePanMs = null, turnId = null, now = Date.now() }) {
+export async function afterTurn({ text, result = {}, deviceId = null, sincePanMs = null, turnId = null, now = Date.now() }) {
   try {
     const timing = result?.timing || {};
     const said = String(result?.response || '').trim();
@@ -318,7 +355,10 @@ export function afterTurn({ text, result = {}, deviceId = null, sincePanMs = nul
     // topic it most likely continues.
     if (String(text || '').trim()) markTopic(deviceId, text, { turnId, at: now }).then((t) => { if (t) turn.topic = { id: t.id, label: t.label }; }).catch(() => {});
     if (result?.saved) return null;   // his own note or report: already kept
-    const kind = complaintTurn({ text, result, sincePanMs, prevSpokeAt, now });
+    // Only a line that could be one is embedded: ΠAN spoke in the last 2 minutes and a rule did
+    // not take the line from him.
+    if (!complaintTurn({ text, result, sincePanMs, prevSpokeAt, now, kind: 'maybe' })) return null;
+    const kind = complaintTurn({ text, result, sincePanMs, prevSpokeAt, now, kind: await complaintFind(text) });
     if (!kind) return null;
     const id = fileComplaint({ text, kind, deviceId, turns: before.length ? before : reportTurns(deviceId, '', now), now });
     if (id) diagnoseLater(id);

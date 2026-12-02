@@ -76,8 +76,8 @@ await t('"make a note of that" with nothing to point at asks, and keeps nothing'
 });
 
 await t('a voice report is kept with the last turns on that device, then diagnosed', async () => {
-  hr.afterTurn({ text: 'what is the capital of Peru', result: { intent: 'query', response: 'Lima.', timing: { path: 'reader', model: 'reader:test', total_ms: 900 } }, deviceId: 'phone-a' });
-  hr.afterTurn({ text: 'and how far is it', result: { intent: 'query', response: 'About a day by bus.', timing: { path: 'world', model: 'ollama:test', total_ms: 14200 } }, deviceId: 'phone-a' });
+  await hr.afterTurn({ text: 'what is the capital of Peru', result: { intent: 'query', response: 'Lima.', timing: { path: 'reader', model: 'reader:test', total_ms: 900 } }, deviceId: 'phone-a' });
+  await hr.afterTurn({ text: 'and how far is it', result: { intent: 'query', response: 'About a day by bus.', timing: { path: 'world', model: 'ollama:test', total_ms: 14200 } }, deviceId: 'phone-a' });
   const r = hr.voiceSave('send report that pan is slow', { device_id: 'phone-a' });
   assert.equal(r.saved, 'report');
   assert.equal(r.response, 'Saved a report: Pan is slow.');
@@ -142,18 +142,30 @@ await t('a complaint needs ΠAN to have spoken in the last 2 minutes, and his ow
 await t('a complaint is filed after the turn, one per 3 minutes, more merged into it', async () => {
   hr._resetAuto();
   const t0 = Date.now();
-  hr.afterTurn({ text: 'how tall is the tower', result: { intent: 'query', response: 'Three hundred metres.' }, deviceId: 'phone-b', now: t0 });
-  const id1 = hr.afterTurn({ text: 'that\'s wrong', result: { intent: 'query', response: 'Sorry.' }, deviceId: 'phone-b', sincePanMs: 3000, now: t0 + 5000 });
+  await hr.afterTurn({ text: 'how tall is the tower', result: { intent: 'query', response: 'Three hundred metres.' }, deviceId: 'phone-b', now: t0 });
+  const id1 = await hr.afterTurn({ text: 'that\'s wrong', result: { intent: 'query', response: 'Sorry.' }, deviceId: 'phone-b', sincePanMs: 3000, now: t0 + 5000 });
   assert.ok(id1);
-  const id2 = hr.afterTurn({ text: 'you\'re so slow', result: { intent: 'query', response: 'Sorry.' }, deviceId: 'phone-b', sincePanMs: 3000, now: t0 + 60_000 });
+  const id2 = await hr.afterTurn({ text: 'you\'re so slow', result: { intent: 'query', response: 'Sorry.' }, deviceId: 'phone-b', sincePanMs: 3000, now: t0 + 60_000 });
   assert.equal(id2, id1, 'merged');
   const row = getReport(id1);
   assert.equal(row.kind, 'complaint');
   assert.equal(row.his_words, 'that\'s wrong / you\'re so slow');
   assert.equal(row.times, 2);
-  const id3 = hr.afterTurn({ text: 'that didn\'t work', result: { intent: 'query', response: 'Sorry.' }, deviceId: 'phone-b', sincePanMs: 3000, now: t0 + 4 * 60_000 });
+  const id3 = await hr.afterTurn({ text: 'that didn\'t work', result: { intent: 'query', response: 'Sorry.' }, deviceId: 'phone-b', sincePanMs: 3000, now: t0 + 4 * 60_000 });
   assert.notEqual(id3, id1, 'a new one after 3 minutes');
-  assert.equal(hr.afterTurn({ text: 'the bus took forever', result: { intent: 'query', response: 'Ugh.' }, deviceId: 'phone-b', sincePanMs: 3000, now: t0 + 9 * 60_000 }), null);
+  assert.equal(await hr.afterTurn({ text: 'the bus took forever', result: { intent: 'query', response: 'Ugh.' }, deviceId: 'phone-b', sincePanMs: 3000, now: t0 + 9 * 60_000 }), null);
+});
+
+await t('a complaint by meaning needs a clear lead over everyday talk (Dec 2)', () => {
+  assert.equal(hr.complaintFromScores([{ cls: 'slow', s: 0.7 }, { cls: 'other', s: 0.6 }]), 'slow');
+  assert.equal(hr.complaintFromScores([{ cls: 'slow', s: 0.7 }, { cls: 'other', s: 0.68 }]), null, 'too close to everyday talk');
+  assert.equal(hr.complaintFromScores([{ cls: 'wrong', s: 0.5 }, { cls: 'other', s: 0.2 }]), null, 'not close enough to any complaint');
+  assert.equal(hr.complaintFromScores([{ cls: 'other', s: 0.9 }, { cls: 'wrong', s: 0.6 }]), null);
+});
+
+await t('with no labels ready the patterns stand in', async () => {
+  assert.equal(await hr.complaintFind('that took forever'), 'slow');
+  assert.equal(await hr.complaintFind('what time is it'), null);
 });
 
 await t('an app report is kept with the device\'s turns and the app version', () => {
