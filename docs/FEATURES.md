@@ -1757,6 +1757,15 @@ a static screen doesn't fill the panel with the same description every minute.
 mind in the Intuition panel. Modeled on The Sims' needs system: each Need
 decays linearly over time and is reset/raised by real-world events.
 
+**Event driven since Dec 2 (board 486, Craft 210; `needs.js driftOver`, `DRIFT`).** The clock no
+longer drains the bars: a need changes only when an event about it arrives (a meal, a drink, sleep,
+a talk, boredom said out loud, an alarm), so ΠAN never believes he is hungry or restless with
+nothing behind it. The one exception, as the owner set it: Social drifts down 1 point an hour, and
+only after 72 hours with no conversation event. A bar whose last event is older than its
+`stale_after_hours` is marked stale and has urgency 0, so it makes no nudge. The decay numbers
+below and `decay_rate` stay for old readers but no longer move the level. Test:
+`__tests__/needs-events.test.js`.
+
 The 13 needs (default decay rate, points/hour):
 - **Body**: 🍽 Nourishment (15) · 💧 Hydration (25) · 😴 Rest (6) · 🏃 Body movement (4)
 - **Mind**: 🧘 Mental health (3) · 👥 Social (5) · 💞 Connection (3) · 🎯 Focus (8) · 🎮 Fun (5) · 🔭 Curiosity (4)

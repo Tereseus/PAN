@@ -54,7 +54,8 @@ function fromTestTurn(opts) {
 }
 
 // === Static Need definitions ===
-// decay_rate is points lost per hour from a "satisfied" peak.
+// decay_rate is no longer used for the level (board 486, Dec 2: event driven, see driftOver); it
+// stays in the table and the API for old readers.
 // stale_after_hours = once it's been this long since the last event, the bar's
 //   numeric value can no longer be trusted (we still show it, but flag stale).
 // hint = the short prompt shown when this need has never been observed for a
@@ -136,7 +137,20 @@ function ensureRow(userId, needId) {
  */
 function decayedLevel(row, asOfIso = nowIso()) {
   const hours = hoursBetween(row.last_evaluated_at, asOfIso);
-  return clamp(row.level - row.decay_rate * hours);
+  return clamp(row.level - driftOver(row.need_id, hours));
+}
+
+// Event driven (board 486, Dec 2, the owner's rules): a need changes only when an event about it
+// arrives (a meal, a drink, sleep, a talk, boredom said out loud, an alarm). The clock no longer
+// drains the bars, so ΠAN never believes he is hungry or restless with nothing behind it. One
+// exception, as he set it: Social drifts down slowly, and only after a long stretch with no
+// conversation at all. A bar whose last event is old is marked stale and makes no nudge.
+export const DRIFT = Object.freeze({ social: { after_h: 72, per_h: 1 } });
+/** Points a need loses after `hours` with no event about it. Pure. */
+export function driftOver(needId, hours) {
+  const d = DRIFT[needId];
+  if (!d || !Number.isFinite(hours) || hours <= d.after_h) return 0;
+  return (hours - d.after_h) * d.per_h;
 }
 
 // === Public API ===
@@ -223,7 +237,7 @@ export function evaluate(userId) {
     const startLevel = (typeof lastEvent.level_after === 'number')
       ? lastEvent.level_after
       : row.level;
-    const level = clamp(startLevel - row.decay_rate * hoursSinceEvent);
+    const level = clamp(startLevel - driftOver(needId, hoursSinceEvent));
 
     // Persist decayed value so legacy consumers reading pan_needs.level stay
     // consistent with what we return here.
@@ -245,7 +259,8 @@ export function evaluate(userId) {
       ? `${verb} ${ago}${noteBit} — stale, can't trust this value`
       : `${verb} ${ago}${noteBit}`;
 
-    const urgency = ((100 - level) / 100) * row.weight;
+    // A stale bar nudges nothing: there is no recent evidence behind it (board 486).
+    const urgency = stale ? 0 : ((100 - level) / 100) * row.weight;
     const hoursSat = row.last_satisfied_at ? hoursBetween(row.last_satisfied_at, ts) : null;
 
     out.push({
