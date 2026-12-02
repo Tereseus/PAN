@@ -14,6 +14,7 @@ import { get } from './db.js';
 import { noteReads, readsFromTimings } from './voice-timing.js';
 import { keepVoiceSlot } from './slot-keep.js';
 import { turnOf } from './bench-context.js';
+import { inLane } from './model-lane.js';
 
 export const HUB_LLM_PORT = 7788;
 // The background jobs' server on the same model (steward.js, board 1174).
@@ -65,7 +66,12 @@ export async function waitForQuietVoice(signal, { pollMs = 250, maxMs = MAX_BACK
 }
 
 /** Streams the reply's text. Throws before the first piece when the server cannot answer. */
-export async function* callHubLlmStream(prompt, maxTokens, signal, usageOut = null, temperature = null, slot = VOICE_SLOT) {
+// A voice turn's call holds the lane while it streams (model-lane.js): another turn's call waits.
+export function callHubLlmStream(prompt, maxTokens, signal, usageOut = null, temperature = null, slot = VOICE_SLOT) {
+  return slot === VOICE_SLOT ? inLane(() => callHubLlmStreamNow(prompt, maxTokens, signal, usageOut, temperature, slot), signal)
+    : callHubLlmStreamNow(prompt, maxTokens, signal, usageOut, temperature, slot);
+}
+async function* callHubLlmStreamNow(prompt, maxTokens, signal, usageOut = null, temperature = null, slot = VOICE_SLOT) {
   if (slot === BACKGROUND_SLOT) await waitForQuietVoice(signal);
   let resp;
   try {

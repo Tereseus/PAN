@@ -11,10 +11,12 @@ What it does, in order:
      twice is refused: a patch is made from one exact file per code.
   2. On the hub, keeps the published pair beside itself as app-debug.v<code>.apk and
      output-metadata.v<code>.json (the way back).
-  3. Makes a patch to the new build from each of the last --keep published builds:
+  3. Makes a patch to the new build from each of the last --keep published builds, and always
+     from the build each device is on now (its newest "Build: versionCode=" log line on the hub,
+     last 30 days), so no device ever has to download the whole app (the owner, Dec 2):
      app-debug.p<old>-<new>.zst, the same bytes `zstd --patch-from=<old> <new>` writes. Two builds
-     in a row differ by about 0.2 MB; the whole file is 74 MB. Each patch is opened again here
-     and compared with the new build before it is sent.
+     in a row differ by about 0.2 MB, builds weeks apart about 13 MB; the whole file is 328 MB.
+     Each patch is opened again here and compared with the new build before it is sent.
   4. Copies the patches, the build and its metadata to the hub, removes the patches to older
      builds, and reads the hub's /api/v1/apk/version back.
   5. With --car: tells that head unit to update now (ssh <name> ~/pan-update.sh).
@@ -67,6 +69,20 @@ def check(z, r, what):
     if z.ZSTD_isError(r):
         sys.exit(f"zstd, {what}: {z.ZSTD_getErrorName(r).decode()}")
     return r
+
+
+def device_builds(hub_target, days=30):
+    """{device: versionCode} from each device's newest "Build: versionCode=" line on the hub, read
+    through the hub's own logs API (run on the hub, so only the answer crosses the link)."""
+    js = ("fetch('http://127.0.0.1:7777/api/v1/logs?device_type=phone&source=service&since=%dd&limit=300000')"
+          ".then(r=>r.json()).then(a=>{const o={};for(const x of a){const m=/^Build: versionCode=(\\d+)/.exec(x.message);"
+          "if(m&&!(x.device_id in o))o[x.device_id]=+m[1]}console.log(JSON.stringify(o))}).catch(()=>console.log('{}'))") % days
+    try:
+        r = subprocess.run(["ssh", hub_target, f'node -e "{js}"'], capture_output=True, text=True, timeout=120)
+        return {k: int(v) for k, v in json.loads((r.stdout or "{}").strip().splitlines()[-1]).items()}
+    except Exception as e:
+        print(f"  could not read which builds the devices are on ({e}): patches from the last builds only")
+        return {}
 
 
 def make_patch(z, old, new, level):
@@ -148,7 +164,17 @@ def main():
 
     # The builds a patch is made from: the newest --keep the hub still has.
     _, listing = hub(a.hub, f'dir /b "{D}\\app-debug.v*.apk"')
-    have = sorted({int(m.group(1)) for m in re.finditer(r"app-debug\.v(\d+)\.apk", listing)} - {new_code}, reverse=True)[: max(0, a.keep)]
+    kept = {int(m.group(1)) for m in re.finditer(r"app-debug\.v(\d+)\.apk", listing)} - {new_code}
+    have = sorted(kept, reverse=True)[: max(0, a.keep)]
+    # Always a delta patch from the build each device is on now (the owner, Dec 2: the car sat on 194
+    # while patches came only from the last six builds, so it had to download the whole 328 MB).
+    on_devices = device_builds(a.hub)
+    for dev, code in sorted(on_devices.items()):
+        if code in kept and code not in have:
+            have.append(code)
+            print(f"  {dev} is on {code}: a patch from it too")
+        elif code not in kept and code != new_code:
+            print(f"  {dev} is on {code}, and the hub no longer has that build: it downloads the whole app")
     os.makedirs(CACHE, exist_ok=True)
     z = zstd() if have else None
     patches = []

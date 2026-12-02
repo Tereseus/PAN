@@ -6,6 +6,7 @@
 // long one with read ahead alone. Model names: "reader:<ollama model>". See docs/FEATURES.md.
 import { noteReads, readsFromTimings } from './voice-timing.js';
 import { keepVoiceSlot } from './slot-keep.js';
+import { enterLane, inLane } from './model-lane.js';
 
 export const READER_PORT = 7786;
 const BASE = `http://127.0.0.1:${READER_PORT}`;
@@ -98,6 +99,8 @@ export async function warmReader(history, tail) {
   if (history + tail === _warmed) return;
   _warmed = history + tail;
   try {
+    // A read ahead never runs beside another turn's answer (model-lane.js); it holds nothing.
+    await enterLane(null);
     if (history) await read(OPEN + history);
     await read(OPEN + history + tail);
   } catch {}
@@ -144,7 +147,11 @@ async function* completion(prompt, maxTokens, signal, usageOut, copy, base = BAS
 // base, want (board 1192, bench mode): the reply comes from the want model's own server (base) and,
 // for a line for PAN, the head carries its label: `pan", "want": "<want>", "response": "`. Round 35
 // was trained with the field; handed today's head without it, it is untested (PROGRESS.md).
-export async function* readerStream(prompt, maxTokens, signal, usageOut = null, { minPan = 1, needPan = null, copy = false, probe = null, whoMs = 4000, base = BASE, want = null } = {}) {
+// One live model call at a time across turns (model-lane.js): the whole read and reply hold the lane.
+export function readerStream(prompt, maxTokens, signal, usageOut = null, opts = {}) {
+  return inLane(() => readerStreamNow(prompt, maxTokens, signal, usageOut, opts), signal);
+}
+async function* readerStreamNow(prompt, maxTokens, signal, usageOut = null, { minPan = 1, needPan = null, copy = false, probe = null, whoMs = 4000, base = BASE, want = null } = {}) {
   const chat = OPEN + prompt + CLOSE;
   const own = base === BASE;
   if (own) logSplit(_lastPrompt, chat + TO);

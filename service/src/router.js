@@ -33,7 +33,7 @@ import { cleanName as cleanPanName, mapName as mapPanName, callsOwnName, nameLin
 import { smartModel, smartModelMissing, noSmartModelLine } from './smart-model-pick.js';
 import { projectTurn, projectAnswerModel, projectReply, projectListTurn } from './projects.js';
 import { recordTiming, step } from './voice-timing.js';
-import { shadowWant, wantTurnStarted, wantMode, wantActsOn, benchWant, wantReader } from './want-shadow.js';
+import { shadowWant, wantTurnStarted, wantTurnEnded, wantMode, wantActsOn, benchWant, wantReader } from './want-shadow.js';
 import { noteAnswer } from './turn-parts.js';
 import { noteMealMention } from './intuition/nourishment.js';
 import { noteSignalsInUtterance } from './intuition/signals.js';
@@ -3630,12 +3630,18 @@ function playAsk(text) {
   return q || null;
 }
 
+// Board 1192: Syrinx r35 says what he wanted, in shadow, once he has gone quiet (want-shadow.js).
+// Nothing waits on it and it changes no reply; a new turn stops a shadow read in flight, and no shadow
+// read starts while a turn is still being answered (car drive Dec 2: a shadow read 6 s after the turn
+// began ran beside the hub model's read and the reply took 8.7 s).
 export async function* routeStream(text, context = {}) {
+  const wantTok = wantTurnStarted();
+  try { return yield* routeStreamTurn(text, context); } finally { wantTurnEnded(wantTok); }
+}
+
+async function* routeStreamTurn(text, context = {}) {
   // Each step of the turn, in order (voice-timing.js step; api.js writes the row at the end).
   const mark = (name) => step(context.turn_id, name);
-  // Board 1192: Syrinx r35 says what he wanted, in shadow, once he has gone quiet (want-shadow.js).
-  // Nothing waits on it and it changes no reply; a new turn stops a shadow read in flight.
-  wantTurnStarted();
   // In bench mode (voice_want 'bench') his own turns stay in the shadow; bench turns decide below.
   try {
     if (!context.clean && wantMode() !== 'off') shadowWant({ turn: context.turn_id, device: context.device_id, text, prompt: wantPromptFor(text, context) });
@@ -4733,8 +4739,12 @@ answer an earlier question, and do not narrate what the context blocks mention.`
   // 6 in 6 "I'm not sure" even with that line, 0 in 4 with no notes, so they are left out
   // (lookup-source.js teasersOnly).
   const TITLES_HINT = 'These notes are only page titles, not answers: if they do not answer his question, answer it from what you know, plainly.';
+  // "What is the biggest mountain around me?" (car, Dec 2): the world prompt held no place, so the hub
+  // model named one in Maine. The situation (where his phone is, the time) is part of the world the
+  // model reads on every world line, like the voice model's own prompt; the model decides what in it
+  // matters. No word list picks the lines that get it.
   const worldPromptHub = (gate, notesIn, again = false) => worldPromptHubWith(gate, notesIn && teasersOnly(notesIn.map(shortNote)) ? null : notesIn, again);
-  const worldPromptHubWith = (gate, notes, again = false) => hubPrompt((teaching ? 'TEACH' : askedFor ? 'ASKED' : notes ? (again ? 'LOOKED_SEARCH' : 'LOOKED') : 'WORLD') + (gate ? '_MAYBE' : ''), [worldHistory, nowLine(),
+  const worldPromptHubWith = (gate, notes, again = false) => hubPrompt((teaching ? 'TEACH' : askedFor ? 'ASKED' : notes ? (again ? 'LOOKED_SEARCH' : 'LOOKED') : 'WORLD') + (gate ? '_MAYBE' : ''), [worldHistory, situationLine || '', nowLine(),
     shelf.block,
     // Looked up text is someone else's words (outside-text.js): marked, with its rule line.
     notes ? (notesFrom === 'wikipedia' ? 'Notes, from Wikipedia:\n' : 'Notes, looked up on the web just now:\n') + wrapOutside(notes.map((n) => '- ' + shortNote(n)).join('\n'), notesFrom === 'wikipedia' ? 'Wikipedia' : 'web page')

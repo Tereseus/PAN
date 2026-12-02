@@ -173,10 +173,27 @@ let _lastTurnAt = 0;
 let _running = null;   // AbortController of the read in flight
 let _timer = null;
 
-/** A turn started: a shadow read in flight stops (it goes back in the queue). */
+const _inFlight = new Map();   // turns still being answered: token -> started at
+const IN_FLIGHT_MAX_MS = 90_000; // a turn whose end never came stops counting after this
+
+/** A turn started: a shadow read in flight stops (it goes back in the queue). Returns its token. */
 export function wantTurnStarted(now = Date.now()) {
   _lastTurnAt = now;
   if (_running) { try { _running.abort(); } catch {} }
+  const tok = Symbol('turn');
+  _inFlight.set(tok, now);
+  return tok;
+}
+
+/** The turn's reply is done: the quiet wait counts from here. */
+export function wantTurnEnded(tok, now = Date.now()) {
+  if (tok) _inFlight.delete(tok);
+  _lastTurnAt = Math.max(_lastTurnAt, now);
+}
+
+function turnsInFlight(now = Date.now()) {
+  for (const [tok, at] of _inFlight) if (now - at > IN_FLIGHT_MAX_MS) _inFlight.delete(tok);
+  return _inFlight.size;
 }
 
 /**
@@ -205,6 +222,7 @@ async function post(base, body, signal) {
 
 async function drain() {
   while (queue.length) {
+    if (turnsInFlight()) return schedule(1000);   // never beside a reply being made
     const wait = QUIET_MS - (Date.now() - _lastTurnAt);
     if (wait > 0) return schedule(wait + 50);
     const base = await ensureServer();

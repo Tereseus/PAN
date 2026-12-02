@@ -54,16 +54,20 @@ test('waits for quiet, stops for a new turn, then reads the turn again', async (
   set('voice_want', 'shadow');
   set('voice_want_port', String(srv.address().port));
   W._setQuietMs(200);
-  W.wantTurnStarted();
+  const t1 = W.wantTurnStarted();
   assert.equal(W.shadowWant({ turn: 'turn-1', device: 'phone-a', prompt: 'Mic heard: "ten minutes for the pasta please"', text: 'ten minutes' }), true);
+  await new Promise((r) => setTimeout(r, 1300));
+  assert.equal(calls, 0, 'never while the reply is still being made (car drive Dec 2)');
+  W.wantTurnEnded(t1);
   await new Promise((r) => setTimeout(r, 100));
   assert.equal(calls, 0, 'not before he has gone quiet');
-  await new Promise((r) => setTimeout(r, 300));   // the slow read is in flight now
+  await new Promise((r) => setTimeout(r, 1300));   // the slow read is in flight now
   assert.equal(calls, 1);
-  W.wantTurnStarted();                              // he talks again: the read stops
+  const t2 = W.wantTurnStarted();                   // he talks again: the read stops
   assert.equal(W._wantQueue().length, 1, 'still queued');
   slow = false;
-  await new Promise((r) => setTimeout(r, 900));
+  W.wantTurnEnded(t2);
+  await new Promise((r) => setTimeout(r, 1500));
   const row = W._lastShadow();
   assert.ok(row, 'read again after the next quiet spell');
   assert.equal(row.turn, 'turn-1');
