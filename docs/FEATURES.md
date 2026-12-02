@@ -3480,6 +3480,26 @@ below are before / after on the same day.
   caught on the hub (part 'hub', a cancelled request is not one) and a code update that did not
   start (the Carrier's `craft_swap_aborted` events, read every 5 minutes; part 'hub', "a code update
   did not start (health_failed)"). Test: `__tests__/fault-sources.test.js`.
+  **Turns slower after a code update (Dec 2, board 454; `perf-watch.js`):** each Craft, from its
+  start, compares the hub's time to the first word (voice timing `steps` `first_out_ms`) per model:
+  its first 12 or more real turns against the last 40 real turns before it started (7 days back,
+  bench turns left out). The median 30% and 300 ms or more worse is a fault, once per start: part
+  'hub', "turns got slower after a code update (<model>)", "first word 1.5 s, was 0.9 s (12 turns
+  after, 30 before)". Checked every 10 minutes for two days. Per model, so a different mix of models
+  is not a slowdown. Test: `__tests__/perf-watch.test.js`.
+  **Forge, a drafted fix each night (Dec 2, board 459; `forge.js`):** between 01:00 and 07:00 US
+  Eastern, once a night, it takes the newest report that fits (a hub fault seen 2 or more times, a
+  slowdown above, or a complaint or report whose diagnosis names a fix; one draft per report),
+  copies the running `service/src` (not `data`, `evals` or backups) into `<data>/forge/r<id>` with
+  `node_modules` linked, and runs his own Claude there (the Claude program with his login,
+  `--permission-mode acceptEdits`, tools Read, Edit, Write, Grep, Glob and only
+  `node service/src/__tests__/*`, no MCP servers, every program on a scratch data folder). The
+  prompt is anonymized and asks for the smallest fix, no word lists, and a test. Then it runs the
+  tests Claude named or touched, and keeps on the report `fix_state` (drafted, drafted_unsure,
+  tests_fail, no_tests, no_change, failed), `fix_summary`, `fix_tests` and `fix_diff`
+  (`reportFixDiff(id)`), and posts to the Π thread. It never puts anything live and never commits: a
+  Claude session reviews the diff and deploys it with the usual steps. Settings `forge` (on, off)
+  and `forge_model` (default: the diagnosis model). Not on dev. Test: `__tests__/forge.test.js`.
   Tap shows exactly what a report would carry; nothing is sent (where to is the owner's call).
   `GET /api/v1/reports`, `DELETE /api/v1/reports/:id`. **Data dividend**: `service/src/dividend.js`,
   setting `data_dividend_on` (off by default) and table `dividend_questions` (empty: no market yet).
