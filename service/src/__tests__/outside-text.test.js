@@ -57,6 +57,25 @@ test('the rule goes only into a prompt that holds a block, once, right after it'
   assert.ok(o.withOutsideRule(line).includes(`2 min ago.\n${o.OUTSIDE_RULE}\nMic heard`));
 });
 
+test('the read ahead and the turn get the rule in the same place (Dec 2)', () => {
+  // A window title in the situation, the talk after it, then the turn's tail: the turn's prompt
+  // must start with exactly what the voice reader read ahead (voice-reader.js warmReader).
+  const head = `Situation: his laptop shows ${o.wrapOutside('Recipe notes', 'window')}; dark now.
+
+Recent conversation:
+User: hi
+PAN: Hey.`;
+  const tail = `
+
+Now: Wednesday.
+
+Mic heard: "${o.wrapOutside('a quoted sign', 'camera')} what does that say"`;
+  const warm = o.withOutsideRule(head);
+  const turn = o.withOutsideRule(head + tail);
+  assert.ok(turn.startsWith(warm), 'the turn starts with the read ahead');
+  assert.equal(turn.split(o.OUTSIDE_RULE).length - 1, 1, 'rule once');
+});
+
 test('the rule is plain words with no dash', () => {
   assert.ok(!/[-–—]/.test(o.OUTSIDE_RULE));
   assert.ok(o.OUTSIDE_RULE.split(/\s+/).length < 30);

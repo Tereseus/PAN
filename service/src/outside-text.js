@@ -60,15 +60,19 @@ export function hasOutsideBesides(prompt, sources = ['window']) {
 
 /**
  * The prompt with OUTSIDE_RULE added once, on its own line right after the line that holds the
- * last closing tag, when it holds a block and not the rule yet. Unchanged otherwise. The start of
+ * FIRST closing tag, when it holds a block and not the rule yet. Unchanged otherwise. The start of
  * the prompt never changes, so a model that keeps its read of a fixed opening still keeps it.
+ * The first, not the last (Dec 2): after the last block, the rule landed past the end of what the
+ * voice reader had read ahead (a window title in the situation line, the talk after it), so the
+ * turn parted from the read ahead right there and the whole talk was read again, every turn (4 of
+ * about 500 tokens kept, Dec 1 morning and Dec 2). After the first block it sits where the read
+ * ahead puts it too (voice-reader.js warmReader runs this same function).
  */
 export function withOutsideRule(prompt) {
   const p = String(prompt ?? '');
   if (!hasOutside(p) || p.includes(OUTSIDE_RULE)) return prompt;
-  const re = /<\/outside id="[0-9a-z]+">/g;
-  let last = -1, m;
-  while ((m = re.exec(p))) last = m.index + m[0].length;
+  const m = /<\/outside id="[0-9a-z]+">/.exec(p);
+  const last = m ? m.index + m[0].length : -1;
   if (last < 0) return `${p}\n${OUTSIDE_RULE}`;
   const eol = p.indexOf('\n', last);
   return eol < 0 ? `${p}\n${OUTSIDE_RULE}` : `${p.slice(0, eol)}\n${OUTSIDE_RULE}${p.slice(eol)}`;

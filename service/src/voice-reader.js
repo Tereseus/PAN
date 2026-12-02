@@ -7,6 +7,7 @@
 import { noteReads, readsFromTimings } from './voice-timing.js';
 import { keepVoiceSlot } from './slot-keep.js';
 import { enterLane, inLane } from './model-lane.js';
+import { withOutsideRule } from './outside-text.js';
 
 export const READER_PORT = 7786;
 const BASE = `http://127.0.0.1:${READER_PORT}`;
@@ -96,13 +97,17 @@ function logSplit(prev, next) {
  * `tail` is the rest of the prompt up to and including the quote his words open with.
  */
 export async function warmReader(history, tail) {
-  if (history + tail === _warmed) return;
-  _warmed = history + tail;
+  // The turn's prompt gets the outside-text rule (llm.js withOutsideRule) after its first outside
+  // block: the read ahead gets it the same way, or the turn parts from it there (Dec 2).
+  const head = withOutsideRule(history);
+  const full = head !== history ? head + tail : withOutsideRule(history + tail);
+  if (full === _warmed) return;
+  _warmed = full;
   try {
     // A read ahead never runs beside another turn's answer (model-lane.js); it holds nothing.
     await enterLane(null);
-    if (history) await read(OPEN + history);
-    await read(OPEN + history + tail);
+    if (head) await read(OPEN + head);
+    await read(OPEN + full);
   } catch {}
 }
 
