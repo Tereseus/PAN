@@ -19,6 +19,7 @@ import { READER_PORT } from './voice-reader.js';
 import { HUB_LLM_PORT, HUB_BG_PORT, hubLlmModel } from './hub-llm.js';
 import { slotDir, slotFile, serverProps, restoreSlot } from './slot-keep.js';
 import { PHOTO_READER_PORT, modelFiles, photoReaderArgs } from './photo-reader.js';
+import { wantPort } from './want-shadow.js';
 import { PROFILE } from './profiles.js';
 import { sendToClient } from './client-manager.js';
 import { startClassifier, stopClassifier } from './classifier.js';
@@ -1960,10 +1961,10 @@ async function reapOrphanOllamaRunners() {
   _ollamaReapLastRun = now;
   try {
     const ps = `$out = @()
-$listen = @(Get-NetTCPConnection -State Listen -LocalPort ${READER_PORT},${PHOTO_READER_PORT},${HUB_LLM_PORT},${HUB_BG_PORT} -ErrorAction SilentlyContinue | ForEach-Object { $_.OwningProcess })
+$listen = @(Get-NetTCPConnection -State Listen -LocalPort ${READER_PORT},${PHOTO_READER_PORT},${HUB_LLM_PORT},${HUB_BG_PORT},${wantPort()} -ErrorAction SilentlyContinue | ForEach-Object { $_.OwningProcess })
 Get-CimInstance Win32_Process -Filter "Name='llama-server.exe' OR Name='ollama_llama_server.exe' OR (Name='ollama.exe' AND CommandLine LIKE '%runner%')" | ForEach-Object {
   $r = $_
-  if ($r.CommandLine -like '*--port ${READER_PORT} *' -or $r.CommandLine -like '*--port ${PHOTO_READER_PORT} *' -or $r.CommandLine -like '*--port ${HUB_LLM_PORT} *' -or $r.CommandLine -like '*--port ${HUB_BG_PORT} *') {
+  if ($r.CommandLine -like '*--port ${READER_PORT} *' -or $r.CommandLine -like '*--port ${PHOTO_READER_PORT} *' -or $r.CommandLine -like '*--port ${HUB_LLM_PORT} *' -or $r.CommandLine -like '*--port ${HUB_BG_PORT} *' -or $r.CommandLine -like '*--port ${wantPort()} *') {
     # ΠAN's own server: kept while it holds its port; a copy that lost the port to a newer one is dead weight.
     if ($listen -contains $r.ProcessId -or $r.CreationDate -gt (Get-Date).AddMinutes(-10)) { return }
     $out += [pscustomobject]@{ pid = $r.ProcessId; ppid = $r.ParentProcessId; parent = 'PAN (lost its port)'; started = $r.CreationDate.ToString('yyyy-MM-dd HH:mm'); mb = [math]::Round($r.PageFileUsage / 1KB) }

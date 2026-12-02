@@ -37,7 +37,8 @@ function setting(key) {
   } catch { return ''; }
 }
 export const wantMode = () => (setting('voice_want').toLowerCase() === 'shadow' ? 'shadow' : 'off');
-const port = () => Number(setting('voice_want_port')) || 7794;
+export const wantPort = () => Number(setting('voice_want_port')) || 7794;
+const port = wantPort;
 
 /** The label from what the model wrote after `"want": "` (the first word, stopped at the quote). */
 export function labelOf(text) {
