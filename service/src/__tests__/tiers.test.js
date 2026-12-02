@@ -1,7 +1,7 @@
 // node --test service/src/__tests__/tiers.test.js
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { tierSpeeds, shortName, benchFor, hubRows } from '../tiers.js';
+import { tierSpeeds, shortName, benchFor, hubRows, turnBreakdown } from '../tiers.js';
 
 const NOW = Date.UTC(2026, 10, 28, 20);
 const L = (o) => JSON.stringify(o);
@@ -64,4 +64,25 @@ test('the hub rows are read from the settings and the job models, nothing made u
   assert.equal(hubRows(() => '', () => '')[1].name, 'none set');
   assert.equal(hubRows((k) => (k === 'voice_world_model' ? 'bench=ollama:phi4-mini:3.8b' : ''), () => '')[1].name, 'off');
   assert.equal(shortName('ollama:phi4-mini:3.8b'), 'Phi 4 mini');
+});
+
+test('where a turn\'s time goes: parts per model and reading and writing speed (board 1065)', () => {
+  const T = (turn, at, model, hub, out, first) => L({ at, turn, stage: 'steps', steps: [], parts: { model_id: model, hub_ms: hub, first_out_ms: out, model_first_ms: first } });
+  const R = (turn, at, o) => L({ at, turn, stage: 'reads', ...o });
+  const lines = [
+    T('a', NOW - 1000, 'reader:syrinx-lfm-r24:latest', 200, 1400, 1100), L({ at: NOW - 900, turn: 'a', stage: 'phone', up_ms: 100, first_ms: 1600 }),
+    R('a', NOW - 990, { server: 'reader', part: 'who', fresh: 400, read_ms: 1000, wrote: 1, write_ms: 0 }),
+    R('a', NOW - 980, { server: 'reader', part: 'reply', wrote: 30, write_ms: 1000, counted: 1 }),
+    R('a', NOW - 995, { server: 'reader', part: 'ahead', fresh: 900, read_ms: 3000 }),
+    L({ at: NOW - 500, turn: 'b', stage: 'steps', bench: true, parts: { model_id: 'x', first_out_ms: 1 } }),
+  ];
+  const { models, target } = turnBreakdown(lines, NOW);
+  assert.equal(models.length, 1, 'bench turns are left out');
+  const m = models[0];
+  assert.equal(m.name, 'Syrinx r24');
+  assert.deepEqual(m.parts, { sending: 100, hub: 200, reading: 1000, writing: 100, voice: 100 });
+  assert.equal(m.first_ms, 1600);
+  assert.equal(m.write_per_s, 30);
+  assert.equal(m.read_per_s, Math.round(1300 / 4), 'read ahead counts for speed, not for the turn\'s reading');
+  assert.equal(target.write_per_s, 30);
 });

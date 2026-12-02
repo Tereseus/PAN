@@ -70,18 +70,20 @@ router.post('/apply', ownerOnly, async (req, res) => {
 
 // THE CARDS (task 1131, the owner Nov 28): Settings > How ΠAN works on the app. What runs on the hub
 // now, its bench line, and his own average speed per step from his real turns (tiers.js).
-// GET /api/v1/setup/models/tiers -> { ok, speeds: { phone, hub, smart }, hub: { rows }, test }
+// GET /api/v1/setup/models/tiers -> { ok, speeds: { phone, hub, smart }, breakdown, hub: { rows }, test }
 router.get('/tiers', ownerOnly, async (req, res) => {
   try {
-    const { tierSpeeds, timingLines, hubRows } = await import('../tiers.js');
+    const { tierSpeeds, timingLines, hubRows, turnBreakdown } = await import('../tiers.js');
     const { timingFilesFor } = await import('../voice-timing.js');
     const { getModelForCaller } = await import('../llm.js');
     const now = Date.now();
     const files = [...timingFilesFor(now), ...timingFilesFor(now - 14 * 86_400_000)];
-    const speeds = tierSpeeds(timingLines(files), now);
+    const lines = timingLines(files);
+    const speeds = tierSpeeds(lines, now);
     const s = savedSettings(KEYS);
     const plain = (k) => String(s[k] ?? '').replace(/^"|"$/g, '').trim();
-    res.json({ ok: true, speeds, hub: { rows: hubRows(plain, (c) => getModelForCaller(c)) }, test: tierTest });
+    // breakdown: where his turns' time goes per model (board 1065; the PAN Models page shows it).
+    res.json({ ok: true, speeds, breakdown: turnBreakdown(lines, now), hub: { rows: hubRows(plain, (c) => getModelForCaller(c)) }, test: tierTest });
   } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
 });
 

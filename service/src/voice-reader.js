@@ -118,6 +118,10 @@ async function* completion(prompt, maxTokens, signal, usageOut, copy, base = BAS
   const reader = r.body.getReader();
   const decoder = new TextDecoder();
   let buf = '';
+  // Writing speed when the caller stops early (board 1065): the server's own timings only come
+  // with its last event, which a turn that has its whole reply never reads. Each streamed piece is
+  // one token, so the hub counts them and the time from the first to the last.
+  let pieces = 0, firstAt = 0, lastAt = 0, stopped = false;
   // finally: a caller that stops early closes the stream, so llama-server stops writing (llm.js).
   try { while (true) {
     const { done, value } = await reader.read();
@@ -130,6 +134,8 @@ async function* completion(prompt, maxTokens, signal, usageOut, copy, base = BAS
       if (!line.startsWith('data:')) continue;
       let obj;
       try { obj = JSON.parse(line.slice(5)); } catch { continue; }
+      if (obj.content) { const now = Date.now(); if (!pieces) firstAt = now; lastAt = now; pieces++; }
+      if (obj.stop) stopped = true;
       if (obj.content) yield obj.content;
       if (obj.stop && usageOut) {
         usageOut.input_tokens += obj.timings?.prompt_n || 0;
@@ -138,7 +144,10 @@ async function* completion(prompt, maxTokens, signal, usageOut, copy, base = BAS
       if (obj.stop && obj.timings) noteReads({ server: own ? 'reader' : 'want', part: 'reply', ...readsFromTimings(obj.timings) });
       if (obj.stop && own) keepVoiceSlot(READER_PORT, 'reader').catch(() => {});
     }
-  } } finally { reader.cancel().catch(() => {}); }
+  } } finally {
+    reader.cancel().catch(() => {});
+    if (!stopped && pieces > 2 && lastAt > firstAt) noteReads({ server: own ? 'reader' : 'want', part: 'reply', wrote: pieces - 1, write_ms: lastAt - firstAt, counted: 1 });
+  }
 }
 
 /**

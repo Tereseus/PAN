@@ -165,6 +165,7 @@ $apk      = Get-Api "$Base/api/v1/apk/version"
 $tailnet  = Get-Api "$Base/api/v1/tailscale/peers"
 $fallback = Get-Api "$Base/dashboard/api/events?type=ai_fallback_attempt&limit=100"
 $xlate    = Get-Api 'http://127.0.0.1:7784/' 4
+$tiers    = Get-Api "$Base/api/v1/setup/models/tiers" 15
 
 # A page built without the settings would be wrong everywhere; keep the last good one instead.
 if (-not $S) { throw 'settings API did not answer; leaving the last page in place' }
@@ -492,6 +493,27 @@ if ($routing -and $routing.callers) {
 }
 if (-not $ranRows) { $ranRows = "<tr><td colspan='6' class='muted'>The usage API did not answer</td></tr>" }
 
+# ---------- where a turn's time goes (board 1065) ----------
+function Secs($ms) { if ($null -eq $ms) { return '-' } ([double]$ms / 1000).ToString('0.0', $Inv) }
+function SpeedCell($v, $target, $unit) {
+    if ($null -eq $v) { return "<td class='num muted'>-</td>" }
+    $c = if ([double]$v -ge $target) { 'ok' } elseif ([double]$v -ge $target / 2) { 'slow' } else { 'over' }
+    $word = if ($c -eq 'ok') { 'on target' } elseif ($c -eq 'slow') { 'under target' } else { 'far under' }
+    return "<td class='num $c'>$v $unit <span class='muted'>($word)</span></td>"
+}
+$splitRows = ''
+if ($tiers -and $tiers.breakdown) {
+    $tg = $tiers.breakdown.target
+    foreach ($m in @($tiers.breakdown.models)) {
+        $p = $m.parts
+        $fw = if ($null -eq $m.first_ms) { "<td class='num muted'>-</td>" } else {
+            $c = if ([double]$m.first_ms -le [double]$tg.first_ms) { 'ok' } elseif ([double]$m.first_ms -le 3 * [double]$tg.first_ms) { 'slow' } else { 'over' }
+            "<td class='num $c'>$(Secs $m.first_ms) s</td>" }
+        $splitRows += "<tr><td>$(E $m.name)</td><td class='num'>$($m.turns)</td>$fw<td class='num'>$(Secs $p.sending)</td><td class='num'>$(Secs $p.hub)</td><td class='num'>$(Secs $p.reading)</td><td class='num'>$(Secs $p.writing)</td><td class='num'>$(Secs $p.voice)</td>$(SpeedCell $m.read_per_s $tg.read_per_s 'tok/s')$(SpeedCell $m.write_per_s $tg.write_per_s 'tok/s')</tr>"
+    }
+}
+if (-not $splitRows) { $splitRows = "<tr><td colspan='10' class='muted'>No real turns with timings in the last 14 days, or the hub did not answer</td></tr>" }
+
 $whereLines = ($WhereWeAre | ForEach-Object { "<div class='nl'><span class='dot $($_[0])'></span>$(E $_[1])</div>" }) -join ''
 $stageRows = ($Stages | ForEach-Object { "<tr><td>$(E $_[0])</td><td class='muted'>$(E $_[1])</td><td>$(E $_[2])</td><td>$(E $_[3])</td><td class='muted'>$(E $_[4])</td></tr>" }) -join ''
 $hwItems = ($Hardware | ForEach-Object {
@@ -637,6 +659,15 @@ $body
 <div class="card">
   <h2>Loaded right now</h2>
   <table>$loadedRows</table>
+</div>
+
+<div class="card">
+  <h2>Where your turns' time goes, last 14 days</h2>
+  <div class="scroll"><table>
+    <tr class="muted"><td>Model that answered</td><td class="num">Turns</td><td class="num">First word</td><td class="num">Sending</td><td class="num">Hub checks</td><td class="num">Reading</td><td class="num">Writing</td><td class="num">Voice</td><td class="num">Reads</td><td class="num">Writes</td></tr>
+    $splitRows
+  </table></div>
+  <div class="note">Your own real turns, the last 30 per model, medians. First word: from the end of your line to the first word you heard (the hub's clock when the phone did not send its own). Sending: the phone sending your line. Hub checks: hearing it again and the checks before a model. Reading: the model reading its prompt. Writing: from then to its first words, waiting for the model included. Voice: the words back to the phone and its voice starting. Targets: read 400 to 500 tokens a second, write 30, first word about 0.7 s.</div>
 </div>
 
 <div class="card">

@@ -112,3 +112,70 @@ export const TEST_LINES = [
   'How many legs does a spider have?',
   'Give me a good name for a goldfish.',
 ];
+
+/**
+ * Where his turns' time goes (board 1065, Dec 2), from the timing lines of his real turns of the
+ * last 14 days, last 30 turns per voice model. Each part is a median in ms:
+ *   sending: the phone sending his line (stage phone up_ms)
+ *   hub: the hub hearing it again and its checks before a model (parts.hub_ms)
+ *   reading: the model reading its prompt (the turn's reads rows, read_ms)
+ *   writing: the model's first words after reading, waiting for the model included
+ *   voice: the first words back to the phone and its voice starting (what is left of first_ms)
+ * And each model's speed over all its rows: reading and writing in tokens a second, against the
+ * owner's targets (read 400 to 500, write 30, first word about 0.7 s; Dec 1).
+ * -> { models: [{ model, name, turns, first_ms, parts, read_per_s, write_per_s }], target }
+ */
+export const SPEED_TARGET = { read_per_s: 400, write_per_s: 30, first_ms: 700 };
+export function turnBreakdown(lines, now = Date.now()) {
+  const since = now - DAYS * 86_400_000;
+  const turns = new Map();
+  const speed = new Map();   // model -> { fresh, read_ms, wrote, write_ms }
+  for (const line of lines) {
+    if (!line || line[0] !== '{') continue;
+    let r; try { r = JSON.parse(line); } catch { continue; }
+    if (!r?.turn || r.bench || !(r.at >= since)) continue;
+    const t = turns.get(r.turn) || { read_ms: 0 };
+    if (r.stage === 'steps' && r.parts) Object.assign(t, { at: r.at, model: r.parts.model_id, hub: r.parts.hub_ms, out: r.parts.first_out_ms, first: r.parts.model_first_ms });
+    if (r.stage === 'phone') Object.assign(t, { up: r.up_ms, phone_first: r.first_ms });
+    if (r.stage === 'reads') {
+      if (Number.isFinite(r.read_ms) && r.part !== 'ahead') t.read_ms += r.read_ms;
+      const k = r.model || r.server || '';
+      const s = speed.get(k) || { fresh: 0, read_ms: 0, wrote: 0, write_ms: 0 };
+      if (r.fresh > 0 && r.read_ms > 0) { s.fresh += r.fresh; s.read_ms += r.read_ms; }
+      if (r.wrote > 1 && r.write_ms > 0) { s.wrote += r.wrote; s.write_ms += r.write_ms; }
+      speed.set(k, s);
+      if (!t.server) t.server = k;
+    }
+    turns.set(r.turn, t);
+  }
+  const med = (xs) => { const v = xs.filter(Number.isFinite).sort((a, b) => a - b); return v.length ? Math.round(v[Math.floor(v.length / 2)]) : null; };
+  const byModel = new Map();
+  for (const t of turns.values()) {
+    if (!t.model || !Number.isFinite(t.first)) continue;
+    const list = byModel.get(t.model) || [];
+    list.push(t);
+    byModel.set(t.model, list);
+  }
+  const models = [];
+  for (const [model, all] of byModel) {
+    const list = all.sort((a, b) => (a.at || 0) - (b.at || 0)).slice(-LAST);
+    const parts = {
+      sending: med(list.map((t) => t.up)),
+      hub: med(list.map((t) => t.hub)),
+      reading: med(list.map((t) => (t.read_ms > 0 ? t.read_ms : null))),
+      writing: med(list.map((t) => (Number.isFinite(t.first) ? Math.max(0, t.first - (t.read_ms || 0)) : null))),
+      voice: med(list.map((t) => (Number.isFinite(t.phone_first) && Number.isFinite(t.up) && Number.isFinite(t.out) ? Math.max(0, t.phone_first - t.up - t.out) : null))),
+    };
+    const key = [...speed.keys()].find((k) => k && (model.includes(k) || k.includes(model.replace(/^reader:/, '')))) || (model.startsWith('reader:') ? 'reader' : null);
+    const s = key ? speed.get(key) : null;
+    models.push({
+      model, name: shortName(model.replace(/^reader:/, '')), turns: list.length,
+      first_ms: med(list.map((t) => (Number.isFinite(t.phone_first) ? t.phone_first : t.out))),
+      parts,
+      read_per_s: s?.read_ms ? Math.round(s.fresh / (s.read_ms / 1000)) : null,
+      write_per_s: s?.write_ms ? Math.round(s.wrote / (s.write_ms / 1000) * 10) / 10 : null,
+    });
+  }
+  models.sort((a, b) => b.turns - a.turns);
+  return { models, target: SPEED_TARGET };
+}
