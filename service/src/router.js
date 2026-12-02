@@ -282,7 +282,13 @@ export function warmStudent(history, context = {}) {
   // the read never matched the turn whenever a line existed, which is nearly always (2026-11-12).
   const situation = situationOnEveryTurn() ? stickySituation(situationFor(context), context) : '';
   _warmSituation = { org: context.org_id || 'org_personal', line: situation, at: Date.now(), brief: briefApplies(context) };
-  const block = [situation, voiceHistoryBlock(history).trim()].filter(Boolean).join('\n\n');
+  const talk = voiceHistoryBlock(history).trim();
+  if (situationAfterTalk(context)) {
+    // The talk is read first and kept; the situation goes in the tail with his line (board 1194).
+    warmReader(talk, `${talk ? '\n\n' : ''}${[situation, nowLine()].filter(Boolean).join('\n\n')}\n\nMic heard: "`);
+    return;
+  }
+  const block = [situation, talk].filter(Boolean).join('\n\n');
   warmReader(block, `${block ? '\n\n' : ''}${nowLine()}\n\nMic heard: "`);
 }
 
@@ -297,6 +303,17 @@ function situationRulesOn(context) {
   } catch { return false; }
 }
 
+// voice_situation_at (board 1194): where the situation line goes in the voice model's prompt.
+// 'first' (default, as trained) or 'after_talk': after the recent conversation, so the talk is the
+// stable start the reader keeps from turn to turn and a changed window title or street is read again
+// alone, not with the whole talk (cache test on the hub, Dec 2: 173 tokens read again with it first,
+// 78 after the talk). 'bench': after the talk on bench turns only.
+export function situationAfterTalk(context = {}) {
+  try {
+    const v = String(get("SELECT value FROM settings WHERE key = 'voice_situation_at'")?.value || '').replace(/^"|"$/g, '').trim().toLowerCase();
+    return v === 'after_talk' || (v === 'bench' && /-bench$/.test(String(context.device_id || '')));
+  } catch { return false; }
+}
 function situationOnEveryTurn() {
   try {
     return String(get("SELECT value FROM settings WHERE key = 'voice_situation'")?.value || '').replace(/^"|"$/g, '').trim().toLowerCase() !== 'off';
@@ -4887,7 +4904,9 @@ answer an earlier question, and do not narrate what the context blocks mention.`
     : askAIStreamWithFallback(prompt, cloudOpts());
   // The situation goes first, as background: placed next to his line it pulled "How's it
   // going?" into room talk (hub bench, 2026-11-11, and 2026-11-03).
-  const studentPrompt = [situationForStudent ? situationLine : '', studentHistory, String(memoryContext || '').trim(), selfAsked ? buildSelfLine({ viaLink: context.via_link, deviceId: context.device_id }) : '', nowLine(),
+  // voice_situation_at 'after_talk' (board 1194): the talk first, so it is kept from turn to turn.
+  const sitAfter = situationAfterTalk(context);
+  const studentPrompt = [situationForStudent && !sitAfter ? situationLine : '', studentHistory, situationForStudent && sitAfter ? situationLine : '', String(memoryContext || '').trim(), selfAsked ? buildSelfLine({ viaLink: context.via_link, deviceId: context.device_id }) : '', nowLine(),
     `${isDash ? 'User typed' : 'Mic heard'}: "${clipToTokens(safeText, HEARD_TOKENS)}"`].filter(Boolean).join('\n\n');
   const streamOpts = { callerClass: 'voice', caller: 'router', maxTokens: 300, _skipAnonymize: true, source: context.source, device_id: context.device_id, signal: context.signal || null, onModel: (m) => noteAnswer(context.turn_id, m), readerOpts: { minPan: forcePan ? 0 : talking ? MIN_PAN_IN_TALK : undefined, copy: ASKS_BACK.test(String(text)), probe: readerProbe, ...(claudeQuiet ? { needPan: CLAUDE_QUIET_MIN_PAN } : {}), ...(/-bench$/.test(String(context.device_id || '')) ? { whoMs: 30_000 } : {}) } };
   // A bench turn arrives cold (nothing read ahead): give the reader the time it needs, so the bench
