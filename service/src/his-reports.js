@@ -271,7 +271,11 @@ export function complaintOf(text) {
 // of each kind in 15 languages and slang, and near misses: slow traffic, a waiter who got it wrong,
 // another app failing, ΠAN doing well). The patterns only stand in while the labels are not ready
 // or the embedder is down. The line is already embedded by the turn's own checks (lineVector).
-const COMPLAINT_LABELS = labelSet('complaint-label', join(dirname(fileURLToPath(import.meta.url)), 'complaint-labels.json'),
+// Held out bench, Dec 2 (426 made-up complaints in 15 languages, 179 near misses): caught 215
+// (the patterns 4), near misses called a complaint 3; of his own 244 real lines 22 would file, most
+// of them real complaints ("why did that take twenty seconds", "you keep hearing yourself").
+const HERE = dirname(fileURLToPath(import.meta.url));
+const COMPLAINT_LABELS = labelSet('complaint-label', [join(HERE, 'complaint-labels.json'), join(HERE, 'stakes-more.json')],
   { wrong: 'wrong', no_answer: 'no_answer', slow: 'slow', rude: 'rude', misread: 'misread', broken: 'broken', other: 'other' });
 export const COMPLAINT_BAR = { at: 0.55, over: 0.05 };
 setTimeout(() => { COMPLAINT_LABELS.prepare(); }, 90_000).unref?.();
