@@ -135,6 +135,25 @@ export function weatherLine() {
 }
 
 /** The place part of the situation line: this turn's place, else the last known one with its age. */
+// The situation line's label (Dec 2, location bench, 52 made-up questions per model in English, slang,
+// Greek and Japanese): "background only, never read it out" read as "do not use it", and the voice
+// model said "your GPS is off" with the place right there. This label and the place on its own line
+// (placeOwnLine): voice model 35% to 58% right (63% with an older fix), the hub model 75% to 83%, no
+// place dragged into other answers, no time cost.
+export const SITUATION_LABEL = 'Situation (true right now; use it whenever his question depends on it, never recite it unprompted)';
+export const SITUATION_LABEL_OLD = 'Situation (background only, never read it out)';
+
+/** "Where he is now: <address>." on its own line, with the fix's age when it is old, or ''. */
+export function placeOwnLine(turnGps) {
+  if (turnGps?.address) return `Where he is now: ${String(turnGps.address).slice(0, 60)}.`;
+  const p = lastPlace();
+  if (!p?.address) return '';
+  const mins = Math.round(p.age_ms / 60000);
+  if (mins < 5) return `Where he is now: ${String(p.address).slice(0, 60)}.`;
+  const ago = mins < 90 ? `${mins} min ago` : `${Math.round(mins / 60)} h ago`;
+  return `Where he is now: ${String(p.address).slice(0, 60)} (his phone's last place, ${ago}).`;
+}
+
 export function placeLine(turnGps) {
   if (turnGps?.address) return `his phone is at ${String(turnGps.address).slice(0, 60)}`;
   const p = lastPlace();

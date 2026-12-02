@@ -4,26 +4,19 @@
 //
 // Why only one project: every project question sent all eight projects' notes to the answering
 // model (Claude Haiku 5.5 on a Claude login), about 9,900 tokens, 2.5 to 3.9 s a turn on the hub
-// (steps clock, Nov 27). A line about one project needs that project's notes, plus the two "who is
-// waiting" lists when it is about waiting. When no single project matches (a name in several
-// projects, two projects as close in meaning), the answer gets all the notes, as before.
-
-export const WAITING_ON_ME = /\b(?:who(?:'s| is| are)?|anyone|anybody|is anyone|is anybody)\b[^?.!]*\bwait(?:ing)? (?:on|for) (?:me|us)\b|\bwho (?:do|have) i (?:still )?(?:owe|need to (?:answer|reply to|get back to))\b|\bwho (?:haven'?t|have not) i (?:answered|replied to)\b/i;
-export const I_WAIT_ON = /\bwho (?:am i|are we) (?:still )?waiting (?:on|for)\b|\bwho (?:still )?owes (?:me|us)\b|\bwho do (?:i|we) wait (?:on|for)\b/i;
-// "What about my other projects?", "what projects do I have", "what am I working on" (Dec 1, board
-// 1187: the voice model said he had none). Answered with the notes' project names, no model.
-export const MY_PROJECTS = /\b(?:my|our) (?:other |current |main |own )?projects\b|\bwhat (?:projects|things) (?:do|am|are) (?:i|we) (?:have|working on|doing)\b|\bwhat am i working on\b/i;
-export const QUESTION = /\?\s*$|^(?:who|what|when|where|why|how|which|is|are|did|do|does|should|can|could|has|have|will|was)\b/i;
-export const SELF_NOW = /\bwhat version\b|\b(?:are|were) you\b[^?.!]{0,30}\b(?:updated?|on the latest|running|online|listening|muted|charged|awake)\b|\b(?:what'?s|what is) your (?:version|battery|status)\b/i;
-
-// About waiting: the answer keeps the two lists (who waits on him, who he waits on).
-const ABOUT_WAITING = /\bwait|\bowes?\b|\bowed\b|\bsupposed to\b|\bsend (?:us|me)\b|\bget back to\b|\bhear(?:d)? back\b|\brepl(?:y|ied)\b|\banswer(?:ed)?\b|\bchase\b|\bholding\b|\bblocked\b|\bpending\b/i;
-
-// Lines plainly about everyday things, never a project (fix 4, Nov 28): the meaning check is skipped,
-// which saves the line's embedding (about 50 to 160 ms on the hub). Only reached after no name and no
-// project topic matched, so "when does the camera ship" still goes by its topic first.
-const EVERYDAY = /\b(?:weather|forecast|temperature|raining|snowing|what time|time is it|today'?s date|what'?s the date|how are you|how'?s it going|how you doing|tell me a joke|meaning of life|translate|how do you say|square root|capital of|population of|how far is|who (?:won|invented|wrote|discovered|painted) |set a timer|set an alarm|remind me|directions to)\b|\d\s*(?:plus|minus|times|divided by|x)\s*\d/i;
-export function clearlyNotProject(text) { return EVERYDAY.test(String(text || '')); }
+// (steps clock, Nov 27). A line about one project needs that project's notes, plus the "who is
+// waiting" lines that name it. When no single project matches (a name in several projects, two
+// projects as close in meaning), the answer gets all the notes, as before.
+//
+// WHAT A LINE ASKS IS DECIDED BY MEANING ONLY (Dec 2, the owner: no word lists, any language, slang).
+// Until Dec 2 English patterns decided first ("who's waiting on me", "my projects", a question word
+// at the start, a list of everyday words) and a name from the notes sent the line to the project path
+// whatever it asked. Greek and Japanese project questions never got through (0 of 20), and "work"
+// (the first word in a waiting line's brackets) sent everyday lines to a 2.7 s Claude call. Now the
+// line's embedding is compared with labelled lines in 13 languages and slang (project-labels.json)
+// and with the notes' own questions and their casual and other-language forms (projects.js).
+// Held-out bench, 120 lines in English, slang, Greek and Japanese: 113 right, against 73 for the
+// patterns. Names from the notes only pick WHICH project, never whether.
 
 // Words of a name that must match whole, case blind; names under 3 letters are skipped.
 // The assistant's own name is in every line said to it ("ΠAN hardware"), so it never counts.
@@ -31,17 +24,20 @@ export function clearlyNotProject(text) { return EVERYDAY.test(String(text || ''
 export const NOT_NAMES = new Set(['pan', 'πan', 'the', 'and', 'for', 'with', 'hub', 'claude', 'haiku', 'sonnet', 'opus', 'mint', 'g16',
   'agent', 'question', 'questions', 'model', 'models', 'app', 'update', 'memory', 'bench', 'thread', 'threads', 'phone']);
 export function namesIn(notes) {
+  // A word he says often (dropEveryday in projects.js marks it per project) is no name anywhere:
+  // "work" in "Dana Reyes (work, Acme Dev)" sent everyday lines to the project path (Dec 2).
+  const everyday = new Set([...notes.projects.flatMap((p) => p.everyday || []), ...(notes.everyday_names || [])].map((w) => String(w).toLowerCase()));
   const out = new Set();
   for (const p of notes.projects) {
     for (const w of p.words || []) out.add(w);
     // the capitalised words of the project's own name: "Medallion", "LLC"
-    for (const w of String(p.name).split(/[^\p{L}\p{N}]+/u)) if (/^\p{Lu}/u.test(w) && !NOT_NAMES.has(w.toLowerCase()) && !(p.everyday || []).includes(w)) out.add(w);
+    for (const w of String(p.name).split(/[^\p{L}\p{N}]+/u)) if (/^\p{Lu}/u.test(w)) out.add(w);
   }
   for (const l of [...(notes.waiting_on_owner || []), ...(notes.owner_waiting_on || [])]) {
     const m = String(l).match(/^([^(]+)\(([^,)]+)/);
     if (m) { out.add(m[1].trim()); out.add(m[2].trim()); }
   }
-  return [...out].filter((w) => w.length >= 3);
+  return [...out].filter((w) => w.length >= 3 && !NOT_NAMES.has(w.toLowerCase()) && !everyday.has(w.toLowerCase()));
 }
 const esc = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 export const hasWord = (text, w) => new RegExp(`(?<![\\p{L}\\p{N}])${esc(w)}(?![\\p{L}\\p{N}])`, 'iu').test(text);
@@ -63,62 +59,64 @@ function ownersOf(notes, w) {
   return n.map((x) => x.name);
 }
 
-// Every other project the line names by one of its topics or a long word of its own name ("the
-// licence for the data dividend" names two): a line about two projects gets all the notes.
-function mentioned(notes, t) {
-  return notes.projects.filter((p) => [...(p.topics || []).filter((w) => w.length >= 4 && !NOT_NAMES.has(String(w).toLowerCase())),
-    ...String(p.name).split(/[^\p{L}\p{N}]+/u).filter((w) => w.length >= 5 && !NOT_NAMES.has(w.toLowerCase()))]
-    .some((w) => hasWord(t, w))).map((p) => p.name);
-}
-
 const CLOSE = 0.03;   // two projects this close in meaning: no single one, so all the notes
 
-/**
- * What a line is, before any model: null (not a project line), { list: 'waiting_on_you' | 'you_wait_on' },
- * or { why, hits, waitingHit } where hits are the names of the projects it points at.
- * meaning(text) is async and gives [{ project, score }] (best score per project), or null.
- */
-export async function routeProject(notes, text, { meaning, MEANING = 0.78, skipEveryday = true } = {}) {
-  const t = String(text || '').trim();
-  if (!t || t.length > 300 || !notes?.projects?.length) return null;
-  if (WAITING_ON_ME.test(t)) return { list: 'waiting_on_you' };
-  if (I_WAIT_ON.test(t)) return { list: 'you_wait_on' };
-  if (MY_PROJECTS.test(t)) return { list: 'all_projects' };
-  if (!QUESTION.test(t)) return null;
-  if (SELF_NOW.test(t)) return null;
-  const waitingLines = [...(notes.waiting_on_owner || []), ...(notes.owner_waiting_on || [])];
-  const names = namesIn(notes).filter((w) => !NOT_NAMES.has(w.toLowerCase()) && hasWord(t, w));
-  const also = mentioned(notes, t);
-  if (names.length) {
-    return { why: `name:${names[0]}`, hits: [...new Set([...names.flatMap((w) => ownersOf(notes, w)), ...also])],
-      waitingHit: names.some((w) => waitingLines.some((l) => hasWord(l, w))) };
-  }
-  // A project's own thing said as ours or the one ("the screens", "our battery", "did we pay for the
-  // screens"), but never his own phone's ("my battery", "the phone battery").
-  if (!/\b(?:my|phone|phone's|laptop|computer|car's)\b/i.test(t)) {
-    for (const p of notes.projects) {
-      const hit = (p.topics || []).find((w) => w.length >= 3 && !NOT_NAMES.has(w) && new RegExp(`\\b(?:the|our|those|these)\\s+${esc(w)}\\b`, 'i').test(t));
-      if (hit) return { why: `topic:${hit}`, hits: [...new Set([p.name, ...also])], waitingHit: false };
-    }
-  }
-  if ((skipEveryday && clearlyNotProject(t)) || !meaning) return null;
-  const scores = await meaning(t);
-  if (!scores?.length) return null;
-  const best = Math.max(...scores.map((x) => x.score));
-  if (best < MEANING) return null;
-  return { why: `meaning:${best.toFixed(2)}`, hits: [...new Set([...scores.filter((x) => x.score >= best - CLOSE).map((x) => x.project), ...also])], waitingHit: false };
+// The bars, from the held-out bench (Dec 2, evals/projects/gate_bench.mjs). A project question goes on
+// to the answering model, which still says NOT_PROJECT when it is not one, so its bar is lower. A list
+// is said by code with no model after it, so it needs more: "He never replied." scored 0.60 as waiting.
+export const BARS = { project: { at: 0.55, over: 0.10 }, list: { at: 0.65, over: 0.10 } };
+const LISTS = new Set(['waiting', 'all_projects']);
+
+/** Per class, the mean of its k closest reference lines. refs: [{ v, cls }]. Sorted best first. */
+export function classScores(v, refs, { k = 3, cos } = {}) {
+  const by = new Map();
+  for (const r of refs) { const s = cos(v, r.v); const a = by.get(r.cls); if (a) a.push(s); else by.set(r.cls, [s]); }
+  return [...by].map(([cls, ss]) => { ss.sort((a, b) => b - a); const top = ss.slice(0, k); return { cls, s: top.reduce((a, b) => a + b, 0) / top.length }; })
+    .sort((a, b) => b.s - a.s);
 }
 
-/** The notes the answer reads: one project (plus the waiting lists when about waiting), else all. */
+/**
+ * What a line is: null (not a project line), { list: 'waiting' | 'all_projects' }, or { why, hits,
+ * waitingHit } where hits are the names of the projects it points at.
+ * score(text) is async and gives { classes: [{ cls, s }] best first, projects: [{ project, score }] }
+ * (classScores against the labelled lines and the notes' questions), or null.
+ */
+export async function routeProject(notes, text, { score } = {}) {
+  const t = String(text || '').trim();
+  if (!t || t.length > 300 || !notes?.projects?.length || !score) return null;
+  const sc = await score(t);
+  const top = sc?.classes?.[0];
+  if (!top || top.cls === 'other') return null;
+  const other = sc.classes.find((x) => x.cls === 'other')?.s ?? 0;
+  const bar = LISTS.has(top.cls) ? BARS.list : BARS.project;
+  if (top.s < bar.at || top.s - other < bar.over) return null;
+  if (LISTS.has(top.cls)) return { list: top.cls, why: `meaning:${top.cls}:${top.s.toFixed(2)}` };
+  const waitingLines = [...(notes.waiting_on_owner || []), ...(notes.owner_waiting_on || [])];
+  const names = namesIn(notes).filter((w) => hasWord(t, w));
+  let hits = [...new Set(names.flatMap((w) => ownersOf(notes, w)))];
+  if (!hits.length && sc.projects?.length) {
+    const best = Math.max(...sc.projects.map((x) => x.score));
+    hits = sc.projects.filter((x) => x.score >= best - CLOSE).map((x) => x.project);
+  }
+  return { why: `meaning:project:${top.s.toFixed(2)}${names.length ? ` name:${names[0]}` : ''}`, hits,
+    waitingHit: names.some((w) => waitingLines.some((l) => hasWord(l, w))) };
+}
+
+/** The notes the answer reads: one project and the waiting lines that name it, else all of them. */
 export function focusNotes(notes, text, route) {
   const hits = [...new Set(route?.hits || [])];
   if (hits.length !== 1) return { notes, scope: 'all' };
   const p = notes.projects.find((x) => x.name === hits[0]);
   if (!p) return { notes, scope: 'all' };
-  const waiting = !!route.waitingHit || ABOUT_WAITING.test(String(text || ''));
+  // Who waits on whom about this project: the lines naming one of its own words or names, so a
+  // question about the screens keeps "Tess (Brightpanel, screens) waits on you ..." whatever
+  // language it was asked in.
+  const own = [...(p.words || []), ...String(p.name).split(/[^\p{L}\p{N}]+/u).filter((w) => w.length >= 4)];
+  const about = (l) => own.some((w) => hasWord(l, w));
+  const wo = (notes.waiting_on_owner || []).filter(about), ow = (notes.owner_waiting_on || []).filter(about);
   return {
-    notes: { ...notes, projects: [p], waiting_on_owner: waiting ? notes.waiting_on_owner || [] : [], owner_waiting_on: waiting ? notes.owner_waiting_on || [] : [] },
-    scope: waiting ? 'one+waiting' : 'one',
+    notes: { ...notes, projects: [p], waiting_on_owner: wo, owner_waiting_on: ow },
+    scope: wo.length || ow.length ? 'one+waiting' : 'one',
   };
 }
 

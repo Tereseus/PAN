@@ -17,6 +17,7 @@ import { all, get } from '../db.js';
 import { onShelf } from './shelf.js';
 import { getConversationState, overheardWithin } from '../conv-state-watcher.js';
 import { hisTimeZone } from './time.js';
+import { SITUATION_LABEL, SITUATION_LABEL_OLD } from './place.js';
 import { shortTitle, toSpeech } from '../thread-relay.js';
 
 const THREADS_MS = 3 * 60 * 60_000;
@@ -98,9 +99,15 @@ function talkLine(org) {
  * models read it the way they read the line.
  */
 export function buildBrief(situation, { org = 'org_personal', now = Date.now() } = {}) {
+  // The place line ("Where he is now: ...") stays on its own line in front; the rest joins the brief.
+  const lines = String(situation || '').split('\n');
+  const placeLine = /^Where he is now: /.test(lines[0]) ? lines.shift() : '';
+  let rest = lines.join(' ').trim();
+  for (const l of [SITUATION_LABEL, SITUATION_LABEL_OLD]) if (rest.startsWith(l + ':')) rest = rest.slice(l.length + 1).trim();
+  rest = rest.replace(/\.$/, '');
   const othersNearby = (() => { try { return overheardWithin(2 * 60_000, org) >= 2; } catch { return false; } })();
   const parts = {
-    situation: String(situation || '').replace(/^Situation \(background only, never read it out\):\s*/, '').replace(/\.$/, ''),
+    situation: rest,
     threads: threadLines(now),
     in_play: (() => { try { return onShelf({ othersNearby }); } catch { return []; } })(),
     talk: (() => { try { return talkLine(org); } catch { return ''; } })(),
@@ -111,12 +118,12 @@ export function buildBrief(situation, { org = 'org_personal', now = Date.now() }
     parts.in_play.length && `In play (his own notes): ${parts.in_play.join(' | ')}`,
     parts.talk && `The talk: ${parts.talk}`,
   ].filter(Boolean);
-  if (!sections.length) return { text: '', parts };
+  if (!sections.length) return { text: placeLine, parts };
   // Over the size, the last sections give way first: the place and the threads matter most.
   let body = sections.join('. ');
   while (body.length > MAX_CHARS && sections.length > 1) { sections.pop(); body = sections.join('. '); }
   if (body.length > MAX_CHARS) body = clip(body, MAX_CHARS);
-  return { text: `Situation (background only, never read it out): ${body}.`, parts };
+  return { text: [placeLine, `${SITUATION_LABEL}: ${body}.`].filter(Boolean).join('\n'), parts };
 }
 
 /** voice_brief: 'off', 'bench' (default: bench turns only) or 'on'. */

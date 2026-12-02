@@ -44,7 +44,7 @@ import { recentThoughts } from './intuition/mind.js';
 import { loadModes, saveMode, dropMode } from './intuition/world.js';
 import { hisTimeZone, utcOffsetHours } from './intuition/time.js';
 import { buildBrief, briefMode } from './intuition/brief.js';
-import { notePhoneGps, placeLine, daylightLine, weatherLine, lastPlace } from './intuition/place.js';
+import { notePhoneGps, placeOwnLine, daylightLine, weatherLine, lastPlace, SITUATION_LABEL } from './intuition/place.js';
 import { followUpOf, followUpLine, historyLines } from './intuition/conversation.js';
 import { shelfForTurn, notesNamedIn } from './intuition/shelf.js';
 import { pauseForTalk } from './memory/things.js';
@@ -790,9 +790,9 @@ const WARM_SITUATION_MS = 2 * 60_000;
 const STICKY_SITUATION_MS = 3 * 60_000;
 let _stickySituation = null;
 export function townOf(line) {
-  const m = /his phone (?:is|was) at ([^;(]+)/.exec(String(line || ''));
+  const m = /(?:Where he is now: |his phone (?:is|was) at )([^;(\n]+)/.exec(String(line || ''));
   if (!m) return '';
-  const parts = m[1].split(',').map((p) => p.replace(/\d/g, '').replace(/\s+/g, ' ').trim().toLowerCase()).filter(Boolean);
+  const parts = m[1].trim().replace(/\.$/, '').split(',').map((p) => p.replace(/\d/g, '').replace(/\s+/g, ' ').trim().toLowerCase()).filter(Boolean);
   return (parts.length > 1 ? parts.slice(1) : parts).join(', ');
 }
 export function stickySituation(fresh, context = {}, { now = Date.now(), renew = false } = {}) {
@@ -875,8 +875,7 @@ function buildSituationLine(context = {}) {
     // Daylight comes from that place and the date, computed, so "is it dark", "when does the
     // sun come up" are known the way a person in the room knows them.
     try { notePhoneGps(context.sensors?.phone?.gps); } catch {}
-    const placeBit = placeLine(context.sensors?.phone?.gps);
-    if (placeBit) parts.push(placeBit);
+    const placeBit = placeOwnLine(context.sensors?.phone?.gps);
     try { const light = daylightLine(hisTimeZone()); if (light) parts.push(light); } catch {}
     try { const wx = weatherLine(); if (wx) parts.push(wx); } catch {}
     // Device names stay home: a hostname is a label, not something a cloud model needs.
@@ -913,7 +912,8 @@ function buildSituationLine(context = {}) {
     try { parts.push(...notesNamedIn([...screens, topicNow], 2)); } catch {}
     if (dictatingToClaude()) parts.push('he has been dictating to Claude on his computer');
     if (overheardWithin(2 * 60_000, org) >= 2) parts.push('other voices nearby (TV or people)');
-    return parts.length ? `Situation (background only, never read it out): ${parts.join('; ')}.` : '';
+    // The place on its own line, then the rest under a label that says to use it (place.js SITUATION_LABEL).
+    return [placeBit, parts.length ? `${SITUATION_LABEL}: ${parts.join('; ')}.` : ''].filter(Boolean).join('\n');
   } catch { return ''; }
 }
 
@@ -4890,11 +4890,12 @@ answer an earlier question, and do not narrate what the context blocks mention.`
   // The background line (what he is doing right now) changes by the minute and no hub rule uses it.
   // For SELF the extra line (his name) goes in front of his own line, so his question is read last.
   const hubParts = (prompt, kind, extra) => {
-    // The situation (where his phone is, daylight) stays out, except when his line is about place:
-    // asked "where is my specific area?" on the reread road, the hub model said "I don't know where
-    // you are", and the next line the voice model read it off the situation (Nov 28).
-    const aboutPlace = /\b(?:where|area|location|located|here|near|nearby|around me|local|my town|my city)\b/i.test(String(text || ''));
-    const mid = hubMiddle(prompt).filter((part) => part !== situationLine || aboutPlace).map((part) => hubHistory(part, kind));
+    // The situation (where his phone is, daylight, weather) goes in on every line. Until Dec 2 an
+    // English word list (where, near, local...) let it in only for place questions, so the same
+    // question in Greek or slang got "I don't know where you are". Location bench (Dec 2, 52 made-up
+    // lines in four languages): with the new label the hub model was right on 83% of place
+    // questions and dragged the place into none of the other answers.
+    const mid = hubMiddle(prompt).map((part) => hubHistory(part, kind));
     if (kind === 'SELF' && extra && mid.length) mid.splice(mid.length - 1, 0, extra); else mid.push(extra);
     return mid;
   };

@@ -21,8 +21,12 @@ import { askAI } from './llm.js';
 // Dream promotes only his own words and ΠAN's own, never text from someone else.
 import { wrapOutside, outsideId } from './outside-text.js';
 import { smartModel } from './smart-model-pick.js';
-import { embedQuery, cosineSimilarity } from './memory/embeddings.js';
-import { routeProject, focusNotes, NOT_NAMES, renderNotes, answerPrompt } from './project-focus.js';
+import { embedQuery, embedBatch, cosineSimilarity, EMBED_MODEL } from './memory/embeddings.js';
+import { routeProject, focusNotes, NOT_NAMES, renderNotes, answerPrompt, classScores } from './project-focus.js';
+import { readFileSync, writeFileSync, existsSync } from 'fs';
+import { join, dirname } from 'path';
+import { fileURLToPath } from 'url';
+import { getDataDir } from './platform.js';
 export { renderNotes };
 
 const EVERY_MS = 30 * 60 * 1000;     // look for new memory this often
@@ -30,9 +34,6 @@ const NEW_EVENTS = 15;               // and write again after this many new line
 const LINES = 260;                   // memory lines handed to the writer
 const LINE_CHARS = 900;
 const NAMES = 50;                    // recent names looked up in memory
-const MEANING = 0.78;                // a question this close to one of the notes' questions is a project one
-// Everyday questions scored up to 0.736 against the notes' questions ("what's on my calendar today",
-// "what's my battery at"); project ones without a name 0.54 to 1.0 (sep_test.mjs, Nov 27).
 
 let _ready = false;
 function ensure() {
@@ -186,7 +187,7 @@ export function cleanNotes(raw) {
       words: strs(p?.words, 20, 60),
       topics: strs(p?.topics, 20, 40).map((x) => x.toLowerCase()),
       facts: strs(p?.facts, 40, 300),
-      qa: (Array.isArray(p?.qa) ? p.qa : []).slice(0, 14).map((x) => ({ q: scrub(x?.q).slice(0, 200), a: scrub(x?.a).slice(0, 400) })).filter((x) => x.q && x.a),
+      qa: (Array.isArray(p?.qa) ? p.qa : []).slice(0, 14).map((x) => ({ q: scrub(x?.q).slice(0, 200), also: strs(x?.also, 4, 200), a: scrub(x?.a).slice(0, 400) })).filter((x) => x.q && x.a),
     })).filter((p) => p.name),
     waiting_on_owner: strs(o.waiting_on_owner, 30, 300),
     owner_waiting_on: strs(o.owner_waiting_on, 30, 300),
@@ -232,6 +233,12 @@ function dropEveryday(notes) {
     p.topics = (p.topics || []).filter(keepW);
     p.everyday = String(p.name).split(/[^\p{L}\p{N}]+/u).filter((w) => w && everyday(w));
   }
+  // The words in a waiting line's brackets ("Dana Reyes (work, Acme Dev)") are read as names
+  // too (project-focus.js namesIn): an everyday one there is kept out the same way (Dec 2, "work").
+  const inBrackets = [...(notes.waiting_on_owner || []), ...(notes.owner_waiting_on || [])]
+    .map((l) => (String(l).match(/^[^(]+\(([^,)]+)/) || [])[1]?.trim()).filter(Boolean);
+  notes.everyday_names = [...new Set(inBrackets.filter((w) => everyday(w)))];
+  dropped.push(...notes.everyday_names);
   if (dropped.length) console.log(`[projects] everyday words left out of the matching: ${[...new Set(dropped)].join(', ')}`);
 }
 
@@ -251,6 +258,7 @@ export function writeProjectNotes({ reason = 'due' } = {}) {
     const notes = cleanNotes(raw);
     if (!notes || !notes.projects.length) { console.warn(`[projects] ${model} gave no usable notes (${String(raw).slice(0, 120)})`); return null; }
     dropEveryday(notes);
+    await addForms(notes, lines, model);
     await embedQuestions(notes);
     run(`INSERT OR REPLACE INTO project_notes (id, obj, written_at, model, last_event_id, took_ms) VALUES (1, :o, datetime('now','localtime'), :m, :l, :t)`,
       { ':o': JSON.stringify(notes), ':m': model, ':l': lastId, ':t': Date.now() - t0 });
@@ -261,12 +269,41 @@ export function writeProjectNotes({ reason = 'due' } = {}) {
   return _writing;
 }
 
+// The other forms of the notes' questions (Dec 2): a casual one and the same question in each other
+// language he uses or is learning, so a Greek question meets a Greek form (project gate bench: Greek
+// 23 to 27 of 28 right). A second, small call: asked inside the notes reply, the reply ran past the
+// length the login gives back whole and came back cut ("gave no usable notes" twice on Dec 2).
+// A failure here keeps the notes as they are, without forms.
+const FORMS = (qs, own) => `Below are questions a person asks their voice assistant about their own projects, numbered. For each, write the other ways they might say it out loud: one casual way, the way they talk, and the same question in each other language they use or are learning, judging by their own lines at the end (one per language; none if they only use one language). Keep names as they are.
+Reply with ONE JSON object: {"forms": [["...", "..."], ...]}, one list per question, in the same order.
+
+Questions:
+${qs.map((q, i) => `${i + 1}. ${q}`).join('\n')}
+
+Some of their own lines:
+${own.join('\n')}`;
+async function addForms(notes, lines, model) {
+  const qa = notes.projects.flatMap((p) => p.qa || []);
+  if (!qa.length) return;
+  try {
+    const own = lines.filter((l) => l.who === 'He typed').slice(0, 40).map((l) => String(l.t).slice(0, 160));
+    const raw = await askAI(FORMS(qa.map((x) => x.q), own), { model, timeout: 240_000, maxTokens: 8000, caller: 'projects-forms', _skipAnonymize: true });
+    const t = String(raw || ''), a = t.indexOf('{'), b = t.lastIndexOf('}');
+    const forms = JSON.parse(t.slice(a, b + 1)).forms;
+    if (!Array.isArray(forms) || forms.length !== qa.length) throw new Error(`${Array.isArray(forms) ? forms.length : 'no'} forms for ${qa.length} questions`);
+    qa.forEach((x, i) => { x.also = strs(forms[i], 4, 200); });
+    console.log(`[projects] other forms for ${qa.length} questions (${qa.reduce((n, x) => n + x.also.length, 0)} in all)`);
+  } catch (e) { console.warn('[projects] other forms:', e.message); }
+}
+
 // The notes' own questions, embedded once per writing, so a turn needs only its own embedding.
 let _vectors = null;   // [{ v, project }]
 async function embedQuestions(notes) {
   const out = [];
-  for (const p of notes.projects) for (const x of p.qa) {
-    const v = await embedQuery(x.q, 3000);
+  // The question and its other forms (casual, his other languages): a Greek question meets the
+  // Greek form of the notes' own question, not only the English one (bench Dec 2: Greek 23 to 27 of 28).
+  for (const p of notes.projects) for (const x of p.qa) for (const q of [x.q, ...(x.also || [])]) {
+    const v = await embedQuery(q, 3000);
     if (v) out.push({ v: Array.from(v), project: p.name });
   }
   notes.qv = out;
@@ -298,6 +335,8 @@ export function startProjectsWatch({ quiet = voiceQuiet } = {}) {
   if (_timer) return;
   const tick = () => { try { if (quiet() && projectsDue()) writeProjectNotes({ reason: 'new memory' }); } catch (e) { console.warn('[projects] watch:', e.message); } };
   setTimeout(tick, 5 * 60 * 1000);
+  // The labelled lines are embedded a minute after boot (a few hundred lines, once; cached on disk after).
+  setTimeout(() => { prepareLabels(); }, 60 * 1000).unref?.();
   _timer = setInterval(tick, EVERY_MS);
   _timer.unref?.();
 }
@@ -311,16 +350,56 @@ function sayList(names, end) {
   return `${list} ${end}`;
 }
 
-// Best score per project of the line against the notes' own questions (meaning, project-focus.js).
-async function meaningScores(text) {
+// ── What a line asks, by meaning (project-focus.js routeProject) ──────────────────────────────
+
+// Labelled lines in many languages and slang (project-labels.json), embedded once and kept on disk
+// beside the database, keyed by embedder and text: a new line in the file is embedded on its own.
+const LABELS_FILE = join(dirname(fileURLToPath(import.meta.url)), 'project-labels.json');
+const CLASS_OF = { waiting_on_you: 'waiting', you_wait_on: 'waiting', all_projects: 'all_projects', project: 'project', other: 'other' };
+let _labels = null;        // [{ v, cls }] once embedded
+let _labelsWork = null;
+export function labelLines() {
+  const j = JSON.parse(readFileSync(LABELS_FILE, 'utf8'));
+  const out = [];
+  for (const byClass of Object.values(j.lines || {})) for (const [c, ls] of Object.entries(byClass)) for (const t of ls) if (CLASS_OF[c]) out.push({ t, cls: CLASS_OF[c] });
+  return out;
+}
+/** Embeds the labelled lines (cached). Resolves true when ready. Never throws. */
+export function prepareLabels() {
+  if (_labels) return Promise.resolve(true);
+  if (_labelsWork) return _labelsWork;
+  _labelsWork = (async () => {
+    const lines = labelLines();
+    const file = join(getDataDir(), 'project-label-vectors.json');
+    let cache = {};
+    try { if (existsSync(file)) { const c = JSON.parse(readFileSync(file, 'utf8')); if (c.model === EMBED_MODEL) cache = c.v || {}; } } catch {}
+    const need = [...new Set(lines.map((x) => x.t).filter((t) => !cache[t]))];
+    for (let i = 0; i < need.length; i += 32) {
+      const vs = await embedBatch(need.slice(i, i + 32), 60_000);
+      if (!vs) throw new Error('embedder not reachable');
+      vs.forEach((v, j) => { cache[need[i + j]] = v; });
+    }
+    if (need.length) writeFileSync(file, JSON.stringify({ model: EMBED_MODEL, v: cache }));
+    _labels = lines.map((x) => ({ v: cache[x.t], cls: x.cls })).filter((x) => x.v);
+    console.log(`[projects] ${_labels.length} labelled lines ready (${need.length} embedded now)`);
+    return true;
+  })().catch((e) => { console.warn('[projects] labelled lines:', e.message); return false; }).finally(() => { _labelsWork = null; });
+  return _labelsWork;
+}
+
+// The line against the labelled lines and the notes' questions (as "project"): the classes best first,
+// and the best score per project. Null while the labelled lines are not ready (the turn goes on as usual).
+async function lineScores(text) {
   const vs = vectors();
-  if (!vs.length) return null;
+  if (!_labels) { prepareLabels(); return null; }
   const v = await embedQuery(text, 1200);
   if (!v) return null;
   const q = Array.from(v);
+  const refs = _labels.concat(vs.map((x) => ({ v: x.v, cls: 'project' })));
+  const classes = classScores(q, refs, { cos: cosineSimilarity });
   const best = new Map();
   for (const x of vs) { const s = cosineSimilarity(q, x.v); if (s > (best.get(x.project) ?? -1)) best.set(x.project, s); }
-  return [...best].map(([project, score]) => ({ project, score }));
+  return { classes, projects: [...best].map(([project, score]) => ({ project, score })) };
 }
 
 /**
@@ -332,21 +411,18 @@ export async function projectTurn(text) {
   const t = String(text || '').trim();
   const notes = projectNotes();
   if (!notes || !notes.projects?.length) return null;
-  const r = await routeProject(notes, t, { meaning: meaningScores, MEANING });
+  const r = await routeProject(notes, t, { score: lineScores });
   if (!r) return null;
-  if (r.list === 'waiting_on_you') {
-    const say = sayList(notes.waiting_on_owner.map(whoOf), notes.waiting_on_owner.length === 1 ? 'is waiting on you.' : 'are waiting on you.');
-    return say ? { say: `${say} Ask about any of them for what they need.`, why: 'list_waiting_on_you' } : null;
+  if (r.list === 'waiting') {
+    // Both ways, his first: meaning does not tell "who waits on me" from "who am I waiting on" well
+    // (bench Dec 2: 5 of 24 swapped), and both lists are short.
+    const mine = [...new Set((notes.waiting_on_owner || []).map(whoOf))], theirs = [...new Set((notes.owner_waiting_on || []).map(whoOf))];
+    const a = sayList(mine, mine.length === 1 ? 'is waiting on you.' : 'are waiting on you.');
+    const b = theirs.length ? `You're waiting on ${sayList(theirs, '').trim()}.` : '';
+    const say = [a, b].filter(Boolean).join(' ');
+    return say ? { say: `${say} Ask about any of them.`, why: r.why } : null;
   }
-  if (r.list === 'you_wait_on') {
-    const say = sayList(notes.owner_waiting_on.map(whoOf), 'owe you something.');
-    return say ? { say: `You're waiting on ${say.replace(/ owe you something\.$/, '')}.`, why: 'list_you_wait_on' } : null;
-  }
-  if (r.list === 'all_projects') {
-    const names = notes.projects.map((p) => p.name).filter(Boolean);
-    const say = sayList(names, names.length === 1 ? 'is the project in your notes.' : 'are the projects in your notes.');
-    return say ? { say: `${say} Ask about any of them.`, why: 'list_all_projects' } : null;
-  }
+  if (r.list === 'all_projects') return projectListTurn();
   const f = focusNotes(notes, t, r);
   return { ask: answerPrompt(f.notes, t, notes.written_at), why: r.why, scope: f.scope };
 }

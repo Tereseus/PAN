@@ -1,0 +1,103 @@
+{
+  "about": "Labelled example lines for the project gate (project-intent.js): what a voice line asks, by meaning, in many languages and registers. Matched by the hub's embedder, never by words. The notes' own questions (projects.js) join these as 'project' at run time. Also training lines for the voice model's want label (projects vs everything else). Add lines, never rules.",
+  "classes": {
+    "waiting_on_you": "who is waiting on him, who he owes an answer",
+    "you_wait_on": "who he is waiting on, who owes him something",
+    "all_projects": "what his projects are, what he is working on",
+    "project": "where one of his own projects, orders, suppliers or paperwork stands",
+    "other": "anything else: the world, the time, his phone, home, small talk, room talk"
+  },
+  "lines": {
+    "en": {
+      "waiting_on_you": ["Who's waiting on me?", "Is anybody waiting for an answer from me?", "Who do I still need to get back to?", "Who haven't I replied to yet?", "Does anyone need something from me?"],
+      "you_wait_on": ["Who am I waiting on?", "Who still owes me something?", "What am I still waiting to hear back about?", "Who hasn't gotten back to me yet?", "Am I waiting on anyone?"],
+      "all_projects": ["What are my projects?", "What am I working on right now?", "What projects do I have going?", "Remind me what I've got on my plate."],
+      "project": ["Did the supplier send the new quote yet?", "When are the parts supposed to ship?", "Has the factory approved the order?", "Where are we with the trademark?", "How much did we pay for the samples?", "What's the status of the board order?"],
+      "other": ["What time is it?", "Is it going to rain tomorrow?", "Set a timer for ten minutes.", "Tell me a joke.", "What's the capital of Peru?", "How's my phone battery?", "Play some music.", "Turn the lights off.", "How do I boil an egg?", "Who won the game last night?", "What's a dollar in euros?", "Remind me to call my mom at six.", "What's on my calendar today?", "How far is the airport?", "What should I cook tonight?", "I'm so tired today.", "That movie was great.", "Can you hear me?", "Are you updated?", "Thanks, that's all.", "What's the weather like in the Northwest?", "How do I get to work from here?", "Where did I park the car?", "Who is the president of France?"]
+    },
+    "en_slang": {
+      "waiting_on_you": ["Yo, who's still bugging me for stuff?", "Anybody chasing me rn?", "Who'm I ghosting?", "Who do I gotta hit back?"],
+      "you_wait_on": ["Who's leaving me on read?", "Who still ain't got back to me?", "Who owes me, like, stuff?", "Any of them get back to me yet or nah?"],
+      "all_projects": ["What all am I juggling rn?", "Gimme the rundown on my stuff.", "What's on my plate, real quick?"],
+      "project": ["Any word on that quote?", "Did the parts ship or what?", "Factory say anything yet?", "Where we at with the paperwork?", "Batteries on the way yet?"],
+      "other": ["What time is it bro?", "Gonna rain or nah?", "Throw on some tunes.", "Lights off.", "Tell me something funny.", "Who won last night?", "Bruh I'm dead tired.", "That's wild.", "You there?", "My bad, nevermind.", "How much is gas around here?", "Yo what's good?", "Bet, thanks.", "Lemme get a ten minute timer."]
+    },
+    "el": {
+      "waiting_on_you": ["Ποιος περιμένει απάντηση από μένα;", "Ποιος με περιμένει;", "Σε ποιον πρέπει να απαντήσω ακόμα;", "Χρωστάω απάντηση σε κάποιον;"],
+      "you_wait_on": ["Ποιον περιμένω;", "Ποιος μου χρωστάει κάτι ακόμα;", "Από ποιον περιμένω απάντηση;", "Μου απάντησε κανείς τελικά;"],
+      "all_projects": ["Ποια είναι τα πρότζεκτ μου;", "Με τι ασχολούμαι αυτή την περίοδο;", "Τι έχω στα σκαριά;"],
+      "project": ["Έστειλε ο προμηθευτής τη νέα προσφορά;", "Πότε θα σταλούν τα εξαρτήματα;", "Ενέκρινε το εργοστάσιο την παραγγελία;", "Τι γίνεται με το σήμα;", "Πόσο πληρώσαμε για τα δείγματα;"],
+      "other": ["Τι ώρα είναι;", "Θα βρέξει αύριο;", "Βάλε ένα χρονόμετρο για δέκα λεπτά.", "Πες μου ένα ανέκδοτο.", "Ποια είναι η πρωτεύουσα του Περού;", "Πόση μπαταρία έχει το κινητό μου;", "Βάλε λίγη μουσική.", "Κλείσε τα φώτα.", "Πώς βράζω ένα αυγό;", "Ποιος κέρδισε χθες;", "Είμαι πολύ κουρασμένος σήμερα.", "Με ακούς;", "Ευχαριστώ, αυτά.", "Πόσο απέχει το αεροδρόμιο;", "Τι να μαγειρέψω απόψε;", "Τι καιρό κάνει στη Θεσσαλονίκη;"]
+    },
+    "ja": {
+      "waiting_on_you": ["誰が私の返事を待ってる？", "返信しなきゃいけない人いる？", "誰かに返事を待たせてる？", "私に何か頼んでる人いる？"],
+      "you_wait_on": ["私は誰を待ってる？", "まだ返事くれてないのは誰？", "誰から連絡待ち？", "誰かから何か届く予定ある？"],
+      "all_projects": ["私のプロジェクトって何がある？", "今何に取り組んでる？", "抱えてる案件を教えて。"],
+      "project": ["サプライヤーから新しい見積もり来た？", "部品はいつ出荷される？", "工場は注文を承認した？", "商標の件はどうなってる？", "サンプルにいくら払った？"],
+      "other": ["今何時？", "明日雨降る？", "10分のタイマーをセットして。", "何か面白い話して。", "ペルーの首都はどこ？", "スマホの電池どれくらい？", "音楽かけて。", "電気消して。", "卵ってどうやって茹でるの？", "昨日の試合どっちが勝った？", "今日すごく疲れた。", "聞こえる？", "ありがとう、それだけ。", "空港まで遠い？", "今夜何作ろうかな？", "東京の天気どう？"]
+    },
+    "es": {
+      "waiting_on_you": ["¿Quién está esperando una respuesta mía?", "¿A quién le debo contestar todavía?", "¿Alguien me está esperando?", "¿A quién no le he respondido?"],
+      "you_wait_on": ["¿A quién estoy esperando?", "¿Quién me debe algo todavía?", "¿Quién no me ha contestado aún?", "¿De quién espero noticias?"],
+      "all_projects": ["¿Cuáles son mis proyectos?", "¿En qué estoy trabajando ahora?", "¿Qué tengo entre manos?"],
+      "project": ["¿Mandó el proveedor el presupuesto nuevo?", "¿Cuándo envían las piezas?", "¿Aprobó la fábrica el pedido?", "¿Cómo va lo de la marca registrada?"],
+      "other": ["¿Qué hora es?", "¿Va a llover mañana?", "Pon un temporizador de diez minutos.", "Cuéntame un chiste.", "¿Cuál es la capital de Perú?", "¿Cuánta batería tiene mi móvil?", "Pon música.", "Apaga las luces.", "¿Quién ganó anoche?", "Estoy muy cansado.", "¿Me oyes?", "Gracias, eso es todo.", "¿Qué hago de cena?", "¿Qué tiempo hace en Madrid?"]
+    },
+    "de": {
+      "waiting_on_you": ["Wer wartet auf eine Antwort von mir?", "Wem muss ich noch antworten?", "Wartet jemand auf mich?", "Wem schulde ich noch eine Antwort?"],
+      "you_wait_on": ["Auf wen warte ich?", "Wer schuldet mir noch etwas?", "Wer hat sich noch nicht gemeldet?", "Von wem erwarte ich noch was?"],
+      "all_projects": ["Was sind meine Projekte?", "Woran arbeite ich gerade?", "Was hab ich gerade alles am Laufen?"],
+      "project": ["Hat der Lieferant das neue Angebot geschickt?", "Wann werden die Teile verschickt?", "Hat die Fabrik die Bestellung freigegeben?", "Wie steht es mit der Marke?"],
+      "other": ["Wie spät ist es?", "Regnet es morgen?", "Stell einen Timer auf zehn Minuten.", "Erzähl mir einen Witz.", "Was ist die Hauptstadt von Peru?", "Wie voll ist mein Handyakku?", "Spiel Musik.", "Mach das Licht aus.", "Wer hat gestern gewonnen?", "Ich bin heute total müde.", "Hörst du mich?", "Danke, das war's.", "Was koche ich heute Abend?", "Wie ist das Wetter in Berlin?"]
+    },
+    "fr": {
+      "waiting_on_you": ["Qui attend une réponse de ma part ?", "À qui je dois encore répondre ?", "Quelqu'un m'attend ?", "À qui je n'ai pas répondu ?"],
+      "you_wait_on": ["J'attends qui ?", "Qui me doit encore quelque chose ?", "Qui ne m'a pas encore répondu ?", "J'attends des nouvelles de qui ?"],
+      "all_projects": ["C'est quoi mes projets ?", "Je travaille sur quoi en ce moment ?", "J'ai quoi en cours ?"],
+      "project": ["Le fournisseur a envoyé le nouveau devis ?", "Quand est-ce que les pièces partent ?", "L'usine a validé la commande ?", "On en est où avec la marque ?"],
+      "other": ["Il est quelle heure ?", "Il va pleuvoir demain ?", "Mets un minuteur de dix minutes.", "Raconte-moi une blague.", "Quelle est la capitale du Pérou ?", "Il reste combien de batterie sur mon téléphone ?", "Mets de la musique.", "Éteins la lumière.", "Qui a gagné hier soir ?", "Je suis crevé.", "Tu m'entends ?", "Merci, c'est tout.", "Je fais quoi à dîner ?", "Quel temps fait-il à Lyon ?"]
+    },
+    "it": {
+      "waiting_on_you": ["Chi aspetta una risposta da me?", "A chi devo ancora rispondere?", "Qualcuno mi sta aspettando?"],
+      "you_wait_on": ["Chi sto aspettando?", "Chi mi deve ancora qualcosa?", "Chi non mi ha ancora risposto?"],
+      "all_projects": ["Quali sono i miei progetti?", "Su cosa sto lavorando adesso?"],
+      "project": ["Il fornitore ha mandato il nuovo preventivo?", "Quando spediscono i pezzi?", "La fabbrica ha approvato l'ordine?"],
+      "other": ["Che ore sono?", "Domani piove?", "Metti un timer di dieci minuti.", "Raccontami una barzelletta.", "Qual è la capitale del Perù?", "Metti un po' di musica.", "Spegni la luce.", "Chi ha vinto ieri sera?", "Sono stanchissimo.", "Mi senti?", "Grazie, basta così.", "Che tempo fa a Roma?"]
+    },
+    "pt": {
+      "waiting_on_you": ["Quem está esperando uma resposta minha?", "Pra quem eu ainda preciso responder?", "Alguém está me esperando?"],
+      "you_wait_on": ["Quem eu estou esperando?", "Quem ainda me deve alguma coisa?", "Quem ainda não me respondeu?"],
+      "all_projects": ["Quais são os meus projetos?", "No que eu estou trabalhando agora?"],
+      "project": ["O fornecedor mandou o orçamento novo?", "Quando as peças vão ser enviadas?", "A fábrica aprovou o pedido?"],
+      "other": ["Que horas são?", "Vai chover amanhã?", "Põe um timer de dez minutos.", "Me conta uma piada.", "Qual é a capital do Peru?", "Toca uma música.", "Apaga a luz.", "Quem ganhou ontem?", "Tô muito cansado.", "Tá me ouvindo?", "Valeu, é só isso.", "Como está o tempo em Lisboa?"]
+    },
+    "zh": {
+      "waiting_on_you": ["谁在等我回复？", "我还需要回复谁？", "有人在等我吗？"],
+      "you_wait_on": ["我在等谁？", "谁还欠我东西？", "谁还没回我？"],
+      "all_projects": ["我有哪些项目？", "我现在在忙什么？"],
+      "project": ["供应商发新报价了吗？", "零件什么时候发货？", "工厂批准订单了吗？", "商标的事怎么样了？"],
+      "other": ["现在几点？", "明天会下雨吗？", "设一个十分钟的计时器。", "讲个笑话。", "秘鲁的首都是哪里？", "放点音乐。", "把灯关了。", "昨晚谁赢了？", "我今天好累。", "你听得到吗？", "谢谢，没事了。", "上海天气怎么样？"]
+    },
+    "ko": {
+      "waiting_on_you": ["누가 내 답장을 기다리고 있어?", "내가 아직 답해야 할 사람 있어?", "나를 기다리는 사람 있어?"],
+      "you_wait_on": ["나 누구를 기다리고 있지?", "아직 나한테 뭐 줄 사람 누구야?", "아직 답 안 준 사람 누구야?"],
+      "all_projects": ["내 프로젝트 뭐 있어?", "요즘 내가 뭐 하고 있지?"],
+      "project": ["공급업체가 새 견적 보냈어?", "부품 언제 발송돼?", "공장에서 주문 승인했어?"],
+      "other": ["지금 몇 시야?", "내일 비 와?", "10분 타이머 맞춰줘.", "농담 하나 해줘.", "페루의 수도가 어디야?", "음악 틀어줘.", "불 꺼줘.", "어제 누가 이겼어?", "오늘 너무 피곤해.", "내 말 들려?", "고마워, 그게 다야.", "서울 날씨 어때?"]
+    },
+    "ru": {
+      "waiting_on_you": ["Кто ждёт от меня ответа?", "Кому я ещё должен ответить?", "Меня кто-нибудь ждёт?"],
+      "you_wait_on": ["Кого я жду?", "Кто мне ещё что-то должен?", "Кто мне ещё не ответил?"],
+      "all_projects": ["Какие у меня проекты?", "Над чем я сейчас работаю?"],
+      "project": ["Поставщик прислал новое предложение?", "Когда отправят детали?", "Фабрика одобрила заказ?"],
+      "other": ["Который час?", "Завтра будет дождь?", "Поставь таймер на десять минут.", "Расскажи анекдот.", "Какая столица Перу?", "Включи музыку.", "Выключи свет.", "Кто вчера выиграл?", "Я сегодня так устал.", "Ты меня слышишь?", "Спасибо, всё.", "Какая погода в Москве?"]
+    },
+    "tr": {
+      "waiting_on_you": ["Kim benden cevap bekliyor?", "Kime hâlâ dönmem lazım?", "Beni bekleyen var mı?"],
+      "you_wait_on": ["Kimi bekliyorum?", "Kim bana hâlâ bir şey borçlu?", "Kim bana hâlâ dönmedi?"],
+      "all_projects": ["Projelerim neler?", "Şu an ne üzerinde çalışıyorum?"],
+      "project": ["Tedarikçi yeni teklifi gönderdi mi?", "Parçalar ne zaman kargolanacak?", "Fabrika siparişi onayladı mı?"],
+      "other": ["Saat kaç?", "Yarın yağmur yağacak mı?", "On dakikalık zamanlayıcı kur.", "Bana bir fıkra anlat.", "Peru'nun başkenti neresi?", "Müzik aç.", "Işıkları kapat.", "Dün kim kazandı?", "Bugün çok yorgunum.", "Beni duyuyor musun?", "Teşekkürler, bu kadar.", "İstanbul'da hava nasıl?"]
+    }
+  }
+}

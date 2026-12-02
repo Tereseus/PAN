@@ -47,7 +47,7 @@ test('same words a minute later (clock times, "ago" only by the hour)', () => {
   const a = buildBrief('Situation (background only, never read it out): at home; dark.', { now });
   const b = buildBrief('Situation (background only, never read it out): at home; dark.', { now: now + 60_000 });
   ok(a.text === b.text, 'stable');
-  ok(a.text.startsWith('Situation (background only, never read it out): at home; dark. His threads: '), a.text.slice(0, 120));
+  ok(a.text.startsWith('Situation (true right now; use it whenever his question depends on it, never recite it unprompted): at home; dark. His threads: '), a.text.slice(0, 120));
   ok(!/minutes? ago|\d+ (hours? )?ago/.test(a.text), 'no minute counts, only hour buckets');
   ok(/\(\w[\w' -]*, (under an hour|about an hour|about \w+ hours) ago\)/.test(a.text), 'each thread time is said in words with a rough ago: ' + a.text.slice(0, 200));
 });
@@ -64,6 +64,14 @@ test('nothing known: no brief', () => {
 });
 
 test('mode is bench until set', () => ok(briefMode() === 'bench', briefMode()));
+
+test('the place stays on its own line in front (Dec 2 location wording)', () => {
+  const b = buildBrief('Where he is now: Elm Street 3, Riverton.\nSituation (true right now; use it whenever his question depends on it, never recite it unprompted): dark now.', { now });
+  ok(b.text.startsWith('Where he is now: Elm Street 3, Riverton.\nSituation (true right now'), b.text.slice(0, 140));
+  ok(!/Where he is now/.test(b.parts.situation), 'the place is not repeated in the body');
+  const only = buildBrief('Where he is now: Elm Street 3, Riverton.', { now });
+  ok(only.text.startsWith('Where he is now: Elm Street 3, Riverton.'), only.text.slice(0, 80));
+});
 
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

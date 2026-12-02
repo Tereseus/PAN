@@ -66,5 +66,12 @@ test('bench turns: always their own line, and they leave nothing behind', () => 
   assert.equal(stickySituation(B, {}, { now: 3 }), A);
 });
 
+test('the town reads the same from the place on its own line (Dec 2 wording)', () => {
+  const own = 'Where he is now: Elm Street 3, Riverton 570 01, Freedonia.\nSituation (true right now; use it whenever his question depends on it, never recite it unprompted): dark now.';
+  const old = "Where he is now: Elm Street 9, Riverton 570 01, Freedonia (his phone's last place, 40 min ago).\nSituation (true right now; use it whenever his question depends on it, never recite it unprompted): dark now.";
+  assert.equal(townOf(own), townOf(A));
+  assert.equal(townOf(old), townOf(A));
+});
+
 console.log(failed ? `${failed} failed` : 'all passed');
 process.exit(failed ? 1 : 0);
