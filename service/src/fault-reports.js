@@ -180,3 +180,35 @@ export function dropFault(id) {
   ensureSchema();
   run('DELETE FROM fault_reports WHERE id = :id', { ':id': Number(id) });
 }
+
+// More of ΠAN's own faults (task 1092 part one, Dec 2): an error nobody caught on the hub, and a
+// code update (a Craft swap) that did not start. Both are kept like any fault: nothing personal
+// (plainDetail), one row per fault and build, counted up. Phone crashes come with the phone's own
+// last crash (above). Started once from the module, so any import of it turns them on.
+let _watching = false;
+export function watchFaults({ every = 5 * 60_000 } = {}) {
+  if (_watching) return null;
+  _watching = true;
+  process.on('unhandledRejection', (reason) => {
+    // A cancelled request (he spoke again, the phone hung up) is not a fault.
+    if (reason?.name === 'AbortError') return;
+    noteFault('hub', 'an error nobody caught', `${reason?.name || 'Error'}: ${reason?.message || reason}`);
+  });
+  let last = null;
+  const check = () => {
+    try {
+      if (last == null) { last = get(`SELECT MAX(id) AS m FROM events`)?.m || 0; return; }
+      const rows = all(`SELECT id, data FROM events WHERE id > :id AND event_type = 'craft_swap_aborted' ORDER BY id LIMIT 20`, { ':id': last });
+      for (const r of rows) {
+        last = Math.max(last, r.id);
+        let d = {};
+        try { d = JSON.parse(r.data || '{}'); } catch {}
+        noteFault('hub', `a code update did not start (${String(d.phase || 'unknown').slice(0, 20)})`, String(d.reason || ''));
+      }
+    } catch {}
+  };
+  check();
+  setInterval(check, every).unref?.();
+  return check;
+}
+if (!process.env.PAN_NO_FAULT_WATCH) watchFaults();

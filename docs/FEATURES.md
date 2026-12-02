@@ -3473,8 +3473,12 @@ below are before / after on the same day.
   `ui/memory/MemoryParts.kt`). **Reports**: faults ΠAN noticed in itself, newest first, from the
   hub's `service/src/fault-reports.js` (table `fault_reports`, one row per part + fault + version,
   counted up, 200 kept; detail scrubbed by `fault-detail.js`: quotes, brackets, paths, web addresses,
-  IP addresses go; test `__tests__/fault-detail.test.js`), plus this phone's last crash line. Today
-  the only source is `llm-fallback.js`: every model in a chain failed (not a turn the caller cut).
+  IP addresses go; test `__tests__/fault-detail.test.js`), plus this phone's last crash line.
+  Sources: `llm-fallback.js` (every model in a chain failed, not a turn the caller cut), the voice
+  report's slow steps (part 'speed'), and since Dec 2 (Craft 211, `watchFaults`): an error nobody
+  caught on the hub (part 'hub', a cancelled request is not one) and a code update that did not
+  start (the Carrier's `craft_swap_aborted` events, read every 5 minutes; part 'hub', "a code update
+  did not start (health_failed)"). Test: `__tests__/fault-sources.test.js`.
   Tap shows exactly what a report would carry; nothing is sent (where to is the owner's call).
   `GET /api/v1/reports`, `DELETE /api/v1/reports/:id`. **Data dividend**: `service/src/dividend.js`,
   setting `data_dividend_on` (off by default) and table `dividend_questions` (empty: no market yet).
