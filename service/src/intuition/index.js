@@ -180,6 +180,19 @@ export function upsertDevicePresence({ device_id, user_id, activity, screen_titl
 }
 
 // ─── Helpers ───
+/**
+ * The app from a window title: its last part after " - ", " — " or " | " (most Windows apps end their
+ * title with their own name), at most 40 characters, tags and brackets taken out; a title with no
+ * such part is the app's name itself. Null for an empty title. Pure.
+ */
+export function appOfTitle(title) {
+  const t = String(title || '').replace(/<[^>]*>/g, ' ').replace(/[<>{}\[\]]/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!t) return null;
+  const parts = t.split(/\s+[-–—|]\s+/).map((x) => x.trim()).filter(Boolean);
+  const app = (parts.length ? parts[parts.length - 1] : t).slice(0, 40).trim();
+  return app || null;
+}
+
 function titleCase(str) {
   if (!str) return str;
   return str.replace(/(^|\s)\S/g, c => c.toUpperCase());
@@ -455,6 +468,18 @@ function buildSnapshot(trigger = 'heartbeat') {
       try { const d = JSON.parse(e.data); if (d.service) activeApps.add(d.service); } catch {}
     }
   }
+  // And the app in front on each of his PCs (board 1059, Dec 2): pan-client sends the focused
+  // window's title every 30 s (POST /api/v1/client/presence), and only wrapper heartbeats were read,
+  // so this stayed empty. A PC counts while it reported in the last 2 minutes and was touched in
+  // the last 5; the app is the title's last part ("notes.md - Visual Studio Code").
+  try {
+    const rows = db.prepare(`SELECT screen_title, idle_s FROM device_presence WHERE as_of > ? AND screen_title IS NOT NULL`).all(now - 120_000);
+    for (const r of rows) {
+      if (Number.isFinite(r.idle_s) && r.idle_s > 300) continue;
+      const app = appOfTitle(r.screen_title);
+      if (app) activeApps.add(app);
+    }
+  } catch {}
 
   // Sensor presence
   const sensorsActive = new Set();
