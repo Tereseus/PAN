@@ -19,7 +19,7 @@ const NAMED = /\b(?:pan|pam|pann)\b/i;
 const ASKED = /\?\s*$|^(?:who|what|when|where|why|how|which|is|are|did|do|does|should|can|could|will|would)\b/i;
 const GPS_EXCUSE = /\b(?:without (?:your |a )?(?:gps|location)|(?:gps|location) (?:is )?(?:off|unavailable|turned off)|turn (?:on )?(?:your |the )?(?:gps|location))\b/i;
 // Quiet on purpose: these reasons mean ΠAN was right to say nothing.
-const RIGHTLY_QUIET = new Set(['pan_own_voice', 'pan_echo', 'own_echo', 'short_noise', 'nothing_heard', 'other_voice', 'heard_elsewhere', 'muted', 'cancelled', 'music_playing']);
+const RIGHTLY_QUIET = new Set(['pan_own_voice', 'pan_echo', 'own_echo', 'short_noise', 'nothing_heard', 'other_voice', 'heard_elsewhere', 'muted', 'cancelled', 'music_playing', 'other_assistant']);
 
 /** The flags for one turn, as plain data (tested without a hub). */
 export function flagsFor({ heard = '', result = null, firstMs = null, placeKnown = false } = {}) {

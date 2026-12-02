@@ -29,7 +29,7 @@ const OVER_MS = 400;          // his next line came this soon after PAN's voice 
 export const LABEL_V = 2;
 // Quiet turns a hard rule decided: the program's weighing never ran, so "the talk went on"
 // says nothing about it.
-const RULED = new Set(['music_playing', 'dictating']);
+const RULED = new Set(['music_playing', 'dictating', 'other_assistant']);
 
 // "Not now" in the languages the test covers. A miss costs one unlabeled turn, nothing else.
 const STOP = new RegExp([

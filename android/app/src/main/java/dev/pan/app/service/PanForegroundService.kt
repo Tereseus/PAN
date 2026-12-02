@@ -2498,6 +2498,7 @@ class PanForegroundService : Service() {
                     text = text,
                     addressed = addressedNow,
                     musicPlaying = musicPlaying(),
+                    otherAssistant = dev.pan.app.util.AssistantOpen.inFront(this@PanForegroundService),
                     listenMode = dev.pan.app.audio.ListenMode.mode.value.wire,
                     modeWords = dev.pan.app.audio.ListenMode.wordsJson(),
                     personality = dev.pan.app.util.Personality.forTurn(),

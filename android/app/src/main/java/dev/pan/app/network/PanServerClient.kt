@@ -457,6 +457,7 @@ class PanServerClient @Inject constructor(
         sincePanMs: Long? = null,
         addressed: Boolean = false,
         musicPlaying: Boolean = false,
+        otherAssistant: String? = null,
         listenMode: String? = null,
         modeWords: JSONObject? = null,
         personality: String = dev.pan.app.util.Personality.forTurn(),
@@ -494,6 +495,9 @@ class PanServerClient @Inject constructor(
                 if (addressed) put("addressed_now", true)
                 // Music is playing on this device: the hub answers only lines that name PAN.
                 if (musicPlaying) put("media_playing", true)
+                // Another voice assistant's app is in front (board 1061): he is talking to it, so the hub
+                // answers only lines that name ΠAN or follow the assistant button.
+                if (otherAssistant != null) put("other_assistant", otherAssistant)
                 // The listening mode and the person's own words for it (hub listen-mode.js).
                 if (listenMode != null) put("listen_mode", listenMode)
                 if (modeWords != null) put("mode_words", modeWords)

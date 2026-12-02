@@ -2753,6 +2753,8 @@ router.post('/query/stream', async (req, res) => {
         addressed_now: !!req.body.addressed_now,
         // App 0.4.106+: music is playing on that device's speakers (the car, Nov 14: PAN answered the lyrics).
         media_playing: !!req.body.media_playing,
+        // App 0.5.86+: another voice assistant's app is in front on that device (board 1061).
+        other_assistant: typeof req.body.other_assistant === 'string' ? req.body.other_assistant.slice(0, 20) : undefined,
         // App 0.5.53+: the listening mode (listen-mode.js) and the person's own words for it.
         listen_mode: typeof req.body.listen_mode === 'string' ? req.body.listen_mode : undefined,
         mode_words: req.body.mode_words && typeof req.body.mode_words === 'object' ? req.body.mode_words : undefined,

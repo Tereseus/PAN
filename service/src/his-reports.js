@@ -300,7 +300,7 @@ export async function complaintFind(text) {
 }
 
 // A rule decided the line was not his to ΠAN: no complaint can come from it.
-const NOT_HIS = new Set(['dictating', 'other_voice', 'named_other', 'music_playing', 'pan_own_voice', 'pan_echo', 'long_line_room']);
+const NOT_HIS = new Set(['dictating', 'other_voice', 'named_other', 'music_playing', 'other_assistant', 'pan_own_voice', 'pan_echo', 'long_line_room']);
 
 /**
  * Pure: should this turn file a complaint? text = his line, result = the turn's done result,

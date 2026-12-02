@@ -3803,6 +3803,17 @@ async function* routeStreamTurn(text, context = {}) {
     return;
   }
 
+  // Another assistant's app is in front on that device (board 1061, app other_assistant): he is
+  // talking to it, as with the dictation hold, so only a line that names ΠAN (heard by the phone or
+  // the hub) or follows the assistant button. Before every other road: a note, a thread or a
+  // message he says to that app is not for ΠAN either.
+  if (context.other_assistant && !context.addressed_now && !saysPanName(text) && !(context.phone_text && saysPanName(context.phone_text))) {
+    console.log(`[participation] ${String(context.other_assistant).slice(0, 20)} app in front - not for PAN`);
+    yield { type: 'chunk', text: '' };
+    yield { type: 'done', result: withProsody({ intent: 'ambient', response: '', addressed: 0.1, importance: 0.1, reason: 'other_assistant' }) };
+    return;
+  }
+
   // Fast local intents — no LLM, return immediately
   const serverIntent = serverClassify(text);
   if (serverIntent === 'system') {
