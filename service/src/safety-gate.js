@@ -68,8 +68,11 @@ const SAY3 = {
 // A message for someone: { channel, to, body } or null. "text Jamie that I'll be late",
 // "message the group that ...", "email Dana the notes", "reply to Sam and say yes".
 export function messageAsk(text) {
-  const t = clean(text).replace(/^(?:(?:hey|hi|okay|ok|so|please)[\s,]+)*(?:pan|pam)\b[\s,]*/, '').replace(/[.!?]+$/, '');
-  let m = t.match(/^(?:can you |could you |please )?(text|message|sms|email|e-mail|write to|reply to)\s+(.+?)\s+(?:that|saying|and say|to say|telling (?:him|her|them))\s+(.+)$/);
+  // Openers and fillers first: "okay, um, send a message to Jamie that ..." (hearing bench, Dec 1).
+  const t = clean(text).replace(/^(?:(?:hey|hi|okay|ok|so|please|um|uh|erm|right|like)[\s,]+)*(?:(?:pan|pam)\b[\s,]*)?(?:(?:um|uh|erm|like)[\s,]+)*/, '').replace(/[.!?]+$/, '');
+  let m = t.match(/^(?:can you |could you |please )?(text|message|sms|email|e-mail|write to|reply to|send (?:a |an )?(?:text|message|sms|email|e-mail) to)\s+(.+?)\s+(?:that says|that|saying|and say|to say|telling (?:him|her|them))\s+(.+)$/);
+  // "send Jamie a message that ...", "send Jamie a text saying ..."
+  if (!m) { const s = t.match(/^(?:can you |could you |please )?send\s+(.+?)\s+(?:a |an )(text|message|sms|email|e-mail)\s+(?:that says|that|saying|to say|telling (?:him|her|them))\s+(.+)$/); if (s) m = [s[0], s[2], s[1], s[3]]; }
   if (!m) m = t.match(/^(?:can you |could you |please )?(email|e-mail)\s+(\w+)\s+(the .+)$/);
   if (!m) return null;
   const channel = /mail/.test(m[1]) ? 'email' : 'sms';
