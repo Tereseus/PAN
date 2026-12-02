@@ -6,7 +6,7 @@
 	// See $lib/stores-terminal.svelte.js + docs/DASHBOARD-REFACTOR-MAP.md.
 	import {
 		setPushed, getPushed,
-		pushEcho, getEchoes, setEchoes,
+		pushEcho, getEchoes, setEchoes, dropEchoesIn,
 		pushBtw, getBtws,
 		clearTabStore,
 	} from '$lib/stores/terminal.svelte.js';
@@ -549,6 +549,10 @@
 
 	// Persist terminal tabs to server DB
 	function saveSessionState() {
+		// Bug #458: a reload while tabs are still being restored (two Craft swaps close together)
+		// saved the half-restored list over the whole one, and the missing tabs were gone for good.
+		// The saved list is only written once every tab is back.
+		if (restoringTabs) return;
 		try {
 			// Save to localStorage as fast fallback
 			const state = tabs.map((t, i) => ({
@@ -1043,14 +1047,7 @@
 								tabData._sessionLost = false;
 							}
 							// Clear echoes that now have matching JSONL entries
-							const _existingEchoes = getEchoes(tabData.id);
-							if (_existingEchoes.length) {
-								const jsonlTexts = new Set(_serverMsgs
-									.filter(m => m.role === 'user')
-									.map(m => (m.text || '').replace(/\s+/g, ' ').trim()));
-								setEchoes(tabData.id, _existingEchoes
-									.filter(e => !jsonlTexts.has((e.text || '').replace(/\s+/g, ' ').trim())));
-							}
+							dropEchoesIn(tabData.id, _serverMsgs);
 							renderTranscriptToTerminal(tabData);
 							// Update left panel bubbles synchronously — same messages array,
 							// no async, no lock, no proxy. Mirrors how right panel renders.
@@ -1504,6 +1501,7 @@
 							if (msg.mode) tabData._sessionMode = msg.mode;
 							if (Array.isArray(msg.messages) && msg.messages.length > 0) {
 								setPushed(tabData.id, msg.messages);
+								dropEchoesIn(tabData.id, msg.messages);
 								tabData._sessionLost = false; // real messages arrived — session is live
 								renderTranscriptToTerminal(tabData);
 							} else if (msg.messages !== undefined && msg.messages.length === 0) {
@@ -3916,6 +3914,7 @@
 									if (hasNew && Array.isArray(arr)) {
 										if (serverVersion !== undefined) tab._lastMessageVersion = serverVersion;
 										setPushed(tab.id, arr);
+										dropEchoesIn(tab.id, arr);
 										renderTranscriptToTerminal(tab);
 									}
 								})

@@ -128,10 +128,31 @@ export function getPushed(tabId) {
 	return _messageStore.get(tabId)?.pushed || [];
 }
 
-/** Append a single echo (user message echoed from server) for a tab. */
+const _norm = (t) => String(t || '').replace(/\s+/g, ' ').trim();
+
+/**
+ * Append a single echo (user message shown before the transcript has it) for a tab.
+ * Bug #900: every send made two echoes of one message, the one shown at send and the server's
+ * `user_echo`, so a long message showed twice until the transcript caught up. An echo whose text
+ * is already waiting is not added again.
+ */
 export function pushEcho(tabId, msg) {
-	_ensureEntry(tabId).echoes.push(msg);
+	const e = _ensureEntry(tabId);
+	if (e.echoes.some((x) => _norm(x.text) === _norm(msg?.text))) return;
+	e.echoes.push(msg);
 	_bump();
+}
+
+/**
+ * Drop the echoes the server's messages now hold (bug #900). Every path that sets the transcript
+ * calls it: the push, the wakeup poll and the sync answer; only the push used to.
+ */
+export function dropEchoesIn(tabId, serverMsgs) {
+	const e = _messageStore.get(tabId);
+	if (!e?.echoes?.length || !Array.isArray(serverMsgs)) return;
+	const said = new Set(serverMsgs.filter((m) => m?.role === 'user').map((m) => _norm(m.text)));
+	const left = e.echoes.filter((x) => !said.has(_norm(x.text)));
+	if (left.length !== e.echoes.length) { e.echoes = left; _bump(); }
 }
 /** Read all echoes for a tab. */
 export function getEchoes(tabId) {

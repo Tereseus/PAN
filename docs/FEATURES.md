@@ -4649,6 +4649,14 @@ the path says otherwise.
 
 - **Open tabs:** `POST /dashboard/api/open-tabs`, `PUT /:sessionId`, `PATCH /:sessionId/rename`,
   `POST /:id/reopen`, `DELETE /:id/purge`, `GET /all-tabs`.
+  The page saves its tab list (local and this table) every 5 s and on unload, but never while it is
+  still restoring tabs (bug #458, Dec 2): a reload mid-restore, such as two Craft swaps close
+  together, saved the half-restored list over the whole one (`saveSessionState`, `restoringTabs`).
+- **A sent message shown twice (bug #900, Dec 2):** a send made two stand-in copies of his message
+  (the one shown at send and the server's `user_echo`), and only the transcript push cleared them,
+  so a long message showed twice until the transcript caught up. `pushEcho` now skips a copy whose
+  text is already waiting, and `dropEchoesIn` (store `terminal.svelte.js`) clears them on all three
+  paths that set the transcript: the push, the wakeup poll and the `sync_response`.
 - **Projects:** milestones, sections and section items, bulk tasks, team, task reorder and
   search.
 - **Scout findings:** `GET /dashboard/api/scout`, `POST /scout/scan|run|:id/status`,
