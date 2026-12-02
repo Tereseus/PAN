@@ -228,7 +228,8 @@ class SensorContext @Inject constructor(
             altitude = if (location.hasAltitude()) location.altitude else null,
             speed = if (location.hasSpeed()) location.speed.toDouble() else null,
             accuracy = if (location.hasAccuracy()) location.accuracy.toDouble() else null,
-            bearing = if (location.hasBearing()) location.bearing.toDouble() else null
+            bearing = if (location.hasBearing()) location.bearing.toDouble() else null,
+            atMs = System.currentTimeMillis()
         )
         // The address for this place, best effort. The lookup asks the network and can take
         // seconds: it ran right here, on the main thread, at every fix (every 5 s while moving).
@@ -262,6 +263,15 @@ class SensorContext @Inject constructor(
      * Build the context envelope — only includes enabled sensors with non-null readings.
      * This gets attached to every AI request.
      */
+    private var wifiCache: Pair<Long, String?> = 0L to null
+    private fun wifiId(): String? {
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (now - wifiCache.first < 30_000) return wifiCache.second
+        val v = wifiIdOf(context)
+        wifiCache = now to v
+        return v
+    }
+
     fun getContextEnvelope(): Map<String, Any?> {
         val phoneSensors = mutableMapOf<String, Any?>()
 
@@ -273,9 +283,15 @@ class SensorContext @Inject constructor(
                 "speed" to gps!!.speed,
                 "accuracy" to gps!!.accuracy,
                 "bearing" to gps!!.bearing,
-                "address" to address
+                "address" to address,
+                // How old the fix is (board 1058): indoors the last fix keeps being sent, and the hub
+                // learns a Wi-Fi network's place only from a fresh one.
+                "age_s" to (if (gps!!.atMs > 0) (System.currentTimeMillis() - gps!!.atMs) / 1000 else null)
             )
         }
+        // The Wi-Fi network this phone is on, as a short hash, never its name (board 1058): the hub
+        // learns where each network is from fresh fixes and uses it when GPS has none indoors.
+        wifiId()?.let { phoneSensors["wifi"] = mapOf("id" to it) }
         if (compassEnabled && compass != null) phoneSensors["compass"] = compass
         if (accelerometerEnabled && accelerometer != null) {
             phoneSensors["accelerometer"] = mapOf(
@@ -312,11 +328,22 @@ class SensorContext @Inject constructor(
     }
 }
 
+/** A short hash of the connected Wi-Fi network's name, or null (no Wi-Fi, or Android hides the name). */
+private fun wifiIdOf(context: Context): String? = try {
+    @Suppress("DEPRECATION")
+    val ssid = (context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? android.net.wifi.WifiManager)
+        ?.connectionInfo?.ssid?.trim('"')
+    if (ssid.isNullOrBlank() || ssid == "<unknown ssid>") null
+    else java.security.MessageDigest.getInstance("SHA-256").digest(("pan-wifi:" + ssid).toByteArray())
+        .take(6).joinToString("") { "%02x".format(it) }
+} catch (_: Exception) { null }
+
 data class GpsReading(
     val lat: Double,
     val lng: Double,
     val altitude: Double?,
     val speed: Double?,
     val accuracy: Double?,
-    val bearing: Double?
+    val bearing: Double?,
+    val atMs: Long = 0L
 )

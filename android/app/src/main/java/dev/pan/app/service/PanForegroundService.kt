@@ -622,12 +622,17 @@ class PanForegroundService : Service() {
 
     private fun firstClauseEnd(buf: String): Int {
         for (i in 0 until buf.length - 1) {
+            // Japanese and Chinese clause marks (、，；：) have no space after them and no spaces
+            // between words (board 1175, Dec 2: a Japanese reply never cut early): 8 characters
+            // before one stand in for the 4 words.
+            if (buf[i] in WIDE_CLAUSE) { if (buf.substring(0, i).trim().length >= 8) return i else continue }
             if (buf[i] != ',' && buf[i] != ';' && buf[i] != ':') continue
             if (buf[i + 1] != ' ') continue
             if (buf.substring(0, i).trim().split(Regex("\\s+")).size >= 4) return i
         }
         return -1
     }
+    private val WIDE_CLAUSE = charArrayOf('、', '，', '；', '：')
 
     private fun persistHistoryTurn(role: String, text: String) {
         // Benchmark lines are not his conversation (TestAudio.kt); nothing is kept in Don't remember.

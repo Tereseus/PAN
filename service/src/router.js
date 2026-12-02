@@ -44,7 +44,7 @@ import { recentThoughts } from './intuition/mind.js';
 import { loadModes, saveMode, dropMode } from './intuition/world.js';
 import { hisTimeZone, utcOffsetHours } from './intuition/time.js';
 import { buildBrief, briefMode } from './intuition/brief.js';
-import { notePhoneGps, placeOwnLine, daylightLine, weatherLine, lastPlace, SITUATION_LABEL } from './intuition/place.js';
+import { notePhonePlace, placeOwnLine, daylightLine, weatherLine, lastPlace, SITUATION_LABEL } from './intuition/place.js';
 import { followUpOf, followUpLine, historyLines } from './intuition/conversation.js';
 import { shelfForTurn, notesNamedIn } from './intuition/shelf.js';
 import { pauseForTalk } from './memory/things.js';
@@ -829,7 +829,7 @@ function warmedSituation(context = {}) {
   // out while the phone said another).
   const addr = context.sensors?.phone?.gps?.address;
   if (addr && !w.line.includes(String(addr).slice(0, 60))) return null;
-  try { notePhoneGps(context.sensors?.phone?.gps); } catch {}
+  try { notePhonePlace(context.sensors?.phone); } catch {}
   return w.line;
 }
 
@@ -874,7 +874,7 @@ function buildSituationLine(context = {}) {
     // Place: this turn's fix, else the last known one with its age (intuition/place.js).
     // Daylight comes from that place and the date, computed, so "is it dark", "when does the
     // sun come up" are known the way a person in the room knows them.
-    try { notePhoneGps(context.sensors?.phone?.gps); } catch {}
+    try { notePhonePlace(context.sensors?.phone); } catch {}
     const placeBit = placeOwnLine(context.sensors?.phone?.gps);
     try { const light = daylightLine(hisTimeZone()); if (light) parts.push(light); } catch {}
     try { const wx = weatherLine(); if (wx) parts.push(wx); } catch {}

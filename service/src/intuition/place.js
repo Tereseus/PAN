@@ -36,11 +36,71 @@ export function notePhoneGps(gps) {
   if (!Number.isFinite(gps.lat) || !Number.isFinite(gps.lng)) return;
   load();
   const moved = !_last || Math.abs(_last.lat - gps.lat) > 0.002 || Math.abs(_last.lng - gps.lng) > 0.002;
-  _last = { lat: gps.lat, lng: gps.lng, address: gps.address || (moved ? null : _last?.address) || null, at: Date.now() };
+  // The fix's own age when the phone sends it (app 0.5.86+, age_s): an old fix is not news.
+  const at = Number.isFinite(gps.age_s) && gps.age_s > 0 ? Date.now() - gps.age_s * 1000 : Date.now();
+  if (_last && !moved && at < (_last.at || 0)) return;
+  _last = { lat: gps.lat, lng: gps.lng, address: gps.address || (moved ? null : _last?.address) || null, at, ...(gps.via ? { via: gps.via } : {}) };
   if (moved || Date.now() - _savedAt > SAVE_EVERY_MS) {
     _savedAt = Date.now();
     try { run('INSERT OR REPLACE INTO settings (key, value) VALUES (:k, :v)', { ':k': KEY, ':v': JSON.stringify(_last) }); } catch {}
   }
+}
+
+// --- Wi-Fi places (board 1058, Dec 2) ----------------------------------------------------------
+// Indoors the phone has no fresh fix, so "where he is" went stale ("his phone's last place, 3 h
+// ago") while he sat at home. The phone now sends a short hash of the Wi-Fi network it is on
+// (never its name). A network's place is learned from turns with a fresh, close fix; it is used
+// once two fixes agree, and never for a network seen in two places far apart (a phone's or car's
+// hotspot travels with him).
+const WIFI_KEY = 'wifi_places';
+const WIFI_FRESH_S = 120;       // a fix this fresh teaches the network's place
+const WIFI_ACCURACY_M = 100;    // and this close
+const WIFI_SAME_DEG = 0.01;     // about 1 km: the same place
+const WIFI_MAX = 60;
+let _wifi = null;
+function wifiMap() {
+  if (_wifi) return _wifi;
+  try { const raw = get(`SELECT value FROM settings WHERE key = '${WIFI_KEY}'`)?.value; _wifi = raw ? JSON.parse(raw) : {}; } catch { _wifi = {}; }
+  if (!_wifi || typeof _wifi !== 'object') _wifi = {};
+  return _wifi;
+}
+function saveWifi() {
+  const ids = Object.keys(_wifi);
+  if (ids.length > WIFI_MAX) ids.sort((a, b) => (_wifi[a].at || 0) - (_wifi[b].at || 0)).slice(0, ids.length - WIFI_MAX).forEach((k) => delete _wifi[k]);
+  try { run('INSERT OR REPLACE INTO settings (key, value) VALUES (:k, :v)', { ':k': WIFI_KEY, ':v': JSON.stringify(_wifi) }); } catch {}
+}
+/** Pure: a network's record after a fresh fix there. */
+export function learnWifiPlace(rec, gps, now = Date.now()) {
+  if (!rec) return { lat: gps.lat, lng: gps.lng, address: gps.address || null, n: 1, at: now };
+  const same = Math.abs(rec.lat - gps.lat) <= WIFI_SAME_DEG && Math.abs(rec.lng - gps.lng) <= WIFI_SAME_DEG;
+  if (!same) return { ...rec, moves: true, at: now };
+  return { ...rec, address: gps.address || rec.address, n: (rec.n || 1) + 1, at: now };
+}
+/** Pure: the place a network stands for, or null (not learned twice, or it travels). */
+export function wifiPlaceOf(rec) {
+  return rec && !rec.moves && (rec.n || 0) >= 2 && rec.address ? { lat: rec.lat, lng: rec.lng, address: rec.address } : null;
+}
+/**
+ * Called with the phone's sensors on every turn that carries them: the GPS fix as before, and the
+ * Wi-Fi network learned (a fresh fix) or used (no fresh fix, a known network).
+ */
+export function notePhonePlace(phone) {
+  const gps = phone?.gps;
+  const wifi = typeof phone?.wifi?.id === 'string' ? phone.wifi.id.slice(0, 32) : null;
+  const hasFix = gps && Number.isFinite(gps.lat) && Number.isFinite(gps.lng);
+  const fresh = hasFix && (!Number.isFinite(gps.age_s) || gps.age_s <= WIFI_FRESH_S);
+  if (hasFix) notePhoneGps(gps);
+  if (!wifi) return;
+  const map = wifiMap();
+  const moving = hasFix && Number(gps.speed) > 3;
+  if (fresh && !moving && Number.isFinite(gps.accuracy) && gps.accuracy <= WIFI_ACCURACY_M && Number.isFinite(gps.age_s)) {
+    map[wifi] = learnWifiPlace(map[wifi], gps);
+    saveWifi();
+    return;
+  }
+  if (fresh) return;
+  const w = wifiPlaceOf(map[wifi]);
+  if (w) notePhoneGps({ ...w, via: 'wifi' });
 }
 
 /** The last known place, or null when there is none or it is older than maxAgeMs. */
@@ -154,7 +214,13 @@ export const SITUATION_LABEL = 'Situation (true right now; use it whenever his q
 export const SITUATION_LABEL_OLD = 'Situation (background only, never read it out)';
 
 /** "Where he is now: <address>." on its own line, with the fix's age when it is old, or ''. */
+// A turn's own fix older than this is not "now" (app 0.5.86+ sends its age): the last place
+// decides, which a known Wi-Fi network may have refreshed (notePhonePlace).
+const TURN_FIX_STALE_S = 600;
+const turnFix = (g) => (g?.address && !(Number.isFinite(g.age_s) && g.age_s > TURN_FIX_STALE_S) ? g : null);
+
 export function placeOwnLine(turnGps) {
+  turnGps = turnFix(turnGps);
   if (turnGps?.address) return `Where he is now: ${String(turnGps.address).slice(0, 60)}.`;
   const p = lastPlace();
   if (!p?.address) return '';
@@ -165,6 +231,7 @@ export function placeOwnLine(turnGps) {
 }
 
 export function placeLine(turnGps) {
+  turnGps = turnFix(turnGps);
   if (turnGps?.address) return `his phone is at ${String(turnGps.address).slice(0, 60)}`;
   const p = lastPlace();
   if (!p?.address) return '';
