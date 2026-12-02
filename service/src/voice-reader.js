@@ -27,9 +27,11 @@ const WRITING = { repeat_penalty: 1.15, repeat_last_n: 192 };
 // The last prompt the server read, and when: the keep warm below reads it again.
 let _lastPrompt = '';
 let _lastUse = 0;
-const post = (path, body, signal) => {
-  if (body?.prompt) { _lastPrompt = body.prompt; _lastUse = Date.now(); }
-  return fetch(`${BASE}${path}`, {
+// base: another server of the same kind (the want model on its own port, want-shadow.js bench mode).
+// Only this reader's own reads count for its keep warm below.
+const post = (path, body, signal, base = BASE) => {
+  if (body?.prompt && base === BASE) { _lastPrompt = body.prompt; _lastUse = Date.now(); }
+  return fetch(`${base}${path}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
@@ -101,8 +103,9 @@ export async function warmReader(history, tail) {
   } catch {}
 }
 
-async function* completion(prompt, maxTokens, signal, usageOut, copy) {
-  const r = await post('/completion', { prompt, n_predict: maxTokens, cache_prompt: true, temperature: 0, stop: ['<|im_end|>'], stream: true, ...(copy ? {} : WRITING) }, signal);
+async function* completion(prompt, maxTokens, signal, usageOut, copy, base = BASE) {
+  const own = base === BASE;
+  const r = await post('/completion', { prompt, n_predict: maxTokens, cache_prompt: true, temperature: 0, stop: ['<|im_end|>'], stream: true, ...(copy ? {} : WRITING) }, signal, base);
   if (!r.ok) throw new Error(`voice reader ${r.status}`);
   const reader = r.body.getReader();
   const decoder = new TextDecoder();
@@ -124,8 +127,8 @@ async function* completion(prompt, maxTokens, signal, usageOut, copy) {
         usageOut.input_tokens += obj.timings?.prompt_n || 0;
         usageOut.output_tokens += obj.timings?.predicted_n || 0;
       }
-      if (obj.stop && obj.timings) noteReads({ server: 'reader', part: 'reply', ...readsFromTimings(obj.timings) });
-      if (obj.stop) keepVoiceSlot(READER_PORT, 'reader').catch(() => {});
+      if (obj.stop && obj.timings) noteReads({ server: own ? 'reader' : 'want', part: 'reply', ...readsFromTimings(obj.timings) });
+      if (obj.stop && own) keepVoiceSlot(READER_PORT, 'reader').catch(() => {});
     }
   } } finally { reader.cancel().catch(() => {}); }
 }
@@ -138,25 +141,31 @@ async function* completion(prompt, maxTokens, signal, usageOut, copy) {
  * room talk, so one missed reply silenced the rest of the talk. Replayed with his replies in the
  * history, real lines to PAN scored 0.25 and up and "pass me the big pot" 0.00 (2026-11-05).
  */
-export async function* readerStream(prompt, maxTokens, signal, usageOut = null, { minPan = 1, needPan = null, copy = false, probe = null, whoMs = 4000 } = {}) {
+// base, want (board 1192, bench mode): the reply comes from the want model's own server (base) and,
+// for a line for PAN, the head carries its label: `pan", "want": "<want>", "response": "`. Round 35
+// was trained with the field; handed today's head without it, it is untested (PROGRESS.md).
+export async function* readerStream(prompt, maxTokens, signal, usageOut = null, { minPan = 1, needPan = null, copy = false, probe = null, whoMs = 4000, base = BASE, want = null } = {}) {
   const chat = OPEN + prompt + CLOSE;
-  logSplit(_lastPrompt, chat + TO);
+  const own = base === BASE;
+  if (own) logSplit(_lastPrompt, chat + TO);
   // Waits behind a read already running (1.6 s at worst), but a stuck server must not hold the turn.
   // whoMs: a bench turn arrives cold (nothing read ahead), so it gets longer; at 4 s 272 of 872
   // convbench turns fell back to Ollama and skipped this decision (hub, 2026-11-12).
   const r = await post('/completion', { prompt: chat + TO, n_predict: 1, n_probs: 8, cache_prompt: true, temperature: 0 },
-    AbortSignal.any([signal, AbortSignal.timeout(whoMs)].filter(Boolean)));
+    AbortSignal.any([signal, AbortSignal.timeout(whoMs)].filter(Boolean)), base);
   if (!r.ok) throw new Error(`voice reader ${r.status}`);
   const who = await r.json();
   if (usageOut) usageOut.input_tokens += who.timings?.prompt_n || 0;
-  if (who.timings) noteReads({ server: 'reader', part: 'who', ...readsFromTimings(who.timings) });
+  if (who.timings) noteReads({ server: own ? 'reader' : 'want', part: 'who', ...readsFromTimings(who.timings) });
   const odds = who.completion_probabilities?.[0]?.top_logprobs || [];
   const pPan = Math.exp(odds.find((t) => t.token === 'pan')?.logprob ?? -Infinity);
   // probe: the caller's object gets the odds, so a bench can replay other thresholds (2026-11-12).
   // pRoom: the other word, for the shadow p_for_pan (intuition/for-pan.js, 2026-11-22).
   if (probe) { probe.pPan = Math.round(pPan * 1000) / 1000; probe.top = who.content; probe.pRoom = Math.round(Math.exp(odds.find((t) => t.token === 'room')?.logprob ?? -Infinity) * 10000) / 10000; }
   // needPan: a stricter bar than the top token (router.js, while he dictates to Claude).
-  const head = needPan != null ? (pPan >= needPan ? HEAD : TO) : who.content === 'pan' || pPan >= minPan ? HEAD : TO;
+  const forPan = needPan != null ? pPan >= needPan : who.content === 'pan' || pPan >= minPan;
+  const label = /^[a-z_]{1,20}$/.test(String(want || '')) ? want : null;
+  const head = !forPan ? TO : label ? `${TO}pan", "want": "${label}", "response": "` : HEAD;
   yield head;
-  yield* completion(chat + head, maxTokens, signal, usageOut, copy);
+  yield* completion(chat + head, maxTokens, signal, usageOut, copy, base);
 }

@@ -10,8 +10,17 @@
 // on the first shadow turn, so the live reader on :7786 keeps its cache and its cores. A new turn
 // stops a shadow read at once (it is queued again), so the live turn never waits on it.
 //
-// Settings: voice_want = 'off' (default) | 'shadow'. voice_want_model = the path of the r35 .gguf.
-// Bench turns are left out: they are not his.
+// Settings: voice_want = 'off' (default) | 'shadow' | 'bench' ('all' is read as 'bench' until it is
+// wired). voice_want_model = the path of the r35 .gguf. Bench turns are left out of the shadow: they
+// are not his.
+//
+// Bench mode (voice_want = 'bench'): his own turns stay in the shadow as above. A bench turn (device
+// id ending in "-bench") asks r35 at once, before the gates, and waits for it (benchWant, up to 30 s:
+// bench turns arrive cold). When the label is sure (p_want at or above voice_want_bar, default 0.7)
+// router.js lets it pick the path instead of the regex gates, and r35 writes the reply too (from the
+// same server, handed its own label: voice-reader.js readerStream base/want). Each decision is a
+// voice-timing row {stage: 'want', want, p_want, acted, gate}, gate being the regex gate that would
+// have fired.
 
 import { get } from './db.js';
 import { recordTiming, turnTimings } from './voice-timing.js';
@@ -36,9 +45,28 @@ function setting(key) {
     return raw.replace(/^"|"$/g, '').trim();
   } catch { return ''; }
 }
-export const wantMode = () => (setting('voice_want').toLowerCase() === 'shadow' ? 'shadow' : 'off');
+export function wantMode() {
+  const m = setting('voice_want').toLowerCase();
+  return m === 'shadow' || m === 'bench' || m === 'all' ? m : 'off';
+}
 export const wantPort = () => Number(setting('voice_want_port')) || 7794;
 const port = wantPort;
+/** How sure a label must be to pick the path (voice_want_bar, default 0.7, DESIGN.md). */
+export function wantBar() {
+  const n = Number(setting('voice_want_bar'));
+  return Number.isFinite(n) && n > 0 && n <= 1 ? n : 0.7;
+}
+/** The label may pick the path on this turn: bench mode, and a bench device. Never his own turns. */
+export function wantActsOn(device) {
+  const m = wantMode();
+  return (m === 'bench' || m === 'all') && /-bench$/.test(String(device || ''));
+}
+/** The r35 server as a reply model: "reader:<file name>" and its address (voice-reader.js base). */
+export function wantReader() {
+  const file = setting('voice_want_model');
+  const name = (file.split(/[\\/]/).pop() || '').replace(/\.gguf$/i, '') || 'want-r35';
+  return { model: `reader:${name}`, base: `http://127.0.0.1:${port()}` };
+}
 
 /** The label from what the model wrote after `"want": "` (the first word, stopped at the quote). */
 export function labelOf(text) {
@@ -78,6 +106,67 @@ async function ensureServer() {
   return null;   // this turn is queued again; the server loads in the meantime
 }
 
+// The model file is on this machine (else there is nothing to start).
+function modelOk() {
+  const file = setting('voice_want_model');
+  return /\.gguf$/i.test(file) && existsSync(file);
+}
+
+// Up, or started and waited for while the signal lasts; null when it cannot be (no model file).
+async function serverUp(signal) {
+  const base = `http://127.0.0.1:${port()}`;
+  while (!signal.aborted) {
+    if (await up(base)) return base;
+    if (!modelOk()) return null;
+    await ensureServer();
+    await new Promise((r) => setTimeout(r, 500));
+  }
+  throw signal.reason;
+}
+
+/** Who the line is for and what he wants: { to, pPan, want, pWant, read } (one server, two short reads). */
+async function readWant(base, prompt, signal) {
+  const chat = OPEN + prompt + CLOSE;
+  const who = await post(base, { prompt: chat + TO, n_predict: 1, n_probs: 8, cache_prompt: true, temperature: 0 }, signal);
+  const odds = who.completion_probabilities?.[0]?.top_logprobs || [];
+  const pPan = Math.round(Math.exp(odds.find((t) => t.token === 'pan')?.logprob ?? -Infinity) * 1000) / 1000;
+  const to = String(who.content || '').trim() || 'empty';
+  let want = 'none', pWant = null;
+  if (to === 'pan') {
+    const w = await post(base, { prompt: `${chat}${TO}pan", "want": "`, n_predict: 4, n_probs: 8, stop: ['"'], cache_prompt: true, temperature: 0 }, signal);
+    want = labelOf(w.content);
+    pWant = firstTokenOdds(w);
+  }
+  return { to, pPan, want, pWant, read: who.timings?.prompt_n };
+}
+
+/**
+ * Bench mode: r35's decision for one bench turn, waited for (deadlineMs). { to, pPan, want, pWant,
+ * sure, ms } or, when it could not be had, sure false with error ('deadline', 'no want server', ...).
+ * gate: the regex gate that would fire on the line, for the row. Logs {stage: 'want'}.
+ */
+export async function benchWant({ turn, device, prompt, gate = null, deadlineMs = 30_000, signal = null } = {}) {
+  const t0 = Date.now();
+  const bar = wantBar();
+  let out;
+  try {
+    const limit = AbortSignal.any([AbortSignal.timeout(deadlineMs), signal].filter(Boolean));
+    const base = await serverUp(limit);
+    if (!base) throw new Error('no want server');
+    const r = await readWant(base, prompt, limit);
+    out = { ...r, sure: r.to === 'pan' && WANT_LABELS.includes(r.want) && r.pWant != null && r.pWant >= bar };
+  } catch (e) {
+    out = { to: null, pPan: null, want: null, pWant: null, sure: false, error: e?.name === 'TimeoutError' ? 'deadline' : String(e?.message || e).slice(0, 80) };
+  }
+  out.ms = Date.now() - t0;
+  _lastBench = { turn, device, stage: 'want', to: out.to, p_pan: out.pPan, want: out.want, p_want: out.pWant, bar, acted: out.sure,
+    gate: gate || 'none', ms: out.ms, read: out.read, ...(out.error ? { error: out.error } : {}) };
+  try { recordTiming(_lastBench); } catch {}
+  if (out.error) console.warn(`[want-bench] no decision (${out.error}): the gates decide`);
+  else console.log(`[want-bench] to=${out.to} want=${out.want} p=${out.pWant} ${out.sure ? 'sure: the label picks the path' : 'not sure: the gates decide'} (gate ${gate || 'none'}, ${out.ms} ms)`);
+  return out;
+}
+
 // ── The queue ────────────────────────────────────────────────────────────────
 const queue = [];
 let _lastTurnAt = 0;
@@ -95,7 +184,7 @@ export function wantTurnStarted(now = Date.now()) {
  * and including his line and its closing quote. Called at the start of routeStream.
  */
 export function shadowWant({ turn, device, prompt, text }) {
-  if (wantMode() !== 'shadow' || !turn || !prompt || /-bench$/.test(String(device || ''))) return false;
+  if (wantMode() === 'off' || !turn || !prompt || /-bench$/.test(String(device || ''))) return false;
   queue.push({ turn, device, prompt, text: String(text || '').slice(0, 200), at: Date.now() });
   if (queue.length > MAX_QUEUE) queue.shift();
   schedule();
@@ -125,22 +214,12 @@ async function drain() {
     _running = ac;
     const t0 = Date.now();
     try {
-      const chat = OPEN + job.prompt + CLOSE;
       const signal = AbortSignal.any([ac.signal, AbortSignal.timeout(60_000)]);
-      const who = await post(base, { prompt: chat + TO, n_predict: 1, n_probs: 8, cache_prompt: true, temperature: 0 }, signal);
-      const odds = who.completion_probabilities?.[0]?.top_logprobs || [];
-      const pPan = Math.round(Math.exp(odds.find((t) => t.token === 'pan')?.logprob ?? -Infinity) * 1000) / 1000;
-      const to = String(who.content || '').trim() || 'empty';
-      let want = 'none', pWant = null;
-      if (to === 'pan') {
-        const w = await post(base, { prompt: `${chat}${TO}pan", "want": "`, n_predict: 4, n_probs: 8, stop: ['"'], cache_prompt: true, temperature: 0 }, signal);
-        want = labelOf(w.content);
-        pWant = firstTokenOdds(w);
-      }
+      const { to, pPan, want, pWant, read } = await readWant(base, job.prompt, signal);
       queue.shift();
       const live = turnTimings(job.turn)?.path || 'reply';
       _last = { turn: job.turn, device: job.device, stage: 'want_shadow', to, p_pan: pPan, want, p_want: pWant, live_path: live,
-        ms: Date.now() - t0, read: who.timings?.prompt_n, waited_s: Math.round((t0 - job.at) / 1000) };
+        ms: Date.now() - t0, read, waited_s: Math.round((t0 - job.at) / 1000) };
       recordTiming(_last);
     } catch (e) {
       if (ac.signal.aborted) continue;   // a turn started: back to the top, it waits for quiet again
@@ -153,6 +232,8 @@ async function drain() {
 }
 
 let _last = null;
+let _lastBench = null;
 export function _wantQueue() { return queue; }
 export function _lastShadow() { return _last; }
+export function _lastBenchWant() { return _lastBench; }
 export function _setQuietMs(ms) { QUIET_MS = ms; }

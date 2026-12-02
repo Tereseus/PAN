@@ -352,6 +352,17 @@ export async function projectTurn(text) {
 }
 
 /**
+ * The project list path on its own (board 1192, bench mode): the voice model said the line is about
+ * his projects but projectTurn found no list or question in it. The projects in the notes, or null.
+ */
+export function projectListTurn() {
+  const notes = projectNotes();
+  const names = (notes?.projects || []).map((p) => p.name).filter(Boolean);
+  const say = sayList(names, names.length === 1 ? 'is the project in your notes.' : 'are the projects in your notes.');
+  return say ? { say: `${say} Ask about any of them.`, why: 'list_all_projects' } : null;
+}
+
+/**
  * The model that answers project questions. On a Claude login that is Claude Haiku 5.5: on the made
  * up twin of the bench it got 20 of 20 with the first word in 0.67 s (Sonnet 19 of 20, about 6 s);
  * the same login, so nothing changes about who sees what. Any other smart model answers itself.

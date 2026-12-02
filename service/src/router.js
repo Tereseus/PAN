@@ -31,9 +31,9 @@ import * as layingOut from './intuition/laying-out.js';
 import { cleanName as cleanPanName, mapName as mapPanName, callsOwnName, nameLine as panNameLine } from './pan-name.js';
 // The smart model: the person's own terminal (task 1091), picked in Settings (smart-model-pick.js).
 import { smartModel, smartModelMissing, noSmartModelLine } from './smart-model-pick.js';
-import { projectTurn, projectAnswerModel, projectReply } from './projects.js';
+import { projectTurn, projectAnswerModel, projectReply, projectListTurn } from './projects.js';
 import { recordTiming, step } from './voice-timing.js';
-import { shadowWant, wantTurnStarted, wantMode } from './want-shadow.js';
+import { shadowWant, wantTurnStarted, wantMode, wantActsOn, benchWant, wantReader } from './want-shadow.js';
 import { noteAnswer } from './turn-parts.js';
 import { noteMealMention } from './intuition/nourishment.js';
 import { noteSignalsInUtterance } from './intuition/signals.js';
@@ -104,7 +104,7 @@ import { reachesBack, findThread, threadBlock } from './talk-threads.js';
 import { safetyTurn, guardReply, readsOutsideText, actionGate, isOwnerTurn } from './safety-gate.js';
 // Text from someone else, marked in the prompt (outside-text.js, the owner Nov 29).
 import { wrapOutside, outsideId, stableId, hasOutside, hasOutsideBesides, hitPreview, turnTrust } from './outside-text.js';
-import { timerTurn } from './timer-ask.js';
+import { timerTurn, stopAsk } from './timer-ask.js';
 import { mediaTurn } from './media-ask.js';
 import { stakesOf, stakesPrompt } from './stakes.js';
 // The model's reply on a held turn: no made-up save (honestReply), no yes to what an email or page
@@ -3592,18 +3592,53 @@ export function personalityFor(context = {}) {
   return '';
 }
 
+// Board 1192: the turn as the want model reads it (want-shadow.js), the student style prompt.
+function wantPromptFor(text, context = {}) {
+  const situation = situationOnEveryTurn() ? (_warmSituation?.line || _stickySituation?.line || '') : '';
+  return [situation, voiceHistoryBlock(context.conversation_history).trim(), nowLine(), `Mic heard: "${clipToTokens(String(text || ''), HEARD_TOKENS)}"`].filter(Boolean).join('\n\n');
+}
+
+// The regex gate that would take this line today, in their order (projects left out: it is async).
+// Logged beside the want model's label in bench mode: what the label overrode.
+function regexGateFor(text, context = {}) {
+  try {
+    if (asksToMute(text)) return 'mute';
+    if (navigationTurn(text, context)) return 'navigate';
+    if (context.canCamera && asksForCamera(text)) return 'camera';
+    const safe = safetyTurn(text, context);
+    if (safe) return safe.safety?.level === 3 ? 'safety3' : 'safety';
+    if (timerTurn(text, context)) return 'timer';
+    if (mediaTurn(text, context)) return 'media';
+  } catch {}
+  return 'none';
+}
+
+// Bench mode: a sure label whose turn builder found nothing to act on gets a short question, never a
+// pretend yes.
+const WANT_ASKS = { navigate: 'Where to?', timer: 'For how long?', alarm: 'What time?', reminder: 'What should I remind you of, and when?',
+  music: 'What should I play?', volume: 'Up or down?', text: 'Who to, and what should it say?' };
+// Wants the phone has no hub action for yet. Its done-event actions (PanForegroundService
+// dispatchActions) are play_music, navigate, media, set_timer, set_alarm and compose_message; open_app
+// and scroll exist only on the phone's own local paths, which a hub turn cannot reach.
+const WANT_CANT = new Set(['call', 'flashlight', 'settings', 'open_app', 'scroll']);
+// "Play some jazz": mediaTurn only knows the music keys (pause, next, louder), so a sure "music" label
+// with a thing to play uses the phone's play_music action.
+function playAsk(text) {
+  const last = String(text || '').split(/(?<=[.!?])\s+/).map((s) => s.trim()).filter(Boolean).pop() || '';
+  const m = last.replace(/[.!?]+$/, '').match(/\bplay\s+(?!(?:it|that|this|them|again)\b)(.{2,60})$/i);
+  const q = m ? m[1].replace(/\s*,?\s*(?:please|now|for me)$/i, '').trim() : '';
+  return q || null;
+}
+
 export async function* routeStream(text, context = {}) {
   // Each step of the turn, in order (voice-timing.js step; api.js writes the row at the end).
   const mark = (name) => step(context.turn_id, name);
   // Board 1192: Syrinx r35 says what he wanted, in shadow, once he has gone quiet (want-shadow.js).
   // Nothing waits on it and it changes no reply; a new turn stops a shadow read in flight.
   wantTurnStarted();
+  // In bench mode (voice_want 'bench') his own turns stay in the shadow; bench turns decide below.
   try {
-    if (!context.clean && wantMode() === 'shadow') {
-      const situation = situationOnEveryTurn() ? (_warmSituation?.line || _stickySituation?.line || '') : '';
-      shadowWant({ turn: context.turn_id, device: context.device_id, text,
-        prompt: [situation, voiceHistoryBlock(context.conversation_history).trim(), nowLine(), `Mic heard: "${clipToTokens(String(text || ''), HEARD_TOKENS)}"`].filter(Boolean).join('\n\n') });
-    }
+    if (!context.clean && wantMode() !== 'off') shadowWant({ turn: context.turn_id, device: context.device_id, text, prompt: wantPromptFor(text, context) });
   } catch {}
   // Batch 4 (#986): every `done` emit gets a prosody plan derived from
   // `result.importance`. Wrap once, use everywhere — keeps the diff small
@@ -3711,9 +3746,35 @@ export async function* routeStream(text, context = {}) {
     }
   }
 
+  // Bench mode (board 1192, want-shadow.js): a bench turn asks the want model now, and waits for it
+  // (bench turns arrive cold). When it is sure, its label picks the path below and the regex gates do
+  // not decide: mute, navigate, look, text, timer/alarm/reminder, music/volume, projects, search, and
+  // answer/none (no action gate). Not sure, no label, an error or the deadline: every gate as today.
+  // Never behind the label: the safety gate's level 3 refusals and voice rules, interpreting, and
+  // someone else's voice getting no action. His own turns never come here (wantActsOn).
+  let wantPick = null;
+  if (wantActsOn(context.device_id)) {
+    let deadlineMs = 30_000;
+    try { deadlineMs = Number(String(get("SELECT value FROM settings WHERE key = 'voice_want_deadline_ms'")?.value ?? '').replace(/"/g, '')) || 30_000; } catch {}
+    wantPick = await benchWant({ turn: context.turn_id, device: context.device_id, prompt: wantPromptFor(text, context),
+      gate: regexGateFor(text, context), deadlineMs, signal: context.signal || null });
+  }
+  const wantSure = !!wantPick?.sure;
+  const wantIs = (...labels) => wantSure && labels.includes(wantPick.want);
+  // What a sure label's path says when there is nothing to do it with, said by code.
+  const wantSay = function* (response, path, extra = {}) {
+    console.log(`[routeStream] want ${wantPick.want}: ${response}`);
+    try { recordTiming({ turn: context.turn_id, device: context.device_id, stage: 'path', path }); } catch {}
+    const r = { intent: 'query', addressed: 1, importance: 0.4, response, want: wantPick.want, ...extra };
+    insertRouterEvent(text, r.intent, r.response, context);
+    yield { type: 'chunk', text: response };
+    yield { type: 'done', result: withProsody(r) };
+  };
+  const notPhone = !String(context.source || '').startsWith('phone') || context.source === 'dashboard';
+
   // Told to mute (mute-ask.js): the device does it, and nothing is said. A device too old to know
   // the flag stays silent for the turn, which is still better than "Got it" with nothing muted.
-  if (asksToMute(text)) {
+  if (wantSure ? wantIs('mute') : asksToMute(text)) {
     console.log(`[routeStream] told to mute: ${JSON.stringify(String(text).slice(0, 60))}`);
     yield { type: 'done', result: withProsody({ intent: 'system', mute: true, response: '', addressed: 0.95, importance: 0.3 }) };
     return;
@@ -3814,8 +3875,18 @@ export async function* routeStream(text, context = {}) {
   }
   // "Take me to <place>": the app opens Google Maps navigation (navigate-ask.js, task 1106). No
   // model: the place is read off the line. Not while interpreting (his line is for the other person).
-  if (!interpreting && context.voice_his !== false) {
+  // Bench mode: a sure want the phone has no action for yet (call, flashlight, settings, open_app,
+  // scroll) is said plainly, never pretended. Only his own voice, never while interpreting.
+  if (wantSure && WANT_CANT.has(wantPick.want) && !interpreting && context.voice_his !== false && context.wearer !== false) {
+    yield* wantSay("I can't do that from here yet.", 'want_cant');
+    return;
+  }
+  if (!interpreting && context.voice_his !== false && (!wantSure || wantIs('navigate'))) {
     const nav = navigationTurn(text, context);
+    if (!nav && wantIs('navigate')) {
+      yield* wantSay(notPhone ? 'I can only start navigation on your phone.' : WANT_ASKS.navigate, 'want_ask');
+      return;
+    }
     if (nav) {
       console.log(`[routeStream] navigate: ${JSON.stringify(nav.query || '')}${nav.reason ? ` (${nav.reason})` : ''}`);
       // Which path answered: code, no model (turn-parts.js CODE_PATHS).
@@ -3896,7 +3967,13 @@ export async function* routeStream(text, context = {}) {
     }
   }
 
-  if (context.canCamera && !interpreting && asksForCamera(text)) {
+  // Bench mode: a sure "look" takes the photo, or says the camera is off; any other sure label
+  // never does ("why don't you look at the news" with "search" is a lookup, not a photo).
+  if (wantIs('look') && !interpreting && !context.canCamera) {
+    yield* wantSay("I can't see it, my camera's off.", 'want_no_camera');
+    return;
+  }
+  if (context.canCamera && !interpreting && (wantSure ? wantIs('look') : asksForCamera(text))) {
     console.log(`[routeStream] asks for the camera: ${JSON.stringify(String(text).slice(0, 60))}`);
     yield { type: 'done', result: withProsody({ intent: 'query', addressed: 0.95, camera: true, response: '', importance: 0.5 }) };
     return;
@@ -3906,7 +3983,8 @@ export async function* routeStream(text, context = {}) {
   // Ambient pre-filter — emit dedicated 'ambient' chunk (not [AMBIENT] literal)
   // so phone client can silently drop without TTS, no embed/LLM round-trip needed.
   const isVoice = context.source === 'voice' || context.source === 'mic' || context.source === 'phone';
-  if (isVoice && !interpreting && quickAmbientCheck(text)) {
+  // A sure label came with "to": "pan" from the want model: not dropped as room talk by the phrase list.
+  if (isVoice && !interpreting && !wantSure && quickAmbientCheck(text)) {
     yield { type: 'chunk', text: '' };
     yield { type: 'done', result: withProsody({ intent: 'ambient', response: '', importance: 0.1, reason: 'not_addressed' }) };
     return;
@@ -3947,7 +4025,17 @@ export async function* routeStream(text, context = {}) {
   // is read back and opened on his phone for him to send. No model is asked, so none can say yes.
   // After the dictation hold, so what he tells Claude never sets anything off.
   if (!interpreting && !claudeQuiet) {
-    const safe = safetyTurn(text, context);
+    let safe = safetyTurn(text, context);
+    // Bench mode: the message read back (level 2, his own voice) is the "text" label's path. Another
+    // sure label skips it; level 3, text it read and someone else's voice are never behind the label.
+    if (safe && wantSure && !wantIs('text') && safe.reason === 'safety_level2') {
+      console.log(`[routeStream] want ${wantPick.want}: the message read back is not this one's path`);
+      safe = null;
+    }
+    if (!safe && wantIs('text') && context.voice_his !== false && context.wearer !== false) {
+      yield* wantSay(notPhone ? "I can't send messages from here. On your phone I'll open it for you to send." : WANT_ASKS.text, 'want_ask');
+      return;
+    }
     if (safe) {
       console.log(`[routeStream] safety level ${safe.safety?.level} ${safe.safety?.kind}: ${safe.safety?.decision}`);
       try { recordTiming({ turn: context.turn_id, device: context.device_id, stage: 'path', path: 'safety' }); } catch {}
@@ -4002,8 +4090,15 @@ export async function* routeStream(text, context = {}) {
   }
   // A timer, an alarm or a timed reminder (timer-ask.js, the owner Nov 28): set on his phone by an
   // action, said by code. "Set a timer for ten minutes" got "Ten minutes it is." and no timer.
-  if (!interpreting && !claudeQuiet && context.wearer !== false && context.voice_his !== false) {
-    const timer = timerTurn(text, { ...context, ringingNow: ringing.ringingFor(1).length > 0 });
+  if (!interpreting && !claudeQuiet && context.wearer !== false && context.voice_his !== false && (!wantSure || wantIs('timer', 'alarm', 'reminder'))) {
+    const ringingNow = ringing.ringingFor(1).length > 0;
+    const timer = timerTurn(text, { ...context, ringingNow });
+    // Bench mode: a sure timer, alarm or reminder with no length or time in it asks for one. "Stop
+    // it" while one rings goes on to the ringing path below.
+    if (!timer && wantSure && !(ringingNow && stopAsk(text))) {
+      yield* wantSay(notPhone ? 'I can only set that on your phone.' : WANT_ASKS[wantPick.want], 'want_ask');
+      return;
+    }
     if (timer) {
       console.log(`[routeStream] timer or alarm: ${timer.response}`);
       try { recordTiming({ turn: context.turn_id, device: context.device_id, stage: 'path', path: 'timer' }); } catch {}
@@ -4015,8 +4110,19 @@ export async function* routeStream(text, context = {}) {
   }
   // The music: down, up, pause, play, next, back (media-ask.js, board 1169). "Turn the music down a
   // bit" got "Done. Muted." from the voice model, and a music action the phone would have searched.
-  if (!interpreting && !claudeQuiet && context.wearer !== false && context.voice_his !== false) {
-    const media = mediaTurn(text, context);
+  if (!interpreting && !claudeQuiet && context.wearer !== false && context.voice_his !== false && (!wantSure || wantIs('music', 'volume'))) {
+    let media = mediaTurn(text, wantSure ? { ...context, media_playing: true } : context);
+    // Bench mode: a sure "music" with a thing to play is the phone's play_music action; with nothing
+    // the builders can read, a short question.
+    const play = !media && wantIs('music') && !notPhone ? playAsk(text) : null;
+    if (play) {
+      media = { intent: 'music', addressed: 1, importance: 0.3, query: play, response: `Playing ${play}.`, reason: 'want_play',
+        actions: [{ target: 'device', device_type: 'phone', type: 'play_music', args: { query: play } }] };
+    }
+    if (!media && wantSure) {
+      yield* wantSay(notPhone ? 'I can only do that on your phone.' : WANT_ASKS[wantPick.want], 'want_ask');
+      return;
+    }
     if (media) {
       console.log(`[routeStream] music control: ${media.query || media.reason} -> ${media.response}`);
       try { recordTiming({ turn: context.turn_id, device: context.device_id, stage: 'path', path: 'media' }); } catch {}
@@ -4586,13 +4692,14 @@ answer an earlier question, and do not narrate what the context blocks mention.`
   const asksAboutHisThing = shelf.named.length > 0 && /\?\s*$/.test(String(text).trim());
   // Being taught (reader.js asksToBeTaught, lessonGoesOn; board 1124): the ask, and the short lines that carry the lesson on.
   const teaching = asksToBeTaught(text) || lessonGoesOn(text, context.conversation_history);
-  const worldQ = !!studentModel && !standing && !wordSearch && !(context.canCamera && looksVisual(text))
+  // Bench mode: a sure "search" label is a world question whatever its words (a lookup, never a photo).
+  const worldQ = !!studentModel && !standing && !wordSearch && (wantIs('search') || !(context.canCamera && looksVisual(text)))
     && !/Relevant memories:|His own notes from/.test(String(memoryContext || ''))
-    && worldQuestionsOn(context.device_id) && (asksTheWorld(text) || asksForSomething(text) || followsWorld || asksAboutHisThing || teaching);
+    && worldQuestionsOn(context.device_id) && (wantIs('search') || asksTheWorld(text) || asksForSomething(text) || followsWorld || asksAboutHisThing || teaching);
   // A request to come up with something (a question for him, a joke): the same road to the bigger
   // model, its own rule there. The 2B voice model answered such a request with two words of
   // agreement, twice running (Nov 17).
-  const askedFor = worldQ && !teaching && !asksTheWorld(text) && !followsWorld && !asksAboutHisThing;
+  const askedFor = worldQ && !teaching && !wantIs('search') && !asksTheWorld(text) && !followsWorld && !asksAboutHisThing;
   const worldRule = (gate) => 'He asked something that needs real knowledge or judgment. Answer it correctly and plainly, the way a smart friend would out loud, in one to three short spoken sentences, talking to him as "you". Give the real figure, step or reason when there is one. If you are not sure, say so in a few words and give what you do know; never make up a term, a number or a product. When he asks which brand, make or option is best or what to buy, name the two or three best known ones and what each is known for, and say what the choice depends on: that is what you know, not something made up. Never tell him to look it up, read the reviews or check for himself. When the right answer depends on something about him you do not know (which car, what size, his budget, where exactly), give the one thing that is true either way in a sentence and ask him the one question that matters most, as a friend would ("What car is it, and do you know the tyre size?"). When he asks what you think will happen, give your real view and the reason for it from what the conversation says, never a bare yes or no. Stay on his question: nothing about his work, his projects or the background line unless he asked.'
       + (teaching ? ' He wants to be taught one step at a time: give only the next step with the words he needs, then check he is with you in a few words; when he says he did it, the next step.' : '')
       + (gate ? ' If he was not talking to you (the TV, someone else in the room), reply {"intent":"ambient","addressed":0.1,"response":"[AMBIENT]"}.' : '');
@@ -4673,7 +4780,7 @@ answer an earlier question, and do not narrate what the context blocks mention.`
       : Promise.resolve(null);
     return lookedUp;
   };
-  if (worldQ && (talking || callsPanInLine(text)) && !claudeQuiet) startLookup();
+  if (worldQ && (talking || callsPanInLine(text) || wantIs('search')) && !claudeQuiet) startLookup();
   async function* worldAsk(gate) {
     if (!worldHub) { yield* askAIStreamWithFallback(worldPrompt(gate), cloudOpts()); return; }
     // A plain world question with nothing of his in it: the fast cloud model, with only the date,
@@ -4775,8 +4882,16 @@ answer an earlier question, and do not narrate what the context blocks mention.`
   const streamOpts = { callerClass: 'voice', caller: 'router', maxTokens: 300, _skipAnonymize: true, source: context.source, device_id: context.device_id, signal: context.signal || null, onModel: (m) => noteAnswer(context.turn_id, m), readerOpts: { minPan: forcePan ? 0 : talking ? MIN_PAN_IN_TALK : undefined, copy: ASKS_BACK.test(String(text)), probe: readerProbe, ...(claudeQuiet ? { needPan: CLAUDE_QUIET_MIN_PAN } : {}), ...(/-bench$/.test(String(context.device_id || '')) ? { whoMs: 30_000 } : {}) } };
   // A bench turn arrives cold (nothing read ahead): give the reader the time it needs, so the bench
   // measures the reader's own decision and not the backup's (2026-11-12, see voice-reader.js whoMs).
-  const studentOpts = { ...streamOpts, chain: studentChain(studentModel, studentBackup), watchFirstToken: !!studentBackup,
-    firstTokenMs: /-bench$/.test(String(context.device_id || '')) ? 30_000 : 1500 };
+  // Bench mode (board 1192): the label and the reply are one model, so a bench turn whose want model
+  // answered has its reply written by that model too, on its own server (voice-reader.js base), handed
+  // its label. An action label that reached the reply (not sure, or no builder took it) is handed as
+  // "answer", so the reply cannot say it did a thing no code did. The live reader on :7786 stays his.
+  const wantReply = wantPick && !wantPick.error && studentModel ? wantReader() : null;
+  const studentOpts = wantReply
+    ? { ...streamOpts, chain: [wantReply.model], watchFirstToken: false, firstTokenMs: 30_000,
+      readerOpts: { ...streamOpts.readerOpts, base: wantReply.base, want: wantPick.want === 'none' && wantSure ? 'none' : 'answer' } }
+    : { ...streamOpts, chain: studentChain(studentModel, studentBackup), watchFirstToken: !!studentBackup,
+      firstTokenMs: /-bench$/.test(String(context.device_id || '')) ? 30_000 : 1500 };
   // Interpreting goes to the hub's own translator (translate-local.js) first, unless the line comes
   // out in an INTERPRET_CLOUD_FIRST language or nobody can tell its language (outLang null). Those
   // go to the cloud models while one starts within INTERPRET_FIRST_TOKEN_MS, else to the hub's
@@ -4947,9 +5062,12 @@ answer an earlier question, and do not narrate what the context blocks mention.`
         return;
       }
     }
-    if (!standing && !context.clean) {
-      const proj = await projectFind;
+    // Bench mode: a sure label other than "projects" skips this gate; a sure "projects" with nothing
+    // the project code could read says the list.
+    if (!standing && !context.clean && (!wantSure || wantIs('projects'))) {
+      let proj = await projectFind;
       mark('projects_check');
+      if (!proj && wantIs('projects')) proj = projectListTurn();
       if (proj?.say) {
         console.log(`[routeStream] project list (${proj.why}) from the notes, no model`);
         notePath('project_list');
@@ -5025,8 +5143,8 @@ answer an earlier question, and do not narrate what the context blocks mention.`
     }
     // In the talk, or he said ΠAN's name: the line is for ΠAN, so the voice model's first words are
     // not waited for. A named question waited about 1.1 s for them, only to be handed over (Nov 28).
-    if (worldQ && (talking || callsPanInLine(text)) && !claudeQuiet) {
-      console.log(`[routeStream] a question about the world, ${talking ? 'in the talk' : 'named'} - ${worldHub || 'the bigger model'} answers, not ${studentModel}`);
+    if (worldQ && (talking || callsPanInLine(text) || wantIs('search')) && !claudeQuiet) {
+      console.log(`[routeStream] a question about the world, ${wantIs('search') ? 'the want model says search' : talking ? 'in the talk' : 'named'} - ${worldHub || 'the bigger model'} answers, not ${studentModel}`);
       notePath('world');
       yield* worldAsk(true);
       return;
@@ -5110,7 +5228,8 @@ answer an earlier question, and do not narrate what the context blocks mention.`
           if (head) yield head;
           return;
         }
-        if (looksVisual(text)) {
+        // Bench mode: a sure label other than "look" never ends in a photo; it is asked again below.
+        if (looksVisual(text) && (!wantSure || wantIs('look'))) {
           if (context.canCamera) { notePath('camera'); cameraAsk = true; return; }
           // Nothing to look with, so that is the answer. Asked twice and then sent to the full
           // prompt, this was 15-17 s of silence (conversation test, 2026-11-05).
