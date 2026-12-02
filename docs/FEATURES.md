@@ -4380,6 +4380,27 @@ the path says otherwise.
   from `now.where` and the last chat message's source (`action.js:30-60`; see "Where he is").
 - **API:** `GET /api/v1/interjections?user=&limit=`, `POST /api/v1/interjections/:id/feedback`
   (`server.js:2185,2198`). Feedback feeds the dismissal block in the voice prompt.
+- **Word checks removed (Dec 2, board 434):** `conv:confused` (any "?" in the stored event JSON)
+  and `conv:stuck` (English words like "stuck", "not working") counted his Claude prompts too and
+  sent "Want me to throw this at Scout?" to the Π thread several times a day. Word lists cannot
+  decide behaviour; both are gone. Complaints about ΠAN are found by meaning (`his-reports.js`).
+- **What ΠAN would do, on the phone (board 441, Dec 2):** `GET /api/v1/intuition/current` adds
+  `thinking` (the last deliberation: verdict act or suppress, its thought, the top 5 candidates
+  with score and reason; `getDeliberation()` in `intuition/index.js`), `said_lately` (the last 5
+  interjections with id, time in ms, what was said, why, status) and `could_add` (below)
+  (`routes/intuition.js mindNow`). The app's Hub screen, Intuition tab (0.5.88) shows them as
+  "What ΠAN would do", "What ΠAN could add" and "What it said lately"; each thing it said has
+  Good and Not now buttons (`POST /api/v1/interjections/:id/feedback` accept or dismiss, which
+  moves a need's weight).
+- **What ΠAN could add from a past talk (board 434, Dec 2; `past-topics.js`):** when a talk
+  topic ends (`talk-topics.js` starts a new one), his first 3 lines on it and its meaning (the
+  mean of the line embeddings the topic mark already made) are kept in
+  `<data>/past-topics.json`, last 400. When he starts a new topic, its meaning is compared with
+  the kept ones; one at least 6 hours old with cosine 0.62 or more is a find ("last time, Nov 28:
+  ..."), in any language. Only his own lines count (`his` from `afterTurn`: not other voices,
+  not lines to Claude). Shown on the Hub screen only, never said; every compare logs
+  `[past-topics] closest past topic <id> at <score>` so the bar can be set from real use.
+  Test: `__tests__/past-topics.test.js`.
 
 ### Hub discovery on the LAN (`discovery.js`; 2026-08-10)
 

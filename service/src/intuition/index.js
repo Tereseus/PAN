@@ -45,6 +45,7 @@ let _unchangedStreak = 0;         // # consecutive ticks with no change
 // rather than time. We re-evaluate every tick (event-driven, per CLAUDE.md
 // design rules), but only WRITE a thought when the verdict or top candidate
 // flips. No 5-minute cooldown.
+let _lastDeliberation = null;     // the last tick's verdict, for the app (board 441)
 let _lastInterjectionKey = null;  // string like "act:nourishment" / "suppress:none"
 // Lazy import — terminal server may not be initialized when intuition.js is first loaded.
 // We call it at runtime (after first snapshot) so the WS server is always ready by then.
@@ -1220,47 +1221,11 @@ function deliberate(snap) {
       // Detect confusion, stuck-ness, tangents, and idle gaps from the
       // event stream + intuition snapshot history.
       try {
-        // conv:confused — ≥3 clarifying ?-ending prompts in 5 min
-        //
-        // `+event_type` (here and in conv:stuck) keeps SQLite off idx_events_type.
-        // The DB has no sqlite_stat1, so the planner picked the type index and
-        // read every UserPromptSubmit row ever stored (41k on the hub) instead
-        // of the last few minutes via idx_events_created: 800ms + 750ms, a
-        // 1.5s event-loop block on every classify. With the `+`: 1ms each.
-        const confusedCount = get(
-          `SELECT COUNT(*) AS n FROM events
-           WHERE +event_type IN ('RouterCommand','UserPromptSubmit')
-             AND created_at > datetime('now','localtime','-5 minutes')
-             AND data LIKE '%?%'`
-        )?.n || 0;
-        if (confusedCount >= 3) {
-          _pushIfNotIgnored({
-            id: 'conv:confused',
-            kind: 'conv',
-            score: 0.75,
-            reason: `${confusedCount} clarifying questions in 5m`,
-          });
-        }
-
-        // conv:stuck — ≥2 stuck-phrase prompts in 10 min
-        const stuckRows = all(
-          `SELECT data FROM events
-           WHERE +event_type IN ('RouterCommand','UserPromptSubmit')
-             AND created_at > datetime('now','localtime','-10 minutes')`
-        );
-        const STUCK_RE = /stuck|don'?t know|not working|why isn'?t|why does(?:n'?t)?|broken|doesn'?t work|won'?t work/i;
-        let stuckCount = 0;
-        for (const r of stuckRows) {
-          if (r?.data && STUCK_RE.test(r.data)) stuckCount++;
-        }
-        if (stuckCount >= 2) {
-          _pushIfNotIgnored({
-            id: 'conv:stuck',
-            kind: 'conv',
-            score: 0.80,
-            reason: `${stuckCount} stuck-phrase prompts in 10m`,
-          });
-        }
+        // conv:confused and conv:stuck were removed Dec 2 (board 434): they counted any "?" in the
+        // stored JSON and English words like "stuck" or "not working" in every prompt, his Claude
+        // prompts included, and offered "throw this at Scout?" in the Π thread several times a day.
+        // Word lists cannot decide behaviour (any language, any slang). His complaints about ΠAN
+        // are found by meaning in his-reports.js.
 
         // conv:tangent — focus changed in last 5 min
         // as_of is epoch ms; compared with a datetime() string it was never greater, so
@@ -1337,6 +1302,12 @@ function deliberate(snap) {
         thought = 'Nothing pressing — no candidate cleared the bar.';
         importance = 0.2;
       }
+
+      _lastDeliberation = {
+        at: Date.now(), verdict, thought, threshold, in_flow: !!inFlow, since_last_min: sinceMin,
+        top: top ? { id: top.id, kind: top.kind, score: top.score, reason: top.reason } : null,
+        candidates: candidates.slice(0, 5).map((c) => ({ id: c.id, kind: c.kind, score: c.score, reason: c.reason })),
+      };
 
       // Dedupe by (verdict, top-candidate) identity — write only when it changes.
       if (key !== _lastInterjectionKey) {
@@ -1488,6 +1459,9 @@ export function stopIntuition() {
   if (_tickTimer) { clearInterval(_tickTimer); _tickTimer = null; }
   console.log('[Intuition] daemon stopped');
 }
+
+/** What the last deliberation decided: { at, verdict, thought, top, candidates, ... } or null. */
+export function getDeliberation() { return _lastDeliberation; }
 
 export function getIntuitionStatus() {
   return {

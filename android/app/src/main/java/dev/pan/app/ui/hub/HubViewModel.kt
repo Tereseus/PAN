@@ -24,7 +24,12 @@ data class HubService(val category: String, val name: String, val status: String
 data class ReadLine(val label: String, val value: String, val why: String = "")
 
 /** `GET /api/v1/intuition/current`, as lines to show. at: when the hub last read it (ms). */
-data class IntuitionView(val at: Long, val trigger: String, val confidence: Int?, val now: List<ReadLine>, val from: List<ReadLine>, val next: List<String>, val note: String)
+data class IntuitionView(val at: Long, val trigger: String, val confidence: Int?, val now: List<ReadLine>, val from: List<ReadLine>, val next: List<String>, val note: String, val mind: MindView? = null)
+
+/** What ΠAN would do now, what it could add from a past talk, and what it said lately (board 434/441). */
+data class MindView(val verdict: String, val thought: String, val at: Long, val candidates: List<ReadLine>, val couldAdd: List<CouldAdd>, val said: List<SaidLine>)
+data class CouldAdd(val at: Long, val line: String, val pastFirst: String, val pastAt: Long, val score: Double)
+data class SaidLine(val id: Int, val at: Long, val said: String, val why: String, val status: String)
 
 /** A model the hub uses for every device: its settings key, what it is now, what it can be. */
 data class ModelPick(val key: String, val value: String, val choices: List<String>)
@@ -102,7 +107,7 @@ class HubViewModel @Inject constructor(
             else -> ""
         }
         if (s != null && s.first == 200) _services.value = services(s.second.optJSONArray("services"))
-        if (i != null && i.first == 200) i.second.optJSONObject("snapshot")?.let { _intuition.value = intuition(it) }
+        if (i != null && i.first == 200) i.second.optJSONObject("snapshot")?.let { _intuition.value = intuition(it).copy(mind = mind(i.second)) }
         loadPicks()
     }
 
@@ -225,6 +230,29 @@ class HubViewModel @Inject constructor(
         if (v is JSONArray) return (0 until v.length()).map { v.optString(it) }.filter { it.isNotBlank() }.joinToString(", ")
         val s = v.toString().trim()
         return if (s.isEmpty() || s.equals("none", true) || s.equals("null", true) || s.equals("none active", true) || s.equals("none detected", true)) "" else s
+    }
+
+    /** His answer to something ΠAN said: "accept" (good) or "dismiss" (not now). Teaches its weights. */
+    fun feedback(id: Int, kind: String) {
+        viewModelScope.launch {
+            serverClient.hubJson("POST", "/api/v1/interjections/$id/feedback", JSONObject().put("feedback", kind))
+            load()
+        }
+    }
+
+    private fun mind(o: JSONObject): MindView? {
+        val t = o.optJSONObject("thinking")
+        fun objs(key: String) = o.optJSONArray(key)?.let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it) } }.orEmpty()
+        val cands = t?.optJSONArray("candidates")?.let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it) } }.orEmpty().map {
+            ReadLine(it.optString("id").substringBefore(':'), it.optString("reason").ifBlank { it.optString("id") }, "score ${"%.2f".format(it.optDouble("score", 0.0))}")
+        }
+        val could = objs("could_add").map {
+            val p = it.optJSONObject("past")
+            CouldAdd(it.optLong("at"), it.optString("line"), p?.optString("first").orEmpty(), p?.optLong("at") ?: 0L, p?.optDouble("score", 0.0) ?: 0.0)
+        }
+        val said = objs("said_lately").map { SaidLine(it.optInt("id"), it.optLong("at"), it.optString("said"), it.optString("why"), it.optString("status")) }
+        if (t == null && could.isEmpty() && said.isEmpty()) return null
+        return MindView(t?.optString("verdict").orEmpty(), t?.optString("thought").orEmpty(), t?.optLong("at") ?: 0L, cands, could, said)
     }
 
     private fun intuition(snap: JSONObject): IntuitionView {

@@ -13,6 +13,7 @@
 // topic, or the whole talk when he says "everything".
 import { embedQuery, cosineSimilarity } from './memory/embeddings.js';
 import { recordTiming } from './voice-timing.js';
+import { keepTopic, relatedPast, noteCouldAdd } from './past-topics.js';
 
 export const TOPIC_GAP_MS = 10 * 60_000;
 export const SAME_TOPIC = 0.42;
@@ -63,7 +64,7 @@ export function currentTopic(deviceId) {
 /**
  * Marks one turn. Returns { id, label, new } and never throws. embedFn is for tests.
  */
-export async function markTopic(deviceId, text, { turnId = null, at = Date.now(), embedFn = embedQuery } = {}) {
+export async function markTopic(deviceId, text, { turnId = null, at = Date.now(), embedFn = embedQuery, his = true } = {}) {
   const k = key(deviceId);
   try {
     const words = String(text || '').trim();
@@ -82,13 +83,21 @@ export async function markTopic(deviceId, text, { turnId = null, at = Date.now()
       // A topic started by a follow up word ("why?") gets the first real line's name.
       if (s.label === 'talk' && topicLabel(words) !== 'talk') s.label = topicLabel(words);
     } else {
-      s = { id: `t${at.toString(36)}`, label: topicLabel(words), centroid: vec ? Float32Array.from(vec) : null, n: 1, isNew: true };
+      s = { id: `t${at.toString(36)}`, label: topicLabel(words), centroid: vec ? Float32Array.from(vec) : null, n: 1, isNew: true, start: at, lines: [] };
+      // The topic that ended is kept (past-topics.js), to be found again on another day.
+      if (prev) keepTopic({ ...prev, end: prev.lastAt });
     }
+    if (his && s.lines && s.lines.length < 3) s.lines.push(words.slice(0, 200));
     s.lastVec = vec || s.lastVec;
     s.lastAt = at;
     state.set(k, s);
     if (state.size > 50) state.delete(state.keys().next().value);
     const isNew = s.isNew === true; delete s.isNew;
+    // His first lines on a new topic: what ΠAN could add from a past talk on it (shown only, 434).
+    if (his && s.centroid && s.n <= 3 && !s.found) {
+      const past = relatedPast(s.centroid, { now: at, exceptId: s.id });
+      if (past) { s.found = true; noteCouldAdd({ line: words, topicId: s.id, past, at }); }
+    }
     if (turnId) { try { recordTiming({ turn: turnId, device: deviceId, stage: 'topic', topic: s.id, label: s.label, new: isNew || undefined }); } catch {} }
     return { id: s.id, label: s.label, new: isNew };
   } catch (e) {

@@ -357,7 +357,7 @@ export async function afterTurn({ text, result = {}, deviceId = null, sincePanMs
     rememberTurn(deviceId, turn);
     // The turn's topic (talk-topics.js), in the background: until it is known the turn carries the
     // topic it most likely continues.
-    if (String(text || '').trim()) markTopic(deviceId, text, { turnId, at: now }).then((t) => { if (t) turn.topic = { id: t.id, label: t.label }; }).catch(() => {});
+    if (String(text || '').trim()) markTopic(deviceId, text, { turnId, at: now, his: !NOT_HIS.has(result?.reason) && !result?.to_claude }).then((t) => { if (t) turn.topic = { id: t.id, label: t.label }; }).catch(() => {});
     if (result?.saved) return null;   // his own note or report: already kept
     // Only a line that could be one is embedded: ΠAN spoke in the last 2 minutes and a rule did
     // not take the line from him.

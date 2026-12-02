@@ -98,7 +98,7 @@ fun HubScreen(onBack: () -> Unit, viewModel: HubViewModel = hiltViewModel()) {
                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp))
             when (tab) {
                 0 -> ServicesPart(services)
-                1 -> IntuitionPart(intuition)
+                1 -> IntuitionPart(intuition, viewModel::feedback)
                 else -> ModelsPart(picks, noPicks, device, viewModel::setHubModel, viewModel::setPace, machines, timing, viewModel::setAllowed, viewModel::testSpeed)
             }
         }
@@ -175,7 +175,7 @@ private fun ago(at: Long): String {
 }
 
 @Composable
-private fun IntuitionPart(view: IntuitionView?) {
+private fun IntuitionPart(view: IntuitionView?, onFeedback: (Int, String) -> Unit) {
     val v = view ?: return
     LazyColumn(modifier = Modifier.fillMaxSize()) {
         item {
@@ -185,6 +185,7 @@ private fun IntuitionPart(view: IntuitionView?) {
         }
         item { Heading("What ΠAN reads about you now") }
         items(v.now, key = { "n-${it.label}" }) { ReadRow(it) }
+        v.mind?.let { m -> mindItems(m, onFeedback) }
         if (v.next.isNotEmpty()) {
             item { Heading("What it expects next") }
             items(v.next) { Text(it, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)) }
@@ -199,6 +200,50 @@ private fun IntuitionPart(view: IntuitionView?) {
                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp))
         }
         item { Spacer(Modifier.size(24.dp)) }
+    }
+}
+
+private val dayTime = java.text.SimpleDateFormat("MMM d, HH:mm", java.util.Locale.getDefault())
+
+/** What ΠAN would do now, what it could add from a past talk, and what it said lately (board 434/441). */
+private fun androidx.compose.foundation.lazy.LazyListScope.mindItems(m: MindView, onFeedback: (Int, String) -> Unit) {
+    if (m.thought.isNotBlank()) {
+        item { Heading("What ΠAN would do") }
+        item {
+            Text(listOfNotNull(if (m.verdict == "act") "Speak up" else "Stay quiet", m.at.takeIf { it > 0 }?.let { ago(it) }).joinToString(", "),
+                style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 20.dp, vertical = 2.dp))
+            Text(m.thought, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp))
+        }
+        items(m.candidates, key = { "c-${it.label}-${it.value}" }) { ReadRow(it) }
+    }
+    if (m.couldAdd.isNotEmpty()) {
+        item { Heading("What ΠAN could add") }
+        item {
+            Text("From a past talk on the same subject. Shown here only; it does not say it.", style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 20.dp, vertical = 2.dp))
+        }
+        items(m.couldAdd, key = { "a-${it.at}" }) { c ->
+            Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp)) {
+                Text("You said: “${c.line}”", style = MaterialTheme.typography.bodyLarge)
+                Text("Last time, ${dayTime.format(java.util.Date(c.pastAt))}: “${c.pastFirst}” (match ${"%.2f".format(c.score)})",
+                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
+    if (m.said.isNotEmpty()) {
+        item { Heading("What it said lately") }
+        items(m.said, key = { "s-${it.id}" }) { s ->
+            Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp)) {
+                Text(s.said, style = MaterialTheme.typography.bodyLarge)
+                Text(listOfNotNull(s.at.takeIf { it > 0 }?.let { dayTime.format(java.util.Date(it)) }, s.why.ifBlank { null }).joinToString(", "),
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (s.status == "delivered") Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    androidx.compose.material3.TextButton(onClick = { onFeedback(s.id, "accept") }) { Text("Good") }
+                    androidx.compose.material3.TextButton(onClick = { onFeedback(s.id, "dismiss") }) { Text("Not now") }
+                } else Text(when (s.status) { "accept", "thanks" -> "You said: good"; "dismiss" -> "You said: not now"; else -> s.status },
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
     }
 }
 

@@ -18,7 +18,10 @@ import {
   getOrgSnapshotHistory,
   getOrgMemberSnapshots,
   tickOrgIntuition,
+  getDeliberation,
 } from '../intuition.js';
+import { recentInterjections } from '../intuition/action.js';
+import { couldAdd } from '../past-topics.js';
 
 const router = Router();
 
@@ -35,8 +38,20 @@ function resolveOrgId(req) {
 router.get('/current', (req, res) => {
   const snap = getCurrentSnapshot(resolveOrgId(req));
   if (!snap) return res.status(503).json({ ok: false, error: 'no snapshot yet' });
-  res.json({ ok: true, snapshot: snap, as_of: snap.as_of });
+  res.json({ ok: true, snapshot: snap, as_of: snap.as_of, ...mindNow() });
 });
+
+// What ΠAN would do now and what it said lately (board 441), and what it could add from a past
+// talk (434): the app's Hub screen shows them under what it reads about him.
+export function mindNow({ deliberation = getDeliberation(), finds = couldAdd(), said = null } = {}) {
+  let lately = said;
+  if (!lately) { try { lately = recentInterjections({ limit: 5 }); } catch { lately = []; } }
+  return {
+    thinking: deliberation,
+    could_add: finds,
+    said_lately: (lately || []).map((r) => ({ id: r.id, at: Date.parse(String(r.created_at || '').replace(' ', 'T')) || null, candidate: r.candidate_id, said: r.speak || r.body || '', why: r.reason || '', status: r.status })),
+  };
+}
 
 // GET /history?limit=50&org_id=org_personal — recent snapshots for Atlas timeline
 router.get('/history', (req, res) => {
