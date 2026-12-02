@@ -168,7 +168,7 @@ const READER_EXE = ON_WINDOWS
 // question's new text at 141 to 153 tokens a second with 2,200 in the cache, and llama.cpp b12284
 // read the same at 353 to 396 (a cold 500 tokens: 200 against 556); writing the same, 20 a second.
 // Read at each launch, so a new path takes effect when the running server is ended.
-function modelServerExe() {
+export function modelServerExe() {
   try {
     const raw = String(get("SELECT value FROM settings WHERE key = 'model_server_exe'")?.value || '').trim();
     let v = raw;

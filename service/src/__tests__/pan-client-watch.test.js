@@ -36,6 +36,8 @@ test('memory nearly full', () => {
 test('drives nearly full', () => {
   const low = drivesLow([{ name: 'C:', freeGb: 22, totalGb: 476 }, { name: 'D:', freeGb: 12, totalGb: 1000 }, { name: 'E:', freeGb: 30, totalGb: 64 }, { name: 'F:', freeGb: 1, totalGb: 2 }]);
   assert.deepEqual(low.map((d) => d.name), ['C:', 'D:'], 'C: under 10%, D: under 15 GB; E: fine; F: too small to count');
+  assert.equal(drivesLow([{ name: 'F:', freeGb: 360, totalGb: 3726 }]).length, 0, 'a big drive with 360 GB free is not nearly full');
+  assert.equal(drivesLow([{ name: 'F:', freeGb: 45, totalGb: 3726 }]).length, 1, 'under 50 GB on a big drive is');
 });
 
 test('a program growing like a leak', () => {

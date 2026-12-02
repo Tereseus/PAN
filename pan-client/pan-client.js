@@ -153,9 +153,13 @@ function memoryLow(freeMb, totalMb) {
   return freeMb < 1024 || freeMb / totalMb < 0.08;
 }
 
-/** Drives nearly full: under 10% free or under 15 GB free. drives: [{ name, freeGb, totalGb }]. */
+/**
+ * Drives nearly full: under 15 GB free, or under 10% free but never more than 50 GB. A 4 TB drive
+ * with 360 GB free is under 10% and is not nearly full (the G16's F:, Dec 1, a false warning).
+ * drives: [{ name, freeGb, totalGb }].
+ */
 function drivesLow(drives) {
-  return (drives || []).filter((d) => d.totalGb >= 4 && (d.freeGb < 15 || d.freeGb / d.totalGb < 0.10));
+  return (drives || []).filter((d) => d.totalGb >= 4 && d.freeGb < Math.max(15, Math.min(d.totalGb * 0.10, 50)));
 }
 
 /**

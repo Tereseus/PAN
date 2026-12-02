@@ -33,6 +33,7 @@ import { cleanName as cleanPanName, mapName as mapPanName, callsOwnName, nameLin
 import { smartModel, smartModelMissing, noSmartModelLine } from './smart-model-pick.js';
 import { projectTurn, projectAnswerModel, projectReply } from './projects.js';
 import { recordTiming, step } from './voice-timing.js';
+import { shadowWant, wantTurnStarted, wantMode } from './want-shadow.js';
 import { noteAnswer } from './turn-parts.js';
 import { noteMealMention } from './intuition/nourishment.js';
 import { noteSignalsInUtterance } from './intuition/signals.js';
@@ -3594,6 +3595,16 @@ export function personalityFor(context = {}) {
 export async function* routeStream(text, context = {}) {
   // Each step of the turn, in order (voice-timing.js step; api.js writes the row at the end).
   const mark = (name) => step(context.turn_id, name);
+  // Board 1192: Syrinx r35 says what he wanted, in shadow, once he has gone quiet (want-shadow.js).
+  // Nothing waits on it and it changes no reply; a new turn stops a shadow read in flight.
+  wantTurnStarted();
+  try {
+    if (!context.clean && wantMode() === 'shadow') {
+      const situation = situationOnEveryTurn() ? (_warmSituation?.line || _stickySituation?.line || '') : '';
+      shadowWant({ turn: context.turn_id, device: context.device_id, text,
+        prompt: [situation, voiceHistoryBlock(context.conversation_history).trim(), nowLine(), `Mic heard: "${clipToTokens(String(text || ''), HEARD_TOKENS)}"`].filter(Boolean).join('\n\n') });
+    }
+  } catch {}
   // Batch 4 (#986): every `done` emit gets a prosody plan derived from
   // `result.importance`. Wrap once, use everywhere — keeps the diff small
   // and guarantees consumers always see a `prosody` field.
