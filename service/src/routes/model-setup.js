@@ -130,3 +130,52 @@ router.post('/tiers/test', ownerOnly, async (req, res) => {
 router.get('/tiers/test', ownerOnly, (req, res) => res.json({ ok: true, test: tierTest }));
 
 export default router;
+
+// ── The phone's own small model (board 1153, Dec 2) ─────────────────────────────────────────────
+// A tiny model the phone runs for its own actions (light, timer, alarm, music, directions, a message)
+// when the hub cannot be reached. The phone fetches it from here once, while it can. Which one is
+// setting `phone_actions_model` (a folder name under <data>/phone-models); its files are listed with
+// their size and sha256 so the phone can check what it got.
+import { createHash } from 'crypto';
+import { existsSync, readdirSync, statSync, createReadStream } from 'fs';
+import { join } from 'path';
+import { getDataDir } from '../platform.js';
+
+const PHONE_FILES = /^[\w.-]+\.(?:onnx|data|json)$/;
+const shaKept = new Map();   // path + mtime -> sha256
+
+function phoneModelDir() {
+  const row = all("SELECT value FROM settings WHERE key = 'phone_actions_model'")[0];
+  const name = row ? String(row.value).replace(/^"|"$/g, '').trim() : '';
+  if (!/^[\w.-]+$/.test(name)) return null;
+  const dir = join(getDataDir(), 'phone-models', name);
+  return existsSync(dir) ? { name, dir } : null;
+}
+
+function sha256(path) {
+  const st = statSync(path);
+  const k = `${path}:${st.mtimeMs}`;
+  if (shaKept.has(k)) return Promise.resolve(shaKept.get(k));
+  return new Promise((resolve, reject) => {
+    const h = createHash('sha256');
+    createReadStream(path).on('data', (d) => h.update(d)).on('error', reject).on('end', () => { const v = h.digest('hex'); shaKept.set(k, v); resolve(v); });
+  });
+}
+
+router.get('/phone', ownerOnly, async (req, res) => {
+  const m = phoneModelDir();
+  if (!m) return res.json({ ok: true, model: null });
+  const files = [];
+  for (const f of readdirSync(m.dir).filter((x) => PHONE_FILES.test(x)).sort()) {
+    const p = join(m.dir, f);
+    files.push({ name: f, size: statSync(p).size, sha256: await sha256(p) });
+  }
+  res.json({ ok: true, model: m.name, files });
+});
+
+router.get('/phone/:file', ownerOnly, (req, res) => {
+  const m = phoneModelDir();
+  const f = String(req.params.file || '');
+  if (!m || !PHONE_FILES.test(f) || !existsSync(join(m.dir, f))) return res.status(404).json({ error: 'no such file' });
+  res.sendFile(join(m.dir, f));
+});

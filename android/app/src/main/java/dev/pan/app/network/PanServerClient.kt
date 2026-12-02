@@ -274,6 +274,27 @@ class PanServerClient @Inject constructor(
     }
 
     /**
+     * One file from the hub into [dest], streamed (the phone's own small model, board 1153: some
+     * hundreds of MB). Written to a .part file and moved into place only when whole. Blocking IO.
+     */
+    suspend fun hubDownload(path: String, dest: java.io.File): Boolean = withContext(Dispatchers.IO) {
+        val part = java.io.File(dest.parentFile, dest.name + ".part")
+        try {
+            val client = okHttpClient.newBuilder().readTimeout(java.time.Duration.ofSeconds(60)).callTimeout(java.time.Duration.ofMinutes(30)).build()
+            client.newCall(Request.Builder().url("${Constants.PLACEHOLDER_BASE_URL}$path").get().build()).execute().use { r ->
+                if (!r.isSuccessful) return@withContext false
+                part.outputStream().use { out -> r.body?.byteStream()?.copyTo(out, 1 shl 16) ?: return@withContext false }
+            }
+            dest.delete()
+            part.renameTo(dest)
+        } catch (e: Exception) {
+            Log.w(TAG, "Download $path failed: ${e.message}")
+            part.delete()
+            false
+        }
+    }
+
+    /**
      * How a line in another script is said: Latin letters for the whole line and, word by word, the
      * reading and a short meaning. The hub works it out (reading.js); null when it has no reader
      * for the language or cannot be reached.

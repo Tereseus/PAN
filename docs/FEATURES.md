@@ -4000,6 +4000,29 @@ the "Feature index" at the top points to each.
   whole line), and the battery level. "Turn it off" right after the flashlight means the
   flashlight (`lastActionContext`, Mar 22). Time and date shortcuts were taken out Nov 2. Tests:
   `InstantWordsTest`.
+  - **The phone's own small model, for when the hub cannot be reached (app 0.5.89, Dec 2, board
+    1153; `ai/PhoneActionModel.kt`, `ai/PhoneActionRunner.kt`, `ai/BpeTokenizer.kt`).** When a turn
+    gets no answer or the hub cannot be reached at all, the phone asks its own model which phone
+    action the line wants, does it, and says so in a few words ("Timer set.", "Starting
+    directions.", "The message is open for you to send."); a line that is not one still gets the
+    plain "cannot reach" words. Actions: flashlight on or off, battery, the time, a timer (seconds),
+    an alarm (hour, minute), the music (pause, play, next, previous, volume up or down by steps),
+    something to play, directions, a text or email to write (opened for him to send). The model is
+    Qwen3 0.6B (Apache 2.0) fully trained on 5,830 made-up lines in 15 languages and slang (round
+    pa1: written by GLM-5.3 Flash through the capped OpenRouter adapter, $0.09; trained on a Colab
+    L4 at learning rate 1e-4, because at 2e-5 the 4-bit rounding erased what it learned and it
+    answered like the base model), int4 ONNX with the embeddings, 387 MB. Held out, 855 lines in
+    15 languages: the right action 87.4%, a usable call (numbers exact, names and text sharing half
+    their words) 75.9% (English 88.7%, Japanese 75.9%, German 77.6%, Greek 57.4%, Hindi 51.7%);
+    some "misses" are writer slips (an ask labelled not one). Test Pixel 6 Pro: first line 4.6 s
+    (load), then 0.3 to 1.2 s; English, Greek, Japanese and a not-an-action line all right. It is
+    fetched from the hub on Wi-Fi at most every 6 hours (`GET /api/v1/setup/models/phone` lists
+    the files with sha256, `GET /api/v1/setup/models/phone/:file` serves them, owner only; folder
+    `<data>/phone-models/<setting phone_actions_model>`), loaded only when a turn needs it and let
+    go after 2 idle minutes. The tokenizer is the phone's own byte-level BPE, the same ids as
+    Qwen's on 8 lines in 8 languages (`BpeTokenizerTest`, `PAN_TOKENIZER_DIR`). Debug check:
+    `am startservice ... -a TEST_PHONE_MODEL --es text "<line>"` logs the action and the time.
+    Data and scripts: `F:/pan-finetune/pa1/` (`gen_pa1.py`, `train_pa1.py`, `phone_loop_check.py`).
   - **Battery (app 0.5.56, Nov 26):** answered only when the whole line is a
     battery question, and only with a level from 0 to 100. A car unit has no battery and said
     "-2147483648 percent"; now such a device leaves the question to the hub.

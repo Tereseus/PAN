@@ -166,6 +166,8 @@ class PanForegroundService : Service() {
     private var notificationManager: NotificationManager? = null
     private lateinit var resistanceClient: ResistanceClient
     @Inject lateinit var localLlm: dev.pan.app.ai.LocalLlm
+    @Inject lateinit var phoneActions: dev.pan.app.ai.PhoneActionModel
+    private var lastPhoneModelSync = 0L
 
     // Dedup: prevent duplicate commands within 3 seconds
     private var lastProcessedText = ""
@@ -315,6 +317,58 @@ class PanForegroundService : Service() {
         if (sttEngine.queryPending || now - lastWarmAt < 2000L) return
         lastWarmAt = now
         serverClient.warm(getHistoryContext(), bench = TestAudio.active)
+    }
+
+    /**
+     * The phone's own small model (board 1153), fetched from the hub while it can be reached: at most
+     * every 6 hours, only on Wi-Fi (it is some hundreds of MB), quietly.
+     */
+    private fun syncPhoneModel() {
+        val now = System.currentTimeMillis()
+        if (now - lastPhoneModelSync < 6 * 3600_000L) return
+        val cm = getSystemService(android.net.ConnectivityManager::class.java)
+        val wifi = runCatching { cm?.getNetworkCapabilities(cm.activeNetwork)?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_METERED) == true }.getOrDefault(false)
+        if (!wifi) return
+        lastPhoneModelSync = now
+        serviceScope.launch { runCatching { if (phoneActions.syncFromHub(serverClient)) panLog("Phone action model updated from the hub") } }
+    }
+
+    /**
+     * With no hub: the phone's own small model picks the phone action the line asks for, and the phone
+     * does it (board 1153). Returns what to say, or null when it is not a phone action (or there is no
+     * model yet), so the caller says why there is no answer.
+     */
+    private suspend fun phoneActionWithoutHub(line: String): String? {
+        val a = phoneActions.decide(line).also {
+            serviceScope.launch { kotlinx.coroutines.delay(125_000); phoneActions.releaseIfIdle() }
+        } ?: return null
+        panLog("No hub: the phone's own model says ${a}")
+        fun act(type: String, args: Map<String, String>) =
+            dispatchActions(listOf(Action(target = "device", device_type = "phone", type = type, args = args)), null, null, line)
+        return when (a.optString("a")) {
+            "flashlight" -> runCatching {
+                val cam = getSystemService(CAMERA_SERVICE) as CameraManager
+                val id = cam.cameraIdList.firstOrNull() ?: return null
+                flashlightOn = a.optBoolean("on", !flashlightOn)
+                cam.setTorchMode(id, flashlightOn)
+                if (flashlightOn) "Flashlight on." else "Flashlight off."
+            }.getOrNull()
+            "battery" -> {
+                val bm = getSystemService(BATTERY_SERVICE) as android.os.BatteryManager
+                dev.pan.app.service.InstantWords.batteryLevel(bm.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY))?.let { "Battery is at $it percent." }
+            }
+            "time" -> "It's " + java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date()) + "."
+            "set_timer" -> a.optInt("seconds").takeIf { it > 0 }?.let { act("set_timer", mapOf("seconds" to "$it")); "Timer set." }
+            "set_alarm" -> if (a.has("hour")) { act("set_alarm", mapOf("hour" to "${a.optInt("hour")}", "minute" to "${a.optInt("minute")}")); "Alarm set." } else null
+            "media" -> a.optString("op").takeIf { it.isNotBlank() }?.let { act("media", mapOf("op" to it, "steps" to "${a.optInt("steps", 2)}")); "Okay." }
+            "play_music" -> a.optString("query").takeIf { it.isNotBlank() }?.let { act("play_music", mapOf("query" to it)); "Playing it." }
+            "navigate" -> a.optString("destination").takeIf { it.isNotBlank() }?.let { act("navigate", mapOf("destination" to it)); "Starting directions." }
+            "compose_message" -> if (a.optString("body").isNotBlank()) {
+                act("compose_message", mapOf("to" to a.optString("to"), "body" to a.optString("body"), "channel" to a.optString("channel", "text")))
+                "The message is open for you to send."
+            } else null
+            else -> null
+        }
     }
 
     private fun getPanDeviceId(): String =
@@ -2732,6 +2786,7 @@ class PanForegroundService : Service() {
                         addToHistory("PAN", responseText)
                         lastWarmAt = 0L
                         mainHandler.post { warmHub() }
+                        syncPhoneModel()
                         persistHistoryTurn("assistant", responseText)
                         // With the reply: how long he waited for the first word, where the hub says
                         // the time went, and what PAN thought was going on. Home shows it on a tap.
@@ -2778,8 +2833,9 @@ class PanForegroundService : Service() {
                         val online = runCatching { cm?.getNetworkCapabilities(cm.activeNetwork)?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true }.getOrDefault(true)
                         val paired = runCatching { linkManager.isPaired() }.getOrDefault(true)
                         val words = dev.pan.app.network.NoAnswer.words(paired = paired, online = online)
-                        panLog("No answer: $words")
-                        mainHandler.post { panSpeak(words) }
+                        val local = if (promoted) phoneActionWithoutHub(text) else null
+                        panLog("No answer: ${local ?: words}")
+                        mainHandler.post { panSpeak(local ?: words) }
                     } else {
                         feedbackSounds.onCommandFailed()
                     }
@@ -2796,7 +2852,10 @@ class PanForegroundService : Service() {
                 sttEngine.queryPending = false
                 panLog("Server unreachable: ${e.message}")
                 // A tentative clip that failed is dropped quietly; the waiting question has its own say.
-                if (promoted) mainHandler.post { panSpeak("I can't reach the server right now. I'm in limited mode without internet.") }
+                if (promoted) {
+                    val local = runCatching { phoneActionWithoutHub(text) }.getOrNull()
+                    mainHandler.post { panSpeak(local ?: "I can't reach the server right now. I'm in limited mode without internet.") }
+                }
             } finally {
                 // Always clear thinking state — even on exception/timeout — so
                 // the PanThinkingCard doesn't get stuck spinning. Not for a tentative clip that
@@ -3590,6 +3649,17 @@ class PanForegroundService : Service() {
             lastTtsDoneTime = 0L
             panLog("TEST_SAY: $t")
             mainHandler.post { onSpeech(t) }
+        }
+
+        // TEST_PHONE_MODEL -> the phone's own small model on one line (board 1153): logs the action it
+        // picks and how long it took; does nothing with it.
+        if (dev.pan.app.BuildConfig.DEBUG && intent?.action == "TEST_PHONE_MODEL") {
+            val t = intent.getStringExtra("text") ?: "set a timer for ten minutes"
+            serviceScope.launch {
+                val t0 = System.currentTimeMillis()
+                val a = phoneActions.decide(t, timeoutMs = 30_000)
+                panLog("TEST_PHONE_MODEL ${System.currentTimeMillis() - t0} ms: $t -> ${a ?: "none"}")
+            }
         }
 
         // TEST_AUDIO -> recorded SPEECH in place of the microphone (TestAudio.kt).

@@ -17,8 +17,8 @@ android {
         applicationId = "dev.pan.app"
         minSdk = 31
         targetSdk = 34
-        versionCode = 217
-        versionName = "0.5.88"
+        versionCode = 218
+        versionName = "0.5.89"
         ndk {
             // Phones are arm64 â€” ship only that ABI. Drops the x86/x86_64/armeabi-v7a
             // copies of sherpa-onnx (Piper), onnxruntime, and gojni (Tailscale): ~100 MB.
@@ -46,6 +46,10 @@ android {
             // SmartTurnModelTest needs the 32 MB fp32 model, which is not in the repo.
             // Point SMARTTURN_MODEL at it to run that test; without it, it skips.
             it.systemProperty("smartturn.model", System.getenv("SMARTTURN_MODEL") ?: "")
+            // BpeTokenizerTest: Qwen's tokenizer.json and reference ids (PAN_TOKENIZER_DIR); skips without.
+            it.systemProperty("pan.tokenizer.dir", System.getenv("PAN_TOKENIZER_DIR") ?: "")
+            // PhoneActionRunnerTest: the phone's small model folder (PAN_PHONE_MODEL_DIR); skips without.
+            it.systemProperty("pan.phone.model.dir", System.getenv("PAN_PHONE_MODEL_DIR") ?: "")
         }
     }
 
@@ -133,6 +137,7 @@ dependencies {
     // JVM with an access violation inside msvcp140 while creating OrtEnvironment.
     // Desktop-only: Android links its own C++ runtime and is unaffected.
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
     testImplementation("com.microsoft.onnxruntime:onnxruntime:1.18.0")
 
     // PAN Remote Access â€” embedded Tailscale tsnet (gomobile AAR)
