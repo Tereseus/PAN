@@ -51,6 +51,9 @@ internal fun SmartModelSection(viewModel: SettingsViewModel, snackbar: SnackbarH
     // "Keep the smart model ready" (service/src/smart-ready.js): shown when the smart model is a Claude model.
     var keepReady by remember { mutableStateOf(true) }
     var keepReadyShown by remember { mutableStateOf(false) }
+    // How much is taken out before a prompt leaves (service/src/scrub-level.js): full, names or off. Developer options only.
+    var scrub by remember { mutableStateOf("full") }
+    val developer by rememberDeveloperMode()
 
     fun readTest(o: JSONObject?): SmartTest? {
         if (o == null || o.optBoolean("finished", true)) return null
@@ -70,6 +73,7 @@ internal fun SmartModelSection(viewModel: SettingsViewModel, snackbar: SnackbarH
         current = r.second.optString("current")
         more = r.second.optBoolean("more")
         r.second.optJSONObject("keepReady")?.let { keepReady = it.optBoolean("on", true); keepReadyShown = it.optBoolean("claude") }
+        scrub = r.second.optString("scrub", "full")
         testing = readTest(r.second.optJSONObject("test"))
     }
 
@@ -99,6 +103,14 @@ internal fun SmartModelSection(viewModel: SettingsViewModel, snackbar: SnackbarH
         busy = false
         if (r == null || r.first != 200) snackbar.showSnackbar("ΠAN could not change that right now.")
         else more = r.second.optBoolean("more", on)
+    }
+
+    suspend fun setScrub(level: String) {
+        busy = true
+        val r = viewModel.hub("PUT", "/api/v1/setup/smart-model/scrub", JSONObject().put("level", level))
+        busy = false
+        if (r == null || r.first != 200) snackbar.showSnackbar("ΠAN could not change that right now.")
+        else scrub = r.second.optString("scrub", level)
     }
 
     // "Keep the smart model ready": the smart model's program stays running, so answers start in about a second.
@@ -177,5 +189,26 @@ internal fun SmartModelSection(viewModel: SettingsViewModel, snackbar: SnackbarH
             Switch(checked = keepReady, enabled = !busy, onCheckedChange = { scope.launch { setKeepReady(it) } })
         }
     }
+    if (developer) {
+        Text("Take out before it leaves", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(top = 8.dp))
+        Text("What is removed from a question before it goes to a model outside your home. Developer option.",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        for ((level, label) in SCRUB_CHOICES) {
+            Row(
+                Modifier.fillMaxWidth().clickable(enabled = !busy) { scope.launch { setScrub(level) } }.padding(vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                RadioButton(selected = scrub == level, enabled = !busy, onClick = { scope.launch { setScrub(level) } })
+                Text(label, style = MaterialTheme.typography.bodyMedium)
+            }
+        }
+    }
     HorizontalDivider()
 }
+
+/** The scrub levels (service/src/scrub-level.js) and what each one says. */
+val SCRUB_CHOICES = listOf(
+    "full" to "Everything: names, places, numbers, emails and addresses (recommended)",
+    "names" to "Only the names of your people and places",
+    "off" to "Nothing",
+)

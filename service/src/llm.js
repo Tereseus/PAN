@@ -29,6 +29,7 @@ const ANTHROPIC_URL = 'https://api.anthropic.com/v1/messages';
 export { claudeConfigDir } from './smart-model.js';
 import { claudeConfigDir } from './smart-model.js';
 import { readyFor } from './smart-ready.js';
+import { scrubLevel, patternScrubAt, namesMaskAt } from './scrub-level.js';
 
 /**
  * Options for a plain one-turn Claude call through the Agent SDK: the prompt in, words out, and
@@ -659,7 +660,7 @@ async function installedOrMain(model) {
 }
 
 async function* askAIStreamRaw(rawPrompt, { model, timeout = 20000, maxTokens = 300, caller = 'unknown', _skipAnonymize = false, source, device_id, signal: externalSignal = null, readerOpts, temperature = null, keepAlive = null } = {}) {
-  const prompt = withOutsideRule(_skipAnonymize ? rawPrompt : anonymizeForAI(rawPrompt));
+  const prompt = withOutsideRule(skipPatternScrub(_skipAnonymize, model, caller) ? rawPrompt : anonymizeForAI(rawPrompt));
   if (!model) model = getModelForCaller(caller);
   model = await installedOrMain(model);
   const startedAt = Date.now(); // #471: t0 for ai_usage.latency_ms
@@ -844,7 +845,14 @@ async function callOpenAICompat(prompt, messages, config, maxTokens, signal) {
 // are never masked. _skipAnonymize (the older pattern scrub, which the voice paths skip) does not
 // turn this off: the project-notes answers to Claude set it. Only _noMask does.
 function maskOn() {
+  if (!namesMaskAt(scrubLevel())) return false;
   try { return String(get("SELECT value FROM settings WHERE key = 'cloud_mask_names'")?.value || 'on').replace(/^"|"$/g, '') !== 'off'; } catch { return true; }
+}
+// The scrub level (scrub-level.js, setting cloud_scrub): below 'full' a cloud model's prompt skips
+// the pattern scrub. The model is the one asked for (or the caller's), read before the call.
+function skipPatternScrub(skip, model, caller) {
+  if (skip) return true;
+  try { return tierOf(model || getModelForCaller(caller)) === 'cloud' && !patternScrubAt(scrubLevel()); } catch { return false; }
 }
 function maskFor(rawPrompt, model, caller) {
   try { return maskNames(rawPrompt, { caller, model }); }
@@ -869,7 +877,7 @@ export async function askAI(rawPrompt, opts = {}) {
 // --- Main Interface ---
 
 async function askAIRaw(rawPrompt, { model, timeout = 15000, maxTokens = 300, caller = 'unknown', _skipAnonymize = false, source, device_id, keepAlive } = {}) {
-  const prompt = withOutsideRule(_skipAnonymize ? rawPrompt : anonymizeForAI(rawPrompt));
+  const prompt = withOutsideRule(skipPatternScrub(_skipAnonymize, model, caller) ? rawPrompt : anonymizeForAI(rawPrompt));
   if (!model) model = getModelForCaller(caller);
   model = await installedOrMain(model);
   const startedAt = Date.now(); // #471: t0 for ai_usage.latency_ms

@@ -61,7 +61,9 @@ export function smartMoreAll(deviceId) {
 
 /** Turn the switch on or off for every device (the phone's Smart model settings). */
 export function setSmartMore(on) {
-  run("INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES ('smart_model_more', :v, datetime('now','localtime'))", { ':v': on ? 'on' : '' });
+  // Turning it on keeps 'all' when that was set (the owner's hub); off is off.
+  const v = on ? (moreSetting() === 'all' ? 'all' : 'on') : '';
+  run("INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES ('smart_model_more', :v, datetime('now','localtime'))", { ':v': v });
   return !!on;
 }
 

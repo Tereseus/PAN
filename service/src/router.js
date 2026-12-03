@@ -33,6 +33,7 @@ import { cleanName as cleanPanName, mapName as mapPanName, callsOwnName, nameLin
 import { smartModel, smartModelMissing, noSmartModelLine } from './smart-model-pick.js';
 import { smartMoreOn, smartMoreAll, lineKind, smartMorePrompt, SMART_FIRST_MS } from './smart-more.js';
 import { noteAnswerer } from './answered-by.js';
+import { scrubLevel } from './scrub-level.js';
 import { talkSheetStart, talkSheetActs, talkSheetReply, talkSheetMode, talkSheetAfter } from './talk-sheet/index.js';
 import { projectTurn, projectAnswerModel, projectReply, projectListTurn } from './projects.js';
 import { recordTiming, step } from './voice-timing.js';
@@ -4893,7 +4894,7 @@ answer an earlier question, and do not narrate what the context blocks mention.`
         // maxTokens leaves room for the model's own short thinking (excluded from the reply): at 220
         // DeepSeek V4.1 Flash came back empty on "when is the next full moon" (Nov 28).
         for await (const c of plainAsReply(askAIStreamWithFallback(cloudPrompt, { ...streamOpts, caller: 'router-world-cloud', _skipAnonymize: false, chain: [cloud], firstTokenMs: smartWorld ? SMART_FIRST_MS : 2500, maxTokens: 1000, temperature: HUB_TEMPERATURE }), HUB_SENTENCES)) {
-          if (!any) noteAnswerer(context.turn_id, smartWorld ? 'smart' : 'cloud', cloud, true);
+          if (!any) noteAnswerer(context.turn_id, smartWorld ? 'smart' : 'cloud', cloud, scrubLevel() !== 'off');
           any = true; yield c;
         }
         console.log(`[routeStream] world question answered by ${cloud} (${notes.length} notes)`);
@@ -4964,7 +4965,7 @@ answer an earlier question, and do not narrate what the context blocks mention.`
     if (SMART_MORE_KINDS.has(kind) && smartMoreNow() && (smartMoreAll(context.device_id) || (await (kindSoon || lineKind(text))) === 'world')) {
       console.log(`[routeStream] ${kind} line${smartMoreAll(context.device_id) ? ', every line goes up scrubbed' : ', nothing private'} - ${smartModel()} answers (smart model more)`);
       try { recordTiming({ turn: context.turn_id, device: context.device_id, stage: 'path', path: 'smart_more' }); } catch {}
-      noteAnswerer(context.turn_id, 'smart', smartModel(), true);
+      noteAnswerer(context.turn_id, 'smart', smartModel(), scrubLevel() !== 'off');
       yield* plainAsReply(askAIStreamWithFallback(smartMorePrompt(kind, text, historyBlock), { ...streamOpts, caller: 'router-smart-more', _skipAnonymize: false,
         maxTokens: 400, timeout: 60_000, chain: [smartModel(), hubBig || worldModel(context.device_id), ...cloudFirst()].filter(Boolean).slice(0, 3),
         firstTokenMs: SMART_FIRST_MS, temperature: HUB_TEMPERATURE }), HUB_SENTENCES);
@@ -5243,7 +5244,7 @@ answer an earlier question, and do not narrate what the context blocks mention.`
       if (forPan) {
         console.log(`[routeStream] a serious line (${stakes}) - ${smartModel()} answers, not ${studentModel || 'the voice model'}`);
         notePath('stakes');
-        noteAnswerer(context.turn_id, 'smart', smartModel(), true);
+        noteAnswerer(context.turn_id, 'smart', smartModel(), scrubLevel() !== 'off');
         yield* plainAsReply(askAIStreamWithFallback(stakesPrompt(stakes, safeText, context.conversation_history), { ...streamOpts, _skipAnonymize: false, maxTokens: 300, timeout: 30_000,
           chain: [smartModel(), ...cloudFirst()].slice(0, 3), firstTokenMs: 20_000 }), 3);
         return;

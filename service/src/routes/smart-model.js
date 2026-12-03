@@ -4,6 +4,7 @@
 // Mounted at /api/v1/setup/smart-model after the login check. Owner only. It reads the sign in
 // state and nothing else: no account name, no key, no token ever passes through here.
 
+import { scrubLevel, setScrubLevel } from '../scrub-level.js';
 import { Router } from 'express';
 import { checkSmartModel } from '../smart-model.js';
 import { smartModel, smartModelChoices, setSmartModel } from '../smart-model-pick.js';
@@ -28,6 +29,8 @@ router.get('/choices', async (req, res) => {
       more: smartMoreOn(''),
       // "Keep the smart model ready" (smart-ready.js): { on, claude, running, ready }.
       keepReady: keepReadyState(),
+      // How much is taken out before a prompt leaves (scrub-level.js): full, names or off.
+      scrub: scrubLevel(),
       // Connect OpenRouter (board 1127): open `start` in a browser on the hub computer.
       openrouter: { connected: openRouterConnected(), start: '/api/v1/setup/smart-model/openrouter/start' } });
   }
@@ -80,6 +83,15 @@ router.put('/more', (req, res) => {
     const on = setSmartMore(req.body?.on === true);
     console.log(`[PAN Settings] smart_model_more -> ${on ? 'on' : 'off'} (from ${req.headers['x-device-name'] || req.ip})`);
     res.json({ ok: true, more: on });
+  } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
+});
+// The scrub level (scrub-level.js), in the app's developer options.
+router.put('/scrub', (req, res) => {
+  if (req.user?.role !== 'owner') return res.status(403).json({ error: 'owner only' });
+  try {
+    const level = setScrubLevel(req.body?.level);
+    console.log(`[PAN Settings] cloud_scrub -> ${level} (from ${req.headers['x-device-name'] || req.ip})`);
+    res.json({ ok: true, scrub: level });
   } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
 });
 // "Keep the smart model ready" (smart-ready.js): the person's Claude program kept running.

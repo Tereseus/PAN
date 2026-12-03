@@ -3449,6 +3449,13 @@ below are before / after on the same day.
   world questions (the HIS_WORLD guard is skipped; a line classifyFast marks sensitive still stays home),
   and lines the voice model would keep as short talk unless `readerMayAnswer` lets it answer them
   itself. For a smart model that is his own (his Claude plan). Set on the owner's hub Dec 3, Craft 219.
+- **Take out before it leaves: the scrub level (Dec 3, the owner: "there should be scrubness, like settings... on by default... part of the developer options"; `service/src/scrub-level.js`, `llm.js`, `routes/smart-model.js`, app `ui/settings/SmartModel.kt`).**
+  Setting `cloud_scrub` for prompts to cloud-tier models: `full` (default: the pattern scrub, anonymize.js,
+  plus his people and towns swapped, mask.js), `names` (only the swap) or `off` (nothing taken out).
+  `GET /api/v1/setup/smart-model/choices` carries `scrub`; `PUT /api/v1/setup/smart-model/scrub {level}`
+  sets it (owner only). The app shows the three choices on the Smart model screen only with developer
+  options on. The hub's own models are not affected. The owner's hub is set to `off` (his own Claude,
+  Dec 3: "You don't have to scrub it for me because I don't care"). `answered_by.scrubbed` follows it.
 - **Who answered each line (Dec 3, the owner: "it should say that in the logs as to which model it went
   to"; `service/src/answered-by.js`, `router.js`, `routes/api.js`).** Every voice turn notes who answered:
   `smart` (his smart model, scrubbed), `cloud` (a world cloud model, scrubbed) or `hub` (the hub's voice
