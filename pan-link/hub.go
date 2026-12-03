@@ -34,6 +34,7 @@ type pendingPair struct {
 	name       string
 	expires    time.Time
 	allow      []string // the device's limits from its first request (allow.go)
+	pskSeed    string   // half of the device's preshared key, shown only in the QR (psk.go)
 }
 
 // Hub forwards tunnel traffic to PAN on the computer itself, says which device sent it,
@@ -53,7 +54,10 @@ type Hub struct {
 	// OnPunch hears when the hub starts punching toward a device's outside addresses
 	// (punch.go), for the log (optional).
 	OnPunch func(d Device, addrs []string)
-	punch   punchBook
+	// OnPSK hears what happens to a device's preshared key (psk.go), for the log (optional).
+	// The key itself is never in it.
+	OnPSK func(d Device, note string)
+	punch punchBook
 	// Relays and RelayClient are where PublishAddresses puts the address record
 	// (record.go). nil means DefaultRelays and a client with a 20 s limit.
 	Relays      []string
@@ -69,6 +73,9 @@ type Hub struct {
 	kickKeys      []string          // devices to reach out to once Serve is listening
 
 	refused map[string]bool // limited requests already reported (device, method, path)
+
+	pskSwitch map[string]time.Time // device id -> when its preshared key changed, on trial (psk.go)
+	pskTrial  time.Duration        // how long a new preshared key has to show a handshake
 
 	recMu    sync.Mutex // one PublishAddresses at a time; guards the fields below
 	recLast  string     // secret and addresses of the last published record
@@ -94,7 +101,8 @@ func NewHub(l *Link, backend string, st *HubState, statePath string) (*Hub, erro
 	}
 	h := &Hub{link: l, backend: u, state: st, statePath: statePath, hubPub: pub,
 		Endpoints: func() []string { return nil }, now: time.Now,
-		devices: map[netip.Addr]Device{}, pending: map[netip.Addr]pendingPair{}}
+		devices: map[netip.Addr]Device{}, pending: map[netip.Addr]pendingPair{},
+		pskSwitch: map[string]time.Time{}, pskTrial: PSKTrial}
 	if statePath != "" {
 		h.endpointsPath = endpointsFile(statePath)
 	}
@@ -106,7 +114,7 @@ func NewHub(l *Link, backend string, st *HubState, statePath string) (*Hub, erro
 	}
 	h.remembered = loadEndpoints(h.endpointsPath)
 	for _, d := range st.Devices {
-		p := Peer{PublicKey: d.PublicKey, TunnelIP: d.TunnelIP}
+		p := Peer{PublicKey: d.PublicKey, TunnelIP: d.TunnelIP, PresharedKey: d.PSK}
 		if ep, err := netip.ParseAddrPort(h.remembered[d.ID]); err == nil {
 			p.Endpoint = ep.String()
 		}
@@ -219,9 +227,10 @@ func (h *Hub) StartPairingLimited(name string, ttl time.Duration, allow []string
 		return PairInfo{}, err
 	}
 	exp := h.now().Add(ttl)
-	h.pending[ip] = pendingPair{oneTimePub: pub, name: name, expires: exp, allow: append([]string(nil), allow...)}
+	seed := newPSK()
+	h.pending[ip] = pendingPair{oneTimePub: pub, name: name, expires: exp, allow: append([]string(nil), allow...), pskSeed: seed}
 	return PairInfo{HubKey: h.hubPub, HubIP: h.state.HubIP, OneTime: priv, DeviceIP: ip,
-		Endpoints: h.Endpoints(), Expires: exp, HubName: h.state.Name}, nil
+		Endpoints: h.Endpoints(), Expires: exp, HubName: h.state.Name, PSKSeed: seed}, nil
 }
 
 // ExpirePending drops pairing codes past their time. The program calls it every so often.
@@ -243,36 +252,44 @@ var pairCommitDelay = 300 * time.Millisecond
 
 // claimPairing checks a finish request and takes the pairing out of the pending list,
 // so the same code can never be finished twice. commitPairing does the key swap.
-func (h *Hub) claimPairing(from netip.Addr, permanentPub, name string) (Device, string, error) {
+// pskAsk is what the device sent in "psk" (pskVersion when it can take a preshared key);
+// then the device gets one and nonce is the half that goes back to it.
+func (h *Hub) claimPairing(from netip.Addr, permanentPub, name, pskAsk string) (d Device, oneTimePub, nonce string, err error) {
 	if _, err := keyBytes(permanentPub); err != nil {
-		return Device{}, "", err
+		return Device{}, "", "", err
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	p, ok := h.pending[from]
 	if !ok {
-		return Device{}, "", errors.New("no pairing in progress for this address")
+		return Device{}, "", "", errors.New("no pairing in progress for this address")
 	}
 	if h.now().After(p.expires) {
 		delete(h.pending, from)
 		// Drop the key after the answer has gone back on it (see pairCommitDelay).
 		go func(pub string) { time.Sleep(pairCommitDelay); h.link.RemovePeer(pub) }(p.oneTimePub)
-		return Device{}, "", errors.New("pairing code expired")
+		return Device{}, "", "", errors.New("pairing code expired")
 	}
 	if permanentPub == p.oneTimePub {
-		return Device{}, "", errors.New("send a new key, not the one time key")
+		return Device{}, "", "", errors.New("send a new key, not the one time key")
 	}
 	for _, d := range h.devices {
 		if d.PublicKey == permanentPub {
-			return Device{}, "", errors.New("key already paired")
+			return Device{}, "", "", errors.New("key already paired")
 		}
 	}
 	delete(h.pending, from)
 	if name == "" {
 		name = p.name
 	}
-	d := Device{ID: NewDeviceID(), Name: name, PublicKey: permanentPub, TunnelIP: from, Added: h.now().UTC(), Allow: p.allow}
-	return d, p.oneTimePub, nil
+	d = Device{ID: NewDeviceID(), Name: name, PublicKey: permanentPub, TunnelIP: from, Added: h.now().UTC(), Allow: p.allow}
+	if p.pskSeed != "" && pskAsk == pskVersion {
+		nonce = newPSK()
+		if d.PSK, err = derivePSK(p.pskSeed, nonce, permanentPub); err != nil {
+			return Device{}, "", "", err
+		}
+	}
+	return d, p.oneTimePub, nonce, nil
 }
 
 // commitPairing swaps the one time key for the device's permanent key and saves.
@@ -282,7 +299,7 @@ func (h *Hub) commitPairing(d Device, oneTimePub string) error {
 	if err := h.link.RemovePeer(oneTimePub); err != nil {
 		return err
 	}
-	if err := h.link.AddPeer(Peer{PublicKey: d.PublicKey, TunnelIP: d.TunnelIP}); err != nil {
+	if err := h.link.AddPeer(Peer{PublicKey: d.PublicKey, TunnelIP: d.TunnelIP, PresharedKey: d.PSK}); err != nil {
 		return err
 	}
 	h.devices[d.TunnelIP] = d
@@ -324,7 +341,7 @@ func (h *Hub) SetAllow(id string, allow []string) (Device, error) {
 				d.Allow = append([]string(nil), allow...)
 			}
 			h.devices[ip] = d
-			return d, h.save()
+			return d.public(), h.save()
 		}
 	}
 	return Device{}, errNoSuchDevice
@@ -354,7 +371,7 @@ func (h *Hub) Devices() []Device {
 	defer h.mu.Unlock()
 	out := make([]Device, 0, len(h.devices))
 	for _, d := range h.devices {
-		out = append(out, d)
+		out = append(out, d.public())
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].TunnelIP.Less(out[j].TunnelIP) })
 	return out
@@ -433,18 +450,23 @@ func (h *Hub) TunnelHandler() http.Handler {
 			var body struct {
 				PublicKey string `json:"public_key"`
 				Name      string `json:"name"`
+				PSK       string `json:"psk"` // pskVersion: the device can take a preshared key
 			}
 			if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&body); err != nil {
 				writeJSON(w, 400, map[string]string{"error": "bad request"})
 				return
 			}
-			d, oneTimePub, err := h.claimPairing(ip, body.PublicKey, body.Name)
+			d, oneTimePub, nonce, err := h.claimPairing(ip, body.PublicKey, body.Name, body.PSK)
 			if err != nil {
 				writeJSON(w, 409, map[string]string{"error": err.Error()})
 				return
 			}
 			w.Header().Set("Connection", "close")
-			writeJSON(w, 200, map[string]any{"device_id": d.ID, "name": d.Name, "record": h.RecordInfo()})
+			answer := map[string]any{"device_id": d.ID, "name": d.Name, "record": h.RecordInfo()}
+			if nonce != "" {
+				answer["psk_nonce"] = nonce
+			}
+			writeJSON(w, 200, answer)
 			if f, ok := w.(http.Flusher); ok {
 				f.Flush()
 			}
@@ -454,6 +476,10 @@ func (h *Hub) TunnelHandler() http.Handler {
 					h.OnError(fmt.Errorf("pairing %s: %w", d.ID, err))
 				}
 			}()
+		case r.URL.Path == "/.pan-link/psk" && r.Method == http.MethodPost && paired:
+			h.servePSKOffer(w, dev)
+		case r.URL.Path == "/.pan-link/psk/switch" && r.Method == http.MethodPost && paired:
+			h.servePSKSwitch(w, r, dev)
 		case strings.HasPrefix(r.URL.Path, "/.pan-link/"):
 			http.Error(w, "not allowed", http.StatusForbidden)
 		case paired && !allows(dev.Allow, r):

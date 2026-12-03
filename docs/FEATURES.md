@@ -332,7 +332,7 @@ add a feature, add its line here too.
 
 ### Devices and network
 
-- **PAN Link**: device identity, pairing codes, the phone, meets in the middle, bulk stall: "pan-link device identity", "PAN Link pairing codes", "PAN Link on the phone"; Syrinx: "PAN Link bulk stall fixed", "PAN Link meets in the middle"
+- **PAN Link**: device identity, pairing codes, the phone, preshared keys, meets in the middle, bulk stall: "pan-link device identity", "PAN Link pairing codes", "PAN Link on the phone", "PAN Link preshared keys"; Syrinx: "PAN Link bulk stall fixed", "PAN Link meets in the middle"
 - **Tailscale keys for phones; nobody sees Tailscale** (`TailscaleRule`): "Tailscale keys for PAN Link phones"; Syrinx: "Nobody sees Tailscale"; "App 0.5.41" > "The app's own Tailscale starts only where it can do something"
 - **The app no longer guesses a hub** (`HubLocator`): Syrinx: "What a stranger's phone would have hit" > "The app no longer guesses a hub"
 - **Notes for a device** (which device gets a note): "Notes for a device"
@@ -1094,6 +1094,41 @@ asks for its notes every few seconds.
   tap on Pair, since any page or message can hold a `pan://pair` link; it names the computer
   (the name comes from the code, so it vouches for nothing) and says when it replaces an
   existing pairing.
+
+---
+
+## PAN Link preshared keys (`pan-link/psk.go`, Dec 3 2026)
+
+- **Calls:** a new pairing: the hub puts a random seed in the QR (`p`, never sent over the
+  network); the device sends `"psk": "v1"` in `POST /.pan-link/finish` and the hub answers with
+  `psk_nonce`; both make the key with HKDF-SHA256 (seed, nonce, the device's public key). A
+  device paired before: `PSKKeeper.Tick` (phone: `linkmode.Conn.watch`, every 15 s; PC:
+  `pan-link client`, every 5 s) asks `POST /.pan-link/psk` while connected, saves the key
+  beside its old one, `POST /.pan-link/psk/switch` with a hash of it, and switches 2 s after
+  the answer.
+- **Semantics:** WireGuard mixes the key into every handshake, so traffic recorded today stays
+  sealed even if Curve25519 is broken later (a large quantum computer); a missing or wrong key
+  gets no handshake. The hub switches 1.5 s after answering the switch and keeps the key only
+  if the device makes a handshake with it within 60 s, else goes back to no key (the key stays
+  on offer). The device goes back if no handshake comes within 20 s, and keeps both keys until a
+  handshake 90 s after the switch shows which one both sides kept; while the hub does not answer
+  for 200 s it tries the other one. Hub log (pan-link's): `"<device>" (<id>): switched to a
+  preshared key; on trial for 1m0s`, `preshared key in use`, or `no handshake with the new
+  preshared key within 1m0s; back to the old key`. Phone log (`GoLog`): `pan-link: preshared
+  key: ...`.
+- **Preserves:** an app from before ignores `p` and never asks, and pairs and works without a
+  key; a new app with a hub from before gets 403 on `/.pan-link/psk`, says so once and asks
+  again after 6 h. The key is kept in `link.json` (`psk`, `next_psk`) and `client.json` (`psk`,
+  `psk_alts`, `psk_asked`), readable by the owner only; it is never logged and never in
+  `GET /admin/devices` or `/api/v1/link/devices`.
+- **Replaces:** WireGuard with no preshared key. A key handed over during an upgrade crosses a
+  tunnel that has none yet, so it is only as safe as that one exchange; pairing again with a QR
+  gives the full guarantee. A code fetched through "Pair this phone" travels over Tailscale,
+  which has no preshared key either.
+- **Pre-gate:** only a paired device, through its own tunnel address, can ask or switch; the
+  switch needs the hash of the key offered to that device. Tests: `pan-link/psk_test.go` (8),
+  `linkmode` `TestPhoneGetsAPresharedKey`; tried on the test Pixel 6 Pro (pan-link README,
+  "Preshared keys on the test phone").
 
 ---
 

@@ -287,7 +287,8 @@ func resolveEndpoints(ctx context.Context, endpoints []string) []string {
 }
 
 // startSpray brings up a link to the hub whose first packets go to every address at once.
-func startSpray(ctx context.Context, priv string, tunnelIP netip.Addr, hubKey string, hubIP netip.Addr,
+// psk is the device's preshared key (psk.go), "" for none.
+func startSpray(ctx context.Context, priv, psk string, tunnelIP netip.Addr, hubKey string, hubIP netip.Addr,
 	endpoints []string, binds BindFactory) (*Link, *sprayBind, error) {
 	cands := resolveEndpoints(ctx, endpoints)
 	if len(cands) == 0 {
@@ -296,7 +297,7 @@ func startSpray(ctx context.Context, priv string, tunnelIP netip.Addr, hubKey st
 	stun := NewSTUNBind(defaultBinds(binds)(), STUNServers)
 	sb := newSprayBind(stun, cands)
 	l, err := Start(Config{PrivateKey: priv, TunnelIP: tunnelIP, Bind: sb, stun: stun,
-		Peers: []Peer{{PublicKey: hubKey, TunnelIP: hubIP, Endpoint: cands[0], KeepaliveSec: KeepaliveSec}}})
+		Peers: []Peer{{PublicKey: hubKey, TunnelIP: hubIP, Endpoint: cands[0], PresharedKey: psk, KeepaliveSec: KeepaliveSec}}})
 	if err != nil {
 		return nil, nil, err
 	}

@@ -71,6 +71,8 @@ type Conn struct {
 	kick      chan struct{} // a network change: run the meeting round now
 	changedAt time.Time     // when the network last changed
 	meetNote  string        // the last thing the meeting did, for Status
+
+	psk *link.PSKKeeper // a pairing from before preshared keys gets one (pan-link's psk.go)
 }
 
 // Start brings the link up and opens the local port (127.0.0.1, any free port). It does
@@ -99,6 +101,8 @@ func Start(ctx context.Context, dataDir string, binds link.BindFactory) (*Conn, 
 			c.meetNote = s
 			c.mu.Unlock()
 		}}
+	c.psk = &link.PSKKeeper{Link: l, Mu: &c.mu, St: st, Save: c.saveLocked,
+		Log: func(s string) { log.Printf("pan-link: %s", s) }}
 	go l.ServeLocalProxy(ln, st.HubIP)
 	go c.watch()
 	return c, nil
@@ -155,6 +159,7 @@ func (c *Conn) watch() {
 		c.mu.Lock()
 		hasKeys := c.st.RecordKey != ""
 		c.mu.Unlock()
+		c.psk.Tick(s.Connected)
 		switch {
 		case s.Connected:
 			if !hasKeys || now.Sub(lastInfo) >= infoRetry {

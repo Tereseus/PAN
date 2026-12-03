@@ -156,3 +156,71 @@ func TestStartBeforeTheHubIsUp(t *testing.T) {
 	}
 	t.Logf("answers %v after the hub came back", time.Since(back).Round(time.Millisecond))
 }
+
+// A new pairing gets a preshared key (pan-link's psk.go); a phone paired before them gets
+// one over the tunnel while it runs, and keeps working through the switch.
+func TestPhoneGetsAPresharedKey(t *testing.T) {
+	saved := watchTick
+	watchTick = 100 * time.Millisecond
+	t.Cleanup(func() { watchTick = saved })
+	pan := fakePAN(t)
+	hubPath := filepath.Join(t.TempDir(), "link.json")
+	h, _, _ := startHub(t, pan, hubPath, 0)
+
+	dataDir := t.TempDir()
+	if _, err := Pair(context.Background(), dataDir, code(t, h), "New phone", binds); err != nil {
+		t.Fatal(err)
+	}
+	st, err := link.LoadClientState(File(dataDir))
+	if err != nil || st.PSK == "" {
+		t.Fatalf("a new pairing has no preshared key (%v)", err)
+	}
+
+	// An app from before preshared keys pairs without the QR's seed.
+	oldDir := t.TempDir()
+	info, err := h.StartPairing("", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info.PSKSeed = ""
+	uri, _ := info.URI()
+	id, err := Pair(context.Background(), oldDir, uri, "Old phone", binds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st, _ := link.LoadClientState(File(oldDir)); st.PSK != "" {
+		t.Fatal("an old style pairing has a key")
+	}
+	c, err := Start(context.Background(), oldDir, binds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	if body, err := get(c.Port(), "/before", 6*time.Second); err != nil || !strings.HasPrefix(body, id) {
+		t.Fatalf("before: %q %v", body, err)
+	}
+	end := time.Now().Add(30 * time.Second)
+	var psk string
+	for time.Now().Before(end) && psk == "" {
+		time.Sleep(200 * time.Millisecond)
+		if st, err := link.LoadClientState(File(oldDir)); err == nil && st.PSK != "" && len(st.PSKAlts) == 1 {
+			psk = st.PSK
+		}
+	}
+	if psk == "" {
+		t.Fatal("the phone did not switch to a preshared key")
+	}
+	hst, err := link.LoadOrCreateHubState(hubPath, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range hst.Devices {
+		if d.ID == id && d.PSK != psk {
+			t.Fatal("the hub is not on the phone's key")
+		}
+	}
+	time.Sleep(time.Second) // the new handshake
+	if body, err := get(c.Port(), "/after", 6*time.Second); err != nil || !strings.HasPrefix(body, id) {
+		t.Fatalf("after: %q %v", body, err)
+	}
+}

@@ -21,6 +21,17 @@ type Device struct {
 	Added     time.Time  `json:"added"`
 	// Allow limits the device to these requests (allow.go); empty means no limit.
 	Allow []string `json:"allow,omitempty"`
+	// PSK is the device's WireGuard preshared key (psk.go), base64; empty for a device
+	// paired before it, until it upgrades. NextPSK is one offered to it but not yet in use.
+	// Both are secret: Devices and the admin API never show them.
+	PSK     string `json:"psk,omitempty"`
+	NextPSK string `json:"next_psk,omitempty"`
+}
+
+// public is the device without its secrets, for lists and the admin API.
+func (d Device) public() Device {
+	d.PSK, d.NextPSK = "", ""
+	return d
 }
 
 // HubState is what the hub keeps on disk (link.json in PAN's data folder).

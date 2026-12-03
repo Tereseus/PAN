@@ -34,6 +34,13 @@ type ClientState struct {
 	RecordKey    string `json:"record_key,omitempty"`
 	RecordSecret string `json:"record_secret,omitempty"`
 	RecordSeq    uint64 `json:"record_seq,omitempty"`
+
+	// The WireGuard preshared key in use (psk.go), base64; "" for none. During an upgrade
+	// PSKAlts holds the other keys the hub may be using ("" is no key) and PSKAsked when
+	// this device asked the hub to switch (unix seconds); PSKKeeper settles them.
+	PSK      string   `json:"psk,omitempty"`
+	PSKAlts  []string `json:"psk_alts,omitempty"`
+	PSKAsked int64    `json:"psk_asked,omitempty"`
 }
 
 // KeepaliveSec keeps a phone's NAT mapping open so the hub can answer.
@@ -76,11 +83,15 @@ func Pair(ctx context.Context, uri, name string, binds BindFactory) (*ClientStat
 	if err != nil {
 		return nil, err
 	}
-	l, _, err := startSpray(ctx, info.OneTime, info.DeviceIP, info.HubKey, info.HubIP, info.Endpoints, binds)
+	l, _, err := startSpray(ctx, info.OneTime, "", info.DeviceIP, info.HubKey, info.HubIP, info.Endpoints, binds)
 	if err != nil {
 		return nil, fmt.Errorf("could not reach the computer: %w", err)
 	}
-	body, _ := json.Marshal(map[string]string{"public_key": pub, "name": name})
+	ask := map[string]string{"public_key": pub, "name": name}
+	if info.PSKSeed != "" {
+		ask["psk"] = pskVersion // the hub answers with the other half of the key
+	}
+	body, _ := json.Marshal(ask)
 	req, _ := http.NewRequestWithContext(ctx, "POST", hubURL(info.HubIP, "/.pan-link/finish"), bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := tunnelClient(l, 10*time.Second).Do(req)
@@ -95,6 +106,7 @@ func Pair(ctx context.Context, uri, name string, binds BindFactory) (*ClientStat
 		DeviceID string     `json:"device_id"`
 		Name     string     `json:"name"`
 		Record   RecordInfo `json:"record"`
+		PSKNonce string     `json:"psk_nonce"`
 		Error    string     `json:"error"`
 	}
 	json.NewDecoder(io.LimitReader(resp.Body, 4096)).Decode(&out)
@@ -110,6 +122,11 @@ func Pair(ctx context.Context, uri, name string, binds BindFactory) (*ClientStat
 		DeviceIP: info.DeviceIP, Endpoints: info.Endpoints, DeviceID: out.DeviceID,
 		Name: out.Name, HubName: info.HubName}
 	st.setRecordInfo(out.Record) // an older hub sends none; the device asks again later
+	if info.PSKSeed != "" && out.PSKNonce != "" {
+		if st.PSK, err = derivePSK(info.PSKSeed, out.PSKNonce, pub); err != nil {
+			return nil, fmt.Errorf("the computer sent a bad key: %w", err)
+		}
+	}
 	return st, nil
 }
 
@@ -117,7 +134,7 @@ func Pair(ctx context.Context, uri, name string, binds BindFactory) (*ClientStat
 // known hub addresses at once; it returns once the hub answers, with the address that
 // won (home network, IPv6, router or Tailscale, whichever answered first).
 func Connect(ctx context.Context, st *ClientState, binds BindFactory) (*Link, string, error) {
-	l, _, err := startSpray(ctx, st.PrivateKey, st.DeviceIP, st.HubKey, st.HubIP, st.Endpoints, binds)
+	l, _, err := startSpray(ctx, st.PrivateKey, st.PSK, st.DeviceIP, st.HubKey, st.HubIP, st.Endpoints, binds)
 	if err != nil {
 		return nil, "", err
 	}
@@ -144,7 +161,7 @@ func Connect(ctx context.Context, st *ClientState, binds BindFactory) (*Link, st
 // goes to every hub address at once, and later requests (or Rehandshake) reach the hub
 // as soon as any path works. Phones use it, since they often start with no network.
 func Open(ctx context.Context, st *ClientState, binds BindFactory) (*Link, error) {
-	l, _, err := startSpray(ctx, st.PrivateKey, st.DeviceIP, st.HubKey, st.HubIP, st.Endpoints, binds)
+	l, _, err := startSpray(ctx, st.PrivateKey, st.PSK, st.DeviceIP, st.HubKey, st.HubIP, st.Endpoints, binds)
 	return l, err
 }
 

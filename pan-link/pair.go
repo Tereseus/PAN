@@ -25,6 +25,10 @@ type PairInfo struct {
 	Endpoints []string   // "host:port" the hub can be reached on, best first
 	Expires   time.Time
 	HubName   string
+	// PSKSeed is half of the device's preshared key (psk.go), base64. It travels only in
+	// the QR, never over the network; the other half comes through the tunnel. Empty from
+	// a hub older than preshared keys.
+	PSKSeed string
 }
 
 func b64std2url(s string) (string, error) {
@@ -63,6 +67,13 @@ func (p PairInfo) URI() (string, error) {
 	q.Set("x", strconv.FormatInt(p.Expires.Unix(), 10))
 	if p.HubName != "" {
 		q.Set("n", p.HubName)
+	}
+	if p.PSKSeed != "" {
+		seed, err := b64std2url(p.PSKSeed)
+		if err != nil {
+			return "", fmt.Errorf("preshared key seed: %w", err)
+		}
+		q.Set("p", seed) // an older app ignores it and pairs without a preshared key
 	}
 	return "pan://pair?" + q.Encode(), nil
 }
@@ -110,5 +121,10 @@ func ParsePairURI(s string) (PairInfo, error) {
 	}
 	p.Expires = time.Unix(x, 0)
 	p.HubName = q.Get("n")
+	if seed := q.Get("p"); seed != "" {
+		if p.PSKSeed, err = b64url2std(seed); err != nil {
+			return p, err
+		}
+	}
 	return p, nil
 }

@@ -135,13 +135,15 @@ func peerConf(p Peer) (string, error) {
 		return "", errors.New("no tunnel address")
 	}
 	fmt.Fprintf(&b, "public_key=%s\n", pub)
+	// Always set, so updating a peer to no preshared key (all zeros to WireGuard) really
+	// clears one it had (psk.go goes back to no key that way).
+	psk := strings.Repeat("0", 64)
 	if p.PresharedKey != "" {
-		psk, err := keyHex(p.PresharedKey)
-		if err != nil {
+		if psk, err = keyHex(p.PresharedKey); err != nil {
 			return "", fmt.Errorf("preshared key: %w", err)
 		}
-		fmt.Fprintf(&b, "preshared_key=%s\n", psk)
 	}
+	fmt.Fprintf(&b, "preshared_key=%s\n", psk)
 	if p.Endpoint != "" {
 		fmt.Fprintf(&b, "endpoint=%s\n", p.Endpoint)
 	}

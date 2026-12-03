@@ -256,6 +256,7 @@ func runHub(args []string) error {
 		return err
 	}
 	h.OnError = func(err error) { log.Print(err) }
+	h.OnPSK = func(d link.Device, note string) { log.Printf("%q (%s): %s", d.Name, d.ID, note) }
 	listen, _ := l.ListenPort()
 
 	var pm *link.PortMapper
@@ -575,6 +576,8 @@ func runClient(args []string) error {
 			log.Printf("address record: %d addresses, %d new", len(addrs), added)
 		}
 	}
+	// A pairing from before preshared keys gets one over the tunnel (link.PSKKeeper).
+	keeper := &link.PSKKeeper{Link: l, Mu: &mu, St: st, Save: save, Log: func(s string) { log.Print(s) }}
 	log.Printf("link started; PAN is on http://%s as soon as the hub answers", ln.Addr())
 	state, words := "", ""
 	var lastInfo time.Time
@@ -629,6 +632,7 @@ func runClient(args []string) error {
 				mu.Unlock()
 			}
 		}
+		keeper.Tick(connected)
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		m.Tick(ctx, connected, path, found)
 		time.AfterFunc(30*time.Second, cancel)
