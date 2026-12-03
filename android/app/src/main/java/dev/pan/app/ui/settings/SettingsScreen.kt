@@ -490,20 +490,28 @@ fun SettingsScreen(
             // App Updates — manual OTA pull. The app auto-checks ~8s after
             // launch; this button lets the user pull the update immediately.
             Text("App Updates", style = MaterialTheme.typography.titleMedium)
-            // Seven taps on the version turn Developer options on (its switch shows only once it is on).
+            // Seven taps on either version line turn Developer options on (its switch shows only once it
+            // is on). From the third tap it says how many are left, as Android's own build number does
+            // (the owner, Dec 3: he tapped the About line, which did nothing, and nothing told him).
             var versionTaps by remember { mutableIntStateOf(0) }
+            val tapVersion: () -> Unit = {
+                if (!developerMode) {
+                    versionTaps++
+                    val left = DevOptions.TAPS_TO_TURN_ON - versionTaps
+                    if (left <= 0) {
+                        versionTaps = 0
+                        DevOptions.set(context, true)
+                        scope.launch { snackbarHostState.currentSnackbarData?.dismiss(); snackbarHostState.showSnackbar("Developer options are on") }
+                    } else if (versionTaps >= 3) {
+                        scope.launch { snackbarHostState.currentSnackbarData?.dismiss(); snackbarHostState.showSnackbar(DevOptions.tapsLeftText(left)) }
+                    }
+                }
+            }
             Text(
                 "Version ${dev.pan.app.BuildConfig.VERSION_NAME} (${dev.pan.app.BuildConfig.VERSION_CODE})",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.clickable(enabled = !developerMode) {
-                    versionTaps++
-                    if (versionTaps >= DevOptions.TAPS_TO_TURN_ON) {
-                        versionTaps = 0
-                        DevOptions.set(context, true)
-                        scope.launch { snackbarHostState.showSnackbar("Developer options are on") }
-                    }
-                }
+                modifier = Modifier.clickable(enabled = !developerMode) { tapVersion() }
             )
             Button(
                 onClick = { viewModel.checkForUpdate() },
@@ -529,7 +537,8 @@ fun SettingsScreen(
 
             Text("About", style = MaterialTheme.typography.titleMedium)
             Text("\u03A0AN " + dev.pan.app.BuildConfig.VERSION_NAME, style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.clickable(enabled = !developerMode) { tapVersion() })
             Credits()
             HorizontalDivider()
             // Send a report: his words go to his own hub (SendReport.kt, app 0.5.71).

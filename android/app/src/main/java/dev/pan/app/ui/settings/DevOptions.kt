@@ -21,6 +21,8 @@ object DevOptions {
     /** Taps on the version line that turn Developer options on. */
     const val TAPS_TO_TURN_ON = 7
 
+    /** What a tap on the version says while turning developer options on. */
+    fun tapsLeftText(left: Int): String = if (left == 1) "1 more tap to turn on developer options" else "$left more taps to turn on developer options"
     fun on(ctx: Context): Boolean = prefs(ctx).getBoolean(KEY, false)
 
     fun set(ctx: Context, on: Boolean) { prefs(ctx).edit().putBoolean(KEY, on).apply() }
