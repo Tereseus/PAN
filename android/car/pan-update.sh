@@ -12,6 +12,8 @@
 #   - it checks the result against the hub's sha256 and installs it through the unit's own debug
 #     port, which asks nothing on screen;
 #   - it starts ΠAN again with the microphone on.
+#   - all along it tells the app how far it is, and the app shows "Updating 45%", then
+#     "Installing", at the top of its Home screen.
 #
 # Usage:
 #   pan-update.sh           one check now. Last word printed: UP_TO_DATE, DONE, NO_PATCH,
@@ -65,6 +67,28 @@ fetch() {
 sha() { sha256sum "$1" 2>/dev/null | cut -d' ' -f1; }
 bytes() { wc -c < "$1" 2>/dev/null || echo 0; }
 
+# tell pct <n> | tell installing | tell done: the app shows "Updating n%", then "Installing", at
+# the top of its Home screen (service action UPDATE_STATUS). Never fails the update.
+tell() {
+  case "$1" in
+    pct) x="--ei pct $2" ;;
+    installing) x="--ez installing true" ;;
+    *) x="--ez done true" ;;
+  esac
+  $A shell am start-foreground-service -n $APP/.service.PanForegroundService -a UPDATE_STATUS $x >/dev/null 2>&1
+}
+
+# watch <file> <size> <from> <to>: tells the percent every 3 s while <file> grows towards <size>,
+# mapped onto from..to. Started in the background; killed when the download ends.
+watch() {
+  while :; do
+    sleep 3
+    n=$(bytes "$1")
+    [ "$n" -gt "$2" ] && n=$2
+    tell pct $(( $3 + ($4 - $3) * n / $2 ))
+  done
+}
+
 once() {
   [ -n "$HUB" ] || { echo NO_HUB; return 3; }
   adb connect 127.0.0.1:7088 >/dev/null 2>&1
@@ -86,19 +110,31 @@ once() {
   fi
 
   new=$W/pan-$want.apk
+  tell pct 0
   if [ "$(sha "$new")" != "$sum" ]; then
     rm -f "$W"/pan-*.apk
     # The small way: what changed since the build this unit has.
     base=$($A shell pm path $APP 2>/dev/null | tr -d '\r' | sed -n 's/^package://p' | grep 'base\.apk$' | head -n 1)
-    if [ -n "$base" ] && $A exec-out cat "$base" > "$W/old.apk" 2>/dev/null && fetch "/apk/latest?patch_from=$have" "$W/patch.zst" 300; then
-      say "patch from $have to $want: $(bytes "$W/patch.zst") bytes"
-      zstd -d -q -f --long=30 --patch-from="$W/old.apk" "$W/patch.zst" -o "$new" 2>> "$LOG"
+    if [ -n "$base" ] && $A exec-out cat "$base" > "$W/old.apk" 2>/dev/null; then
+      tell pct 5
+      # 5 to 80% while the patch arrives (fetch writes it to raw.$$ first), when the hub said its size.
+      w=
+      if [ -n "$big" ] && [ "$big" -gt 0 ]; then watch "$W/raw.$$" "$big" 5 80 & w=$!; fi
+      if fetch "/apk/latest?patch_from=$have" "$W/patch.zst" 300; then
+        [ -n "$w" ] && kill $w 2>/dev/null; w=
+        tell pct 80
+        say "patch from $have to $want: $(bytes "$W/patch.zst") bytes"
+        zstd -d -q -f --long=30 --patch-from="$W/old.apk" "$W/patch.zst" -o "$new" 2>> "$LOG"
+        tell pct 90
+      fi
+      [ -n "$w" ] && kill $w 2>/dev/null
     fi
     rm -f "$W/old.apk" "$W/patch.zst"
   fi
   if [ "$(sha "$new")" != "$sum" ]; then
     rm -f "$new"
     if [ "$1" != full ]; then
+      tell done
       [ "$(cat "$W/told" 2>/dev/null)" = "$want" ] || say "no patch from $have to $want; 'pan-update.sh full' downloads all $size bytes"
       echo "$want" > "$W/told"
       echo "NO_PATCH $have $want"; return 6
@@ -110,20 +146,24 @@ once() {
     while [ "$(bytes "$part")" -lt "$size" ] && [ $tries -lt 40 ]; do
       at=$(bytes "$part")
       if [ "$at" -gt 0 ]; then fetch "/apk/latest?direct=1" "$part" 600 "$at"; else fetch "/apk/latest?direct=1" "$part" 600; fi
+      [ "${size:-0}" -gt 0 ] && tell pct $(( 90 * $(bytes "$part") / size ))
       tries=$((tries + 1))
       [ "$(bytes "$part")" -gt "$at" ] || sleep 5
     done
     say "whole build $want: $(bytes "$part") of $size bytes after $tries tries"
     [ "$(sha "$part")" = "$sum" ] && mv "$part" "$new"
   fi
-  [ "$(sha "$new")" = "$sum" ] || { rm -f "$new"; say "build $want did not match the hub's sha256"; echo BAD_FILE; return 7; }
+  [ "$(sha "$new")" = "$sum" ] || { rm -f "$new"; tell done; say "build $want did not match the hub's sha256"; echo BAD_FILE; return 7; }
+  tell pct 95
 
   # Was ΠAN the app on screen? Then it goes back on screen afterwards.
   front=$($A shell dumpsys activity activities 2>/dev/null | grep -m 1 -E 'topResumedActivity|mResumedActivity' | grep -c "$APP/")
+  # The install stops the app, which ends this line with it.
+  tell installing
   out=$($A push "$new" /data/local/tmp/pan.apk 2>&1 >/dev/null; $A shell "pm install -r -t /data/local/tmp/pan.apk; rm -f /data/local/tmp/pan.apk" 2>&1)
   case "$out" in
     *Success*) ;;
-    *) say "install of $want failed: $out"; echo "INSTALL_FAILED $out"; return 5 ;;
+    *) tell done; say "install of $want failed: $out"; echo "INSTALL_FAILED $out"; return 5 ;;
   esac
   rm -f "$new" "$W/told"
   say "installed $want (was $have)"

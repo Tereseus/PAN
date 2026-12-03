@@ -94,6 +94,8 @@ class UpdateChecker @Inject constructor(
         val apkSize: Long,
         /** Builds the hub has a small patch from (/apk/latest?patch_from=<code>). */
         val patches: Set<Int> = emptySet(),
+        /** Each patch's size in bytes, by the build it starts from, for the percent at the top. */
+        val patchBytes: Map<Int, Long> = emptyMap(),
     )
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -151,11 +153,21 @@ class UpdateChecker @Inject constructor(
                 sha256 = json.optString("sha256"),
                 apkSize = json.optLong("apkSize", 0L),
                 patches = json.optJSONArray("patches")?.let { a -> (0 until a.length()).map { a.optInt(it) }.toSet() } ?: emptySet(),
+                patchBytes = json.optJSONObject("patch_bytes")?.let { o ->
+                    o.keys().asSequence().mapNotNull { k -> k.toIntOrNull()?.let { it to o.optLong(k) } }.toMap()
+                } ?: emptyMap(),
             )
         }
     }
 
+    /** The top of Home says "Updating N%" while this runs and "Installing" at the hand off (UpdateStatus). */
     private fun runCheck(context: Context): Result {
+        val r = runSteps(context)
+        if (r !is Result.UpdateInstalling) UpdateStatus.done()
+        return r
+    }
+
+    private fun runSteps(context: Context): Result {
         try {
             logShipper.info("update", "Update check starting (app=${BuildConfig.VERSION_CODE} ${BuildConfig.VERSION_NAME})")
             val m = fetchManifest()
@@ -168,6 +180,7 @@ class UpdateChecker @Inject constructor(
 
             Log.i(TAG, "Update available: ${BuildConfig.VERSION_CODE} → ${m.versionCode} (${m.versionName})")
             logShipper.info("update", "Update available: ${BuildConfig.VERSION_CODE} → ${m.versionCode} (${m.versionName}), downloading...")
+            UpdateStatus.updating(0)
 
             // Download
             // Over Tailscale when it is up: PAN Link stalls on big transfers (Nov 15), and the
@@ -197,6 +210,7 @@ class UpdateChecker @Inject constructor(
                 apkFile.delete()
                 return Result.Error("the hub gave no checksum for the update")
             }
+            UpdateStatus.updating(95)
             run {
                 val actual = sha256(apkFile)
                 if (!actual.equals(m.sha256, ignoreCase = true)) {
@@ -210,6 +224,7 @@ class UpdateChecker @Inject constructor(
             }
 
             // Trigger install
+            UpdateStatus.installing()
             logShipper.info("update", "Launching system installer for version ${m.versionCode} (${m.versionName})")
             if (!triggerInstall(context, apkFile)) {
                 // Android's page for "install unknown apps" was opened. Said in words, or the
@@ -241,7 +256,20 @@ class UpdateChecker @Inject constructor(
                 .build()
             val patch = okHttpClient.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) throw IOException("patch HTTP ${resp.code}")
-                resp.body?.bytes() ?: throw IOException("empty patch")
+                val body = resp.body ?: throw IOException("empty patch")
+                // Read in pieces so the top line can count it: 0 to 80% is the patch arriving.
+                val size = m.patchBytes[BuildConfig.VERSION_CODE]?.takeIf { it > 0 } ?: body.contentLength()
+                val out = java.io.ByteArrayOutputStream(if (size in 1..Int.MAX_VALUE) size.toInt() else 64 * 1024)
+                body.byteStream().use { input ->
+                    val buf = ByteArray(64 * 1024)
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n < 0) break
+                        out.write(buf, 0, n)
+                        if (size > 0) UpdateStatus.updating(UpdateStatus.span(out.size().toFloat() / size, 0, 80))
+                    }
+                }
+                out.toByteArray().also { if (it.isEmpty()) throw IOException("empty patch") }
             }
             // The installed file is the exact build the hub made the patch from. Both builds are
             // 327 MB: the old one is mapped in place as zstd's dictionary and the patch is
@@ -265,6 +293,7 @@ class UpdateChecker @Inject constructor(
                 }
             }
             if (!part.renameTo(file)) { part.delete(); throw IOException("could not rename") }
+            UpdateStatus.updating(90)
             logShipper.info("update", "Made ${m.versionName} from a ${patch.size / 1000} KB patch in ${System.currentTimeMillis() - t} ms")
             file
         }.onFailure {
@@ -330,7 +359,10 @@ class UpdateChecker @Inject constructor(
                                     if (n < 0) break
                                     out.write(buf, 0, n)
                                     have += n
-                                    if (expectedSize > 0) progress.value = (have.toFloat() / expectedSize).coerceIn(0f, 1f)
+                                    if (expectedSize > 0) {
+                                        progress.value = (have.toFloat() / expectedSize).coerceIn(0f, 1f)
+                                        UpdateStatus.updating(UpdateStatus.span(have.toFloat() / expectedSize, 0, 90))
+                                    }
                                 }
                             }
                             if (expectedSize <= 0) done = true
@@ -385,6 +417,7 @@ class UpdateChecker @Inject constructor(
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             runCatching { context.startActivity(intent) }
+            UpdateStatus.done()
             return false
         }
 

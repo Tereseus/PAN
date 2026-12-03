@@ -55,6 +55,8 @@ class PanForegroundService : Service() {
     companion object {
         /** The phone card's Test (TierCards.kt): time ΠAN's voice building a short answer here. */
         const val PHONE_SPEED_TEST = "PHONE_SPEED_TEST"
+        /** A car head unit's updater says how far it is (android/car/pan-update.sh, UpdateStatus). */
+        const val ACTION_UPDATE_STATUS = "UPDATE_STATUS"
         /** The assistant button (VoiceAssistActivity): the next line is for ΠAN. */
         const val ACTION_ADDRESS_PAN = "ADDRESS_PAN"
         /** A line typed (or fixed by hand) in the box on Home. Extra "text". */
@@ -3564,6 +3566,16 @@ class PanForegroundService : Service() {
         if (intent?.action == "STOP_TTS") {
             tts.stop()
             panLog("TTS stopped from notification")
+        }
+        // A car head unit's updater (android/car/pan-update.sh) telling the app how far it is, for
+        // the line at the top of Home: --ei pct N, --ez installing true, --ez done true.
+        if (intent?.action == ACTION_UPDATE_STATUS) {
+            when {
+                intent.getBooleanExtra("done", false) -> dev.pan.app.update.UpdateStatus.done()
+                intent.getBooleanExtra("installing", false) -> dev.pan.app.update.UpdateStatus.installing()
+                intent.hasExtra("pct") -> dev.pan.app.update.UpdateStatus.updating(intent.getIntExtra("pct", 0))
+            }
+            return START_STICKY
         }
         // -- Test harness (debug builds only) ---------------------------------
         //

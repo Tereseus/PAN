@@ -111,6 +111,11 @@ fun HomeScreen(viewModel: MainViewModel) {
     var paired by remember { mutableStateOf(true) }
     var incognito by remember { mutableStateOf(ScopeHolder.scope == "incognito") }
     val interpreting by dev.pan.app.stt.LiveWords.interpreting.collectAsState()
+    // An update running (the phone's own updater, or a car unit's script): "Updating 45%", then
+    // "Installing", beside the connection (the owner, Dec 3). The clock below drops an old report.
+    val updateStage by dev.pan.app.update.UpdateStatus.stage.collectAsState()
+    var clock by remember { mutableStateOf(System.currentTimeMillis()) }
+    val updateWords = dev.pan.app.update.UpdateStatus.label(updateStage, maxOf(clock, updateStage?.at ?: 0L))
     LaunchedEffect(Unit) {
         val cm = context.getSystemService(ConnectivityManager::class.java)
         while (true) {
@@ -118,6 +123,7 @@ fun HomeScreen(viewModel: MainViewModel) {
                 cm?.getNetworkCapabilities(cm.activeNetwork)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
             }.getOrDefault(true)
             incognito = ScopeHolder.scope == "incognito"
+            clock = System.currentTimeMillis()
             paired = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching { viewModel.linkPaired() }.getOrDefault(true) }
             delay(3_000)
         }
@@ -144,6 +150,13 @@ fun HomeScreen(viewModel: MainViewModel) {
                 Spacer(Modifier.width(8.dp))
                 Text(words, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                updateWords?.let { w ->
+                    Surface(shape = RoundedCornerShape(10.dp), color = MaterialTheme.colorScheme.primary.copy(alpha = 0.18f),
+                        modifier = Modifier.padding(end = 6.dp)) {
+                        Text(w, modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                    }
+                }
                 // Interpreting stays on until he ends it, and every line is then translated, not answered:
                 // he forgot it was on and asked ΠAN its name (2026-11-17). Say so where he looks.
                 interpreting?.let { lang ->
