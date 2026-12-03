@@ -948,6 +948,9 @@ class PanForegroundService : Service() {
             interpreter.onDraft = { say, voice, out -> if (!isMuted) tts.prepareLine(say, voice, out) }
             interpreter.onHandOver = { text -> mainHandler.post { onSpeech(text) } }
             interpreter.onNote = { note -> panLog(note) }
+            // A line neither phone of a talk nearby can translate: the hub's translator (board 1202).
+            interpreter.hubTranslate = { text, src, tgt -> serverClient.translateText(text, src, tgt) }
+            dev.pan.app.interpret.NearbyPeers.onTalk = { theirs -> mainHandler.post { peerTalk(theirs) } }
             tts.onPiece = { piece -> speechPieces.add(piece) }
             tts.onSpeakingStateChanged = { speaking ->
                 if (!speaking) shipSpeechTimes()
@@ -1672,10 +1675,43 @@ class PanForegroundService : Service() {
         }
     }
 
+    /**
+     * A talk with a phone nearby began (their language) or ended (null), board 1202: the interpreter
+     * loads this phone's owner's language with English (PeerPlan.loopLanguage) and the lines go to
+     * the other phone instead of being said here.
+     */
+    private fun peerTalk(theirs: String?) {
+        if (theirs == null) {
+            interpreter.theirs = null
+            interpreter.mine = dev.pan.app.interpret.PeerPlan.ENGLISH
+            if (sttEngine.interpreting) setInterpreter(null)
+            panLog("Talk with a phone nearby ended")
+            return
+        }
+        val mine = dev.pan.app.interpret.PeerPrefs.language(this)
+        serviceScope.launch(Dispatchers.Default) {
+            val lang = dev.pan.app.interpret.PeerPlan.loopLanguage(mine, theirs, interpreter.installed())
+            withContext(Dispatchers.Main) {
+                if (lang == null) {
+                    panLog("Talk with a phone nearby: no translator on this phone for $mine")
+                    dev.pan.app.interpret.NearbyPeers.stop("This phone has no translator for your language yet.")
+                    return@withContext
+                }
+                interpreter.mine = mine
+                interpreter.theirs = theirs
+                setInterpreter(lang)
+                panLog("Talk with a phone nearby: $mine with $theirs, interpreter $lang")
+            }
+        }
+    }
+
     private fun setInterpreter(lang: String?) {
         sttEngine.interpreting = lang != null
         dev.pan.app.stt.LiveWords.interpreting.value = lang
         interpreterVolume(lang != null)
+        // Translating stopped some other way (the hub heard "stop translating"): the talk nearby ends too.
+        if (lang == null && dev.pan.app.interpret.NearbyPeers.state.value is dev.pan.app.interpret.NearbyPeers.State.Talking)
+            dev.pan.app.interpret.NearbyPeers.stop("Translating stopped.")
         if (lang == null) {
             sttEngine.ear = null
             interpreter.end()
@@ -3780,6 +3816,21 @@ class PanForegroundService : Service() {
             // --es lang ja: load the interpreter now. Left to the hub, the phone only learns it is
             // interpreting from the reply to the first line, so that line never reached the other side.
             intent.getStringExtra("lang")?.let { setInterpreter(it) }
+        }
+        // TEST_PEER_NEARBY: drive a talk with a phone nearby from adb (board 1202), log tag NearbyPeers.
+        //   --es do start [--es name X --es lang el] | ask [--ei i 0] | yes | no | end
+        if (dev.pan.app.BuildConfig.DEBUG && intent?.action == "TEST_PEER_NEARBY") {
+            val peers = dev.pan.app.interpret.NearbyPeers
+            when (intent.getStringExtra("do")) {
+                "start" -> peers.start(this, intent.getStringExtra("name") ?: dev.pan.app.interpret.PeerPrefs.name(this),
+                    intent.getStringExtra("lang") ?: dev.pan.app.interpret.PeerPrefs.language(this))
+                "ask" -> (peers.state.value as? dev.pan.app.interpret.NearbyPeers.State.Looking)?.nearby
+                    ?.getOrNull(intent.getIntExtra("i", 0))?.let { peers.ask(it) }
+                "yes" -> peers.answer(true)
+                "no" -> peers.answer(false)
+                "end" -> peers.stop("Ended from adb.")
+            }
+            android.util.Log.i("NearbyPeers", "state: ${peers.state.value}")
         }
         // TEST_TTS_BENCH: clause build times, logged as "BENCH ..." under PiperTTS. No sound.
         //   adb shell am startservice -n dev.pan.app/.service.PanForegroundService \

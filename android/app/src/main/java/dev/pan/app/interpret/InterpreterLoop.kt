@@ -147,6 +147,14 @@ class InterpreterLoop @Inject constructor(
     /** A line for the app's own log, which reaches the hub: what was heard, said or left out. */
     var onNote: ((String) -> Unit)? = null
 
+    // Talking with another person's own ΠAN phone (board 1202, PeerPlan): [mine] is the language
+    // this phone's owner speaks, [theirs] the other person's. Outside such a talk the owner speaks
+    // English and the loop's language is the other side's, as before.
+    @Volatile var mine: String = PeerPlan.ENGLISH
+    @Volatile var theirs: String? = null
+    /** The hub's translator, for a line neither phone has a model for: (text, from, into) -> words. */
+    var hubTranslate: (suspend (String, String, String) -> String?)? = null
+
     private class Heard(val text: String, val lang: String, val say: String?, val handOver: Boolean,
                         val who: VoiceBook.Pick? = null, val voice: Int? = null)
 
@@ -190,6 +198,11 @@ class InterpreterLoop @Inject constructor(
         in OWN_EAR -> File(home, OWN_EAR[lang]!!).takeIf { File(it, "encoder.int8.onnx").exists() && senseDir != null && lidDir != null }
         else -> null
     }
+
+    /** The languages this phone can do alone, besides English. */
+    fun installed(): List<String> =
+        home?.listFiles()?.mapNotNull { f -> f.name.removePrefix("quickmt-en-").takeIf { f.name.startsWith("quickmt-en-") } }
+            ?.filter { canDo(it) }?.sorted().orEmpty()
 
     /** Whether this phone can do a language alone. */
     fun canDo(lang: String): Boolean =
@@ -321,8 +334,8 @@ class InterpreterLoop @Inject constructor(
         val t1 = SystemClock.elapsedRealtime()
         if (lang == "nospeech") return Heard("", "", null, false)
         // With a PAN on the other side, their words arrive as text. What the mic picks up of them
-        // here is the same line again.
-        if (PeerLink.on && lang != "en") return Heard("", "", null, false)
+        // here is the same line again. Only the owner's own language is his.
+        if (PeerLink.on && lang != mine) return Heard("", "", null, false)
         if (isEcho(text)) {
             VoiceEvents.emit("interp_echo", "text" to text)
             return Heard("", "", null, false)
@@ -330,6 +343,9 @@ class InterpreterLoop @Inject constructor(
         if (lang == "en" && (STOP.containsMatchIn(text) || TO_THEM.containsMatchIn(text) || TO_PAN.containsMatchIn(text)))
             return Heard(text, lang, null, true)
         if (lang == "en" && SAY_AGAIN.containsMatchIn(text)) return Heard(text, lang, lastSaid.ifBlank { null }, false, voice = lastVoice)
+        // His English, and this phone has no model for the other person's language: it goes as
+        // English, and their phone puts it into theirs (PeerPlan.lineOut).
+        if (PeerLink.on && lang == PeerPlan.ENGLISH && theirs != null && theirs != target) return Heard(text, lang, text, false)
         // Anything but his English goes into English. A third language this phone has no model
         // for is the hub's: it has more ears.
         val key = if (lang == "en") "en>$target" else "$lang>en"
@@ -364,8 +380,12 @@ class InterpreterLoop @Inject constructor(
             "text" to text, "say" to say, "person" to who?.person, "likeness" to who?.likeness, "voice" to voice)
         // A word the translator does not know comes back in English letters, with junk after it
         // (a mangled greeting, 2026-11-06). The hub's model can do better.
-        if (lang == "en" && target in OTHER_SCRIPTS && mostlyLatin(say)) return Heard(text, lang, null, true, who, voice)
+        // With a phone on the other side, the English goes and their phone translates it instead.
+        if (lang == "en" && target in OTHER_SCRIPTS && mostlyLatin(say))
+            return if (PeerLink.on) Heard(text, lang, "", false, who, voice) else Heard(text, lang, null, true, who, voice)
         if (say.isNotBlank() && latest == id && !PeerLink.on) onDraft?.invoke(say, voice, if (lang == "en") target else "en")
+        // No translation, with a phone on the other side: the line still goes, as it is or in English.
+        if (PeerLink.on && say.isBlank()) return Heard(text, lang, "", false, who, voice)
         return Heard(text, lang, say.ifBlank { null }, say.isBlank(), who, voice)
     }
 
@@ -387,22 +407,34 @@ class InterpreterLoop @Inject constructor(
         if (target in OTHER_SCRIPTS && mostlyLatin(say)) return
         sentOfLine = bareEnd(h.text)
         VoiceEvents.emit("peer_piece", "piece" to piece, "say" to say)
-        PeerLink.send(h.text, say, final = false)
+        PeerLink.send(PeerLine(h.text, "en", null, say, target, final = false))
     }
 
     /** The line is over: send what has not gone yet. */
     private fun finishPieces(h: Heard) {
         val target = language
+        val their = theirs ?: target ?: return
         val first = sentOfLine.isEmpty()
-        val rest = unsent(h.text).orEmpty()
-        val say = when {
-            first -> h.say.orEmpty()
-            bareEnd(rest).isNotEmpty() && target != null -> models["en>$target"]?.translate(rest, BEAM)?.trim().orEmpty()
-            else -> ""
+        val rest = if (first) h.text else unsent(h.text).orEmpty()
+        val english: String?
+        val direct: String?
+        if (mine == PeerPlan.ENGLISH) {
+            english = rest
+            direct = when {
+                their != target -> null
+                first -> h.say
+                bareEnd(rest).isNotEmpty() -> models["en>$target"]?.translate(rest, BEAM)?.trim()
+                else -> ""
+            }
+        } else {
+            // His own language into English on this phone; their phone takes it on from there.
+            english = h.say
+            direct = null
         }
         sentOfLine = ""
-        VoiceEvents.emit("peer_sent", "text" to say, "pieces_before" to !first)
-        PeerLink.send(h.text, say)
+        val line = PeerPlan.lineOut(rest, mine, their, english, direct)
+        VoiceEvents.emit("peer_sent", "text" to (line.say ?: line.pivot).orEmpty(), "pieces_before" to !first)
+        PeerLink.send(line)
     }
 
     private fun one(model: QuickMt.Model, sentence: String, lang: String): String? =
@@ -414,14 +446,25 @@ class InterpreterLoop @Inject constructor(
         return if (lang == "ja") marked.flatMap { JaSentences.split(it) } else marked
     }
 
-    /** A line from the other person's PAN: translate it and say it to him. */
-    private fun fromPeer(text: String, lang: String) {
+    /** A line from the other person's PAN: say it to him, translated here when it has to be (PeerPlan.lineIn). */
+    private fun fromPeer(line: PeerLine) {
         scope.launch {
-            val model = models["$lang>en"] ?: return@launch
             val t0 = SystemClock.elapsedRealtime()
-            val say = sentences(text, lang).mapNotNull { one(model, it.trim(), lang) }.joinToString(" ")
-            VoiceEvents.emit("peer_line", "text" to text, "say" to say, "mt_ms" to (SystemClock.elapsedRealtime() - t0))
-            if (say.isNotBlank()) onLine?.invoke(Line(text, lang, say, System.currentTimeMillis(), VOICES[1], "en"))
+            val own = mine
+            val plan = PeerPlan.lineIn(line, own) { models.containsKey(it) }
+            val say = when (plan) {
+                is PeerPlan.In.Say -> plan.text
+                is PeerPlan.In.Translate -> {
+                    val model = models[plan.key] ?: return@launch
+                    sentences(plan.text, plan.src).mapNotNull { one(model, it.trim(), plan.src) }.joinToString(if (own in NO_SPACES) "" else " ")
+                }
+                // Neither phone has a model for it: the hub's translator, the big model only after it.
+                is PeerPlan.In.Hub -> runCatching { hubTranslate?.invoke(plan.text, plan.src, own) }.getOrNull().orEmpty()
+                PeerPlan.In.Nothing -> ""
+            }
+            VoiceEvents.emit("peer_line", "text" to line.text, "lang" to line.lang, "say" to say,
+                "how" to plan.javaClass.simpleName, "ms" to (SystemClock.elapsedRealtime() - t0))
+            if (say.isNotBlank()) onLine?.invoke(Line(line.text, line.lang, say, System.currentTimeMillis(), VOICES[1], own))
         }
     }
 
@@ -436,7 +479,8 @@ class InterpreterLoop @Inject constructor(
         pending = stoppedAt to job
         if (PeerLink.on) scope.launch {
             val h = runCatching { job.await() }.getOrNull() ?: return@launch
-            if (h.lang == "en" && h.say != null && !h.handOver && latest == stoppedAt && committed != stoppedAt) sendPiece(h)
+            // Pieces only from English into the language loaded here: the piece rules are English ones.
+            if (h.lang == "en" && mine == "en" && theirs == language && h.say != null && !h.handOver && latest == stoppedAt && committed != stoppedAt) sendPiece(h)
         }
         VoiceEvents.emit("interp_pause", "samples" to pcm.size)
     }
@@ -467,7 +511,7 @@ class InterpreterLoop @Inject constructor(
                 h.handOver -> onHandOver?.invoke(h.text)
                 h.say != null -> {
                     h.who?.let { book?.keep(it); usual[it.person] = h.lang }
-                    if (PeerLink.on && h.lang == "en") {
+                    if (PeerLink.on && h.lang == mine) {
                         finishPieces(h)
                         return@launch
                     }

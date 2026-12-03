@@ -2161,6 +2161,20 @@ router.post('/voice/warm', async (req, res) => {
   } catch (e) { console.warn('[/voice/warm]', e?.message); }
 });
 
+// POST /api/v1/translate — a line for a talk with a phone nearby that neither phone can translate
+// (board 1202, peer-translate.js): the hub's translator first, the smart model last.
+// { text, src, tgt } -> { ok, text, by } or { ok: false }.
+router.post('/translate', async (req, res) => {
+  try {
+    const { translateForPeer } = await import('../peer-translate.js');
+    const r = await translateForPeer(req.body?.text, req.body?.src, req.body?.tgt);
+    res.json(r ? { ok: true, ...r } : { ok: false });
+  } catch (e) {
+    console.warn('[/translate]', e?.message);
+    res.status(500).json({ ok: false, error: e.message });
+  }
+});
+
 // POST /api/v1/reading — how a line in another script is said, in Latin letters, word by word
 // with a short meaning for each (reading.js). The phone asks after it has spoken an interpreted
 // line, so nothing waits on this. { text, lang } -> { ok, romaji, words } or { ok: false } for a
