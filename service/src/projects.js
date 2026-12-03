@@ -397,7 +397,8 @@ export async function projectTurn(text) {
   }
   if (r.list === 'all_projects') return projectListTurn();
   const f = focusNotes(notes, t, r);
-  return { ask: answerPrompt(f.notes, t, notes.written_at), why: r.why, scope: f.scope };
+  // context: the focused notes as text, for the smart model's own prompt (smart-context.js, Dec 3).
+  return { ask: answerPrompt(f.notes, t, notes.written_at), why: r.why, scope: f.scope, context: (() => { try { return renderNotes(f.notes).slice(0, 4000); } catch { return ''; } })() };
 }
 
 /**

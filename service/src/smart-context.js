@@ -1,0 +1,58 @@
+// What the smart model gets besides the talk (the owner, Dec 3: "start with 1"): it only had the
+// date, the last lines and his line, so it did not know who he is, what he already told it or what
+// his projects are, and asked about his Medallion it said the notes do not hold it.
+//
+// Blocks, in this order, each with a size limit:
+//   who      his name and the standing facts about him (settings display_name, about_him)
+//   sheet    the talk sheet (talk-sheet/: facts he gave, his corrections, the topic, his open question)
+//   project  the notes of the project his line is about (projects.js projectTurn, focused)
+//   place    the situation line the hub already builds (where his phone is, time of day)
+// By the scrub level (scrub-level.js): 'off' (his own Claude) sends them as they are; 'full' and
+// 'names' send only the sheet's outside blocks and the situation, through the scrub, never his
+// projects or who he is.
+//
+// No memory search hits (replay Dec 3, 88 of his lines judged blind by his own Claude: with them the
+// new prompt lost 19 to 23; the hits brought old notes that had nothing to do with his line, and the
+// search waited up to 300 ms before the smart model could start).
+import { get } from './db.js';
+import { scrubLevel } from './scrub-level.js';
+import { sheetFor, render } from './talk-sheet/sheet.js';
+
+export const CONTEXT_LIMITS = { who: 300, sheet: 1200, project: 3500, place: 300 };
+
+const setting = (key) => {
+  try { return String(get('SELECT value FROM settings WHERE key = :k', { ':k': key })?.value || '').replace(/^"|"$/g, '').trim(); } catch { return ''; }
+};
+const clip = (s, n) => { const t = String(s || '').replace(/[ \t]+/g, ' ').trim(); return t.length > n ? t.slice(0, n - 1).trimEnd() + '…' : t; };
+
+/** His name and the standing facts about him, or ''. */
+export function whoHeIs() {
+  const name = setting('display_name'), about = setting('about_him');
+  return clip([name ? `His name is ${name}.` : '', about].filter(Boolean).join(' '), CONTEXT_LIMITS.who);
+}
+
+/** The talk sheet for this device as text; only its outside blocks unless open. */
+export function sheetText(device, { open = false } = {}) {
+  try { return clip(render(sheetFor(String(device || 'none')), { outside: !open }), CONTEXT_LIMITS.sheet); } catch { return ''; }
+}
+
+/**
+ * Pure: the blocks as one text, in the fixed order, by the scrub level. Each part is already text.
+ * { who, sheet, project, place, level }
+ */
+export function assembleContext({ who = '', sheet = '', project = '', place = '', level = 'full' } = {}) {
+  const open = level === 'off';
+  const out = [];
+  if (open && who) out.push(`About him: ${clip(who, CONTEXT_LIMITS.who)}`);
+  if (sheet) out.push(`This talk so far, kept by ΠAN:\n${clip(sheet, CONTEXT_LIMITS.sheet)}`);
+  if (open && project) out.push(`His project notes (answer from these when he asks about the project):\n${clip(project, CONTEXT_LIMITS.project)}`);
+  if (place) out.push(clip(place, CONTEXT_LIMITS.place));
+  return out.join('\n\n');
+}
+
+/** The whole extra context for one turn, by the hub's scrub level. */
+export function smartContext({ device = '', project = '', place = '' } = {}) {
+  const level = scrubLevel();
+  const open = level === 'off';
+  return assembleContext({ who: open ? whoHeIs() : '', sheet: sheetText(device, { open }), project: open ? project : '', place, level });
+}

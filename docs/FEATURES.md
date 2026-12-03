@@ -3449,6 +3449,20 @@ below are before / after on the same day.
   world questions (the HIS_WORLD guard is skipped; a line classifyFast marks sensitive still stays home),
   and lines the voice model would keep as short talk unless `readerMayAnswer` lets it answer them
   itself. For a smart model that is his own (his Claude plan). Set on the owner's hub Dec 3, Craft 219.
+- **What the smart model gets besides the talk (Dec 3, the owner: "start with 1 and 6"; `service/src/smart-context.js`, `smart-more.js`, `router.js`, `projects.js`).**
+  On the smart-more path (bigAsk smart branch, the world smart branch) the prompt carries, in this
+  order and each with a size limit: who he is (settings `display_name`, `about_him`), the talk sheet
+  (talk-sheet/ render: facts he gave, his corrections, topic, open question), the focused notes of the
+  project his line is about (projectTurn now returns `context`), and the situation line. No memory
+  search hits: on the replay they lost 19 to 23 (old unrelated notes, and a 300 ms wait before the
+  smart model). The prompt also says a short line gets a short reply, and "don't reply" gets a few
+  words at most. By the scrub level: `off` sends them as they are; `full`
+  and `names` send only the sheet's outside blocks and the situation, through the scrub. With
+  `smart_model_more=all` and `cloud_scrub=off` a project question goes to the kept-open smart model
+  (kind PROJECT, streamed) with its notes, not to a fresh Claude Haiku. The hub prompt (hubPrompt)
+  ends with "Answer in the language of his line." (hub-model-tiers bench: without it hub models
+  answered Greek and Japanese corrections in English). Replay bench: `service/src/evals/smart-context/`
+  (gitignored; runs on the hub against dev, judged blind by his own Claude).
 - **Take out before it leaves: the scrub level (Dec 3, the owner: "there should be scrubness, like settings... on by default... part of the developer options"; `service/src/scrub-level.js`, `llm.js`, `routes/smart-model.js`, app `ui/settings/SmartModel.kt`).**
   Setting `cloud_scrub` for prompts to cloud-tier models: `full` (default: the pattern scrub, anonymize.js,
   plus his people and towns swapped, mask.js), `names` (only the swap) or `off` (nothing taken out).

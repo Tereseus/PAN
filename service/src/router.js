@@ -34,6 +34,7 @@ import { smartModel, smartModelMissing, noSmartModelLine } from './smart-model-p
 import { smartMoreOn, smartMoreAll, lineKind, smartMorePrompt, SMART_FIRST_MS } from './smart-more.js';
 import { noteAnswerer } from './answered-by.js';
 import { scrubLevel } from './scrub-level.js';
+import { smartContext } from './smart-context.js';
 import { talkSheetStart, talkSheetActs, talkSheetReply, talkSheetMode, talkSheetAfter } from './talk-sheet/index.js';
 import { projectTurn, projectAnswerModel, projectReply, projectListTurn } from './projects.js';
 import { recordTiming, step } from './voice-timing.js';
@@ -471,7 +472,7 @@ function worldCloudWebAlways() {
 // Words that tie a world question to him or to where he is: such a line stays on the hub.
 const HIS_WORLD = /\b(?:my|mine|our|ours|we|us|here|near(?:by)?|around (?:me|here)|local|this area|my area|where i)\b/i;
 // The lines "use the smart model more" sends up (smart-more.js): real thought, and something to come up with.
-const SMART_MORE_KINDS = new Set(['THINK', 'ASKED', 'LOST', 'ABOUT_TALK', 'KIND']);
+const SMART_MORE_KINDS = new Set(['THINK', 'ASKED', 'LOST', 'ABOUT_TALK', 'KIND', 'PROJECT']);
 const HUB_TEMPERATURE = 0.3;   // steadier facts: at the default, phi4-mini named Inception once and Interstellar the next time (Nov 16)
 const HUB_SENTENCES = 3;       // a hub model's spoken reply stops after this many sentences (plainAsReply)
 const WORLD_LOCAL_MS = 4000;   // a hub model reads the prompt before its first word; past this the voice model answers
@@ -568,7 +569,7 @@ const HUB_HINTS = {
   THREAD: 'The "Earlier in this talk" lines are from this same talk with him; "my AI" in his line is you.',
 };
 function hubPrompt(kind, middle, selfLine) {
-  return [HUB_FIXED, selfLine, ...middle, `Kind of line: ${kind}.${HUB_HINTS[kind] ? ' ' + HUB_HINTS[kind] : ''}`].filter(Boolean).join('\n\n');
+  return [HUB_FIXED, selfLine, ...middle, `Kind of line: ${kind}.${HUB_HINTS[kind] ? ' ' + HUB_HINTS[kind] : ''} Answer in the language of his line.`].filter(Boolean).join('\n\n');
 }
 // The hub model reads every word of its prompt before its first word, on a processor with no
 // graphics card: about 165 words a second (Nov 28, pan-gemma-r4: 113 tokens in 0.66 s, 853 in
@@ -4117,6 +4118,7 @@ async function* routeStreamTurn(text, context = {}) {
   // models are idle. Read later, the embedder waited behind the hub model's answer and the line
   // counted as private for want of an embedding (dev, Dec 2: 1.2 s, no vector).
   const kindSoon = smartMoreOn(context.device_id) ? lineKind(text).catch(() => 'his') : null;
+  let projectContext = '';
   // The talk sheet (talk-sheet/, board 1206): the move on his line, read now beside the rest.
   const sheetSoon = !interpreting && !claudeQuiet && context.wearer !== false ? talkSheetStart(text, context) : null;
   // "Use the smart model more" (smart-more.js): on for this device, ΠAN not told to keep Claude quiet, and a smart model to ask.
@@ -4641,6 +4643,13 @@ answer an earlier question, and do not narrate what the context blocks mention.`
   // reader start over, about 3 s on every turn on Nov 14. The turn's fix is still recorded.
   const asksSituation = ASKS_SITUATION.test(String(text || ''));
   const situationLine = (asksSituation ? null : warmedSituation(context)) ?? stickySituation(situationFor(context), context, { renew: asksSituation });
+  // What the smart model gets besides the talk (smart-context.js, the owner Dec 3): who he is, the talk
+  // sheet, his project notes, where he is, by the scrub level. No memory hits (replay Dec 3).
+  const smartExtra = async () => {
+    try {
+      return smartContext({ device: context.device_id, project: projectContext, place: situationLine || '' });
+    } catch { return ''; }
+  };
   // Given it on every turn (hub bench, 2026-11-03), Syrinx used it well when asked ("You're in
   // Firefox, working on a map creation project" against "I don't have a record") but called
   // "How's it going?" room talk. So until a retrain includes the line: only when he asks about
@@ -4879,8 +4888,10 @@ answer an earlier question, and do not narrate what the context blocks mention.`
       mark('world_lookup_web');
       let day = '';
       try { day = new Date().toLocaleDateString('en-GB', { timeZone: hisTimeZone(), weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }); } catch { day = new Date().toDateString(); }
+      const extraCtx = smartWorld ? await smartExtra() : '';
       const cloudPrompt = [
         `Today is ${day}. You are a voice assistant answering a question about the world.`,
+        extraCtx,
         'Answer the way you would say it out loud: one to three short sentences, the answer first, no lists, no markdown.',
         'Use the notes when they hold the answer. Otherwise answer from what you know, and if it may have changed since you learned it, say so in a few words. Never make up a number or a date.',
         smartWorld ? 'Answer in the language of his question.' : '',
@@ -4963,10 +4974,10 @@ answer an earlier question, and do not narrate what the context blocks mention.`
   // date go, scrubbed (_skipAnonymize false) and with his people and towns swapped (mask.js).
   const bigAsk = async function* (prompt, kind, extra = '') {
     if (SMART_MORE_KINDS.has(kind) && smartMoreNow() && (smartMoreAll(context.device_id) || (await (kindSoon || lineKind(text))) === 'world')) {
-      console.log(`[routeStream] ${kind} line${smartMoreAll(context.device_id) ? ', every line goes up scrubbed' : ', nothing private'} - ${smartModel()} answers (smart model more)`);
+      console.log(`[routeStream] ${kind} line${smartMoreAll(context.device_id) ? (scrubLevel() === 'off' ? ', every line goes up as is' : ', every line goes up scrubbed') : ', nothing private'} - ${smartModel()} answers (smart model more)`);
       try { recordTiming({ turn: context.turn_id, device: context.device_id, stage: 'path', path: 'smart_more' }); } catch {}
       noteAnswerer(context.turn_id, 'smart', smartModel(), scrubLevel() !== 'off');
-      yield* plainAsReply(askAIStreamWithFallback(smartMorePrompt(kind, text, historyBlock), { ...streamOpts, caller: 'router-smart-more', _skipAnonymize: false,
+      yield* plainAsReply(askAIStreamWithFallback(smartMorePrompt(kind, text, historyBlock, undefined, await smartExtra()), { ...streamOpts, caller: 'router-smart-more', _skipAnonymize: false,
         maxTokens: 400, timeout: 60_000, chain: [smartModel(), hubBig || worldModel(context.device_id), ...cloudFirst()].filter(Boolean).slice(0, 3),
         firstTokenMs: SMART_FIRST_MS, temperature: HUB_TEMPERATURE }), HUB_SENTENCES);
       return;
@@ -5191,6 +5202,16 @@ answer an earlier question, and do not narrate what the context blocks mention.`
         console.log(`[routeStream] project list (${proj.why}) from the notes, no model`);
         notePath('project_list');
         yield JSON.stringify({ intent: 'query', addressed: 0.9, response: proj.say });
+        return;
+      }
+      // Everything to his own smart model, unscrubbed (smart_model_more all, cloud_scrub off): his
+      // kept-open Claude answers with the project's notes in its prompt, streamed, instead of a fresh
+      // Claude Haiku (4.8 s to a whole answer in the car, Dec 3).
+      if (proj?.ask && !claudeQuiet && smartMoreAll(context.device_id) && scrubLevel() === 'off' && smartMoreNow()) {
+        projectContext = proj.context || '';
+        console.log(`[routeStream] project question (${proj.why}) - the smart model answers with his project notes (smart model more)`);
+        notePath('project');
+        yield* bigAsk('', 'PROJECT');
         return;
       }
       if (proj?.ask && !claudeQuiet) {
