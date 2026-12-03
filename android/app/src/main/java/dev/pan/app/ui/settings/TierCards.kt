@@ -280,8 +280,6 @@ internal fun TierCards(viewModel: SettingsViewModel, snackbar: SnackbarHostState
                 })
         }
     }
-    // The smart model's switches (SmartModelSwitches.kt): use it more, keep it ready, what is taken out.
-    SmartModelSwitches(viewModel, snackbar)
     HorizontalDivider()
 }
 

@@ -477,6 +477,9 @@ fun SettingsScreen(
             }
             // The data dividend switch (DividendSwitch.kt, task 1095, the owner Nov 27). Owner only.
             DividendSwitch(viewModel, snackbarHostState)
+            // What may leave the home (SmartModelSwitches.kt, the owner Dec 3): Use the smart model more,
+            // and Anonymity with Developer options on.
+            SmartModelSwitches(viewModel, snackbarHostState)
             }
             if (page == "diagnostics") {
             // What is running now (owner's devices, only while something runs), then How ΠAN works

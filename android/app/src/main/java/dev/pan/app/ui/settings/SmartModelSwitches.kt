@@ -24,11 +24,11 @@ import kotlinx.coroutines.launch
 import org.json.JSONObject
 
 /**
- * The smart model's switches, under the How ΠAN works cards (TierCards.kt), owner's devices only:
- * "Use the smart model more" (service/src/smart-more.js), "Keep the smart model ready"
- * (smart-ready.js, only for a Claude smart model) and, with Developer options on, "Take out before it
- * leaves" (scrub-level.js). They were on the old Smart model section, which has not been shown since
- * the cards replaced it in 0.5.74 (the owner, Dec 3: "where even is that?").
+ * What may leave the home, on the Privacy page, owner's devices only: "Use the smart model more"
+ * (service/src/smart-more.js) and, with Developer options on, "Anonymity" (scrub-level.js: full,
+ * names or off). They were on the old Smart model section, not shown since the cards replaced it in
+ * 0.5.74 (the owner, Dec 3: "where even is that?"). Keeping the smart model ready (smart-ready.js)
+ * has no switch: it is always on (the owner, Dec 3).
  */
 @Composable
 internal fun SmartModelSwitches(viewModel: SettingsViewModel, snackbar: SnackbarHostState) {
@@ -36,14 +36,11 @@ internal fun SmartModelSwitches(viewModel: SettingsViewModel, snackbar: Snackbar
     var loaded by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var more by remember { mutableStateOf(false) }
-    var keepReady by remember { mutableStateOf(true) }
-    var keepReadyShown by remember { mutableStateOf(false) }
     var scrub by remember { mutableStateOf("full") }
     val developer by rememberDeveloperMode()
 
     fun read(o: JSONObject) {
         more = o.optBoolean("more")
-        o.optJSONObject("keepReady")?.let { keepReady = it.optBoolean("on", true); keepReadyShown = it.optBoolean("claude") }
         scrub = o.optString("scrub", "full")
         loaded = true
     }
@@ -64,13 +61,9 @@ internal fun SmartModelSwitches(viewModel: SettingsViewModel, snackbar: Snackbar
         SwitchRow("Use the smart model more",
             "Questions that need real thought or knowledge go to your smart model, not the small models on your computer. Better answers, a little slower to start.",
             more, !busy) { on -> scope.launch { put("/api/v1/setup/smart-model/more", JSONObject().put("on", on)) { more = it.optBoolean("more", on) } } }
-        if (keepReadyShown) {
-            SwitchRow("Keep the smart model ready", "Keeps your smart model's program running so answers start in about a second.",
-                keepReady, !busy) { on -> scope.launch { put("/api/v1/setup/smart-model/keep-ready", JSONObject().put("on", on)) { keepReady = it.optJSONObject("keepReady")?.optBoolean("on", on) ?: on } } }
-        }
         if (developer) {
-            Text("Take out before it leaves", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(top = 8.dp))
-            Text("What is removed from a question before it goes to a model outside your home. Developer option.",
+            Text("Anonymity", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(top = 8.dp))
+            Text("What is taken out of a question before it goes to a model outside your home. Developer option.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             for ((level, label) in SCRUB_CHOICES) {
                 Row(
