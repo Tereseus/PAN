@@ -3429,6 +3429,32 @@ below are before / after on the same day.
 - **Where your turns' time goes (board 1065, Dec 2; `tiers.js turnBreakdown`, `routes/model-setup.js`, `scripts/push-pan-models.ps1`, `voice-reader.js`).** The PAN Models page (`/pan-models.html`) has a card above "What actually ran": per model that answered his real turns (last 30 within 14 days, medians) the first word, then sending (the phone sending his line), hub checks, reading (the model reading its prompt), writing (from then to its first words, waiting for the model included) and voice (the words back and the phone's voice starting), and each model's reading and writing speed in tokens a second against the owner's targets (read 400 to 500, write 30, first word about 0.7 s), each marked on target, under target or far under in words, not only colour. `GET /api/v1/setup/models/tiers` now also returns `breakdown: { models, target }`. The voice model's writing speed was never recorded: a turn stops reading the stream once it has its reply, so the server's own timings (in its last event) never came; the hub now counts the streamed pieces (one token each) and their time, row `part: 'reply', counted: 1`. First numbers (Dec 1 to 2, while the read ahead was broken): Syrinx r24 first word 4.1 s, reading 2.0 s at 231 tokens a second; Gemma r4 2.9 s, 252 read and 19 written a second. Test: `__tests__/tiers.test.js`.
 - **The same cards on the Windows setup page (Nov 29; `service/public/setup/index.html`, `server.js` `/setup/bench-reference.json`).** Step 2 (AI Brain) of the first run page at `/setup/` shows How ΠAN works above the sign in options, built like TierCards.kt: three cards of one width, smart model, hub, phone; front RIGHT (BY ITSELF on the phone card) and SPEED with the same words and notes ("your test", "our test", "your average", "not tested yet", "not timed yet"). Scores come from the same hub answers the app reads: `GET /api/v1/setup/models/tiers` (hub rows, speeds) and `GET /api/v1/setup/smart-model/choices` (the pick, `bench`, `own`), both owner only, which a browser on the hub computer itself is. When those do not answer, the smart card shows our shipped numbers from `service/src/bench-reference.json` (served without login at `/setup/bench-reference.json`, bench numbers only) with Claude as the pick and says "our test"; the hub card says "not tested yet" and its back "The hub has not said yet." Tap turns a card over to the same lines (a line opens to what runs there with its bench line and a ✓). Read only here: no picking and no Test buttons (those stay in the app's Settings); phone speed is the hub's `speeds.phone`, since the phone's own timings stay on the phone. Each card is told apart by its name and the smart card by a thicker border, never by colour alone. Checked in a browser with made up hub answers and with the owner API down (no console errors apart from the two expected 404s).
 
+- **Use the smart model more (Dec 2, the owner; `service/src/smart-more.js`, `router.js`, `reader-alone.js`, `routes/smart-model.js`, app `ui/settings/SmartModel.kt`).**
+  A switch under the smart model picker: "Use the smart model more". Setting `smart_model_more`
+  (`on`, `bench` for devices ending in -bench, else off); `GET /api/v1/setup/smart-model/choices`
+  carries `more`, `PUT /api/v1/setup/smart-model/more {on}` sets it (owner only). When on, and a
+  smart model is there (`smartModelMissing()` null) and ΠAN is not told to keep Claude quiet, every
+  line is sorted by meaning at the start of the turn (`lineKind`, router `kindSoon`): its embedding
+  against `private-labels.json` (made-up lines in 15 languages and slang, classes `world`, `talk`,
+  `his`, written by GLM-5.3 Flash, `F:/pan-finetune/smartmore/gen_private.py`). `world` and `talk`
+  must beat `his` by `PRIVATE_BAR.over`; a close call, no embedding or labels not ready is `his`.
+  - `world` (a plain question, advice, an opinion, something to make up): a world question in any
+    language (`worldQ`), straight to the smart model without waiting for the voice model: the world
+    path with looked up notes (path `world_smart`), or the ASKED rule through `bigAsk` (path
+    `smart_more`); the hub model behind it when the smart model gives no first word in
+    `SMART_FIRST_MS` (9 s).
+  - `talk` (greetings, thanks, yes and no, "can you hear me"): the voice model, quickest.
+  - `his` (health, money, the people close to him, where he is, private work, accounts, legal
+    matters, what he told PAN): stays on the hub as before; the voice model keeps only short lines
+    and actions (as `voice_reader_alone`), the rest goes to the hub model.
+  A [THINK] line that is not `his` also goes to the smart model. Only his line, the last six lines
+  of the talk and the date go up (`smartMorePrompt`, or the world prompt): never his name, where he
+  is, his memory or his notes; scrubbed (`anonymizeForAI`) and his people and towns swapped
+  (mask.js); told to answer in the language of his line. `reader-alone.js wordCount` now counts
+  Chinese and Japanese by characters (a whole Japanese question was one word).
+  Bench: `src/evals/smart-more/private_bench.mjs` (held-out made-up lines) and `turns_bench.mjs`
+  (13 made-up turns on a dev hub, off then on). Test: `__tests__/smart-more.test.js`.
+
 - **The smart model picker (app 0.5.62 / versionCode 191, hub Craft 109, Nov 27; task 1091).**
   Settings > Voice and sounds > Smart model (`ui/settings/SmartModel.kt`), owner only. The hub
   lists what IT can use (`service/src/smart-model-pick.js` `smartModelChoices()`): Claude (Claude

@@ -8,6 +8,7 @@ import { Router } from 'express';
 import { checkSmartModel } from '../smart-model.js';
 import { smartModel, smartModelChoices, setSmartModel } from '../smart-model-pick.js';
 import { startTest, testState } from '../smart-model-test.js';
+import { smartMoreOn, setSmartMore } from '../smart-more.js';
 
 const router = Router();
 
@@ -22,6 +23,8 @@ router.get('/choices', async (req, res) => {
   try {
     const { openRouterConnected } = await import('../openrouter-connect.js');
     res.json({ ok: true, current: smartModel(), choices: await smartModelChoices(), test: testState(),
+      // "Use the smart model more" (smart-more.js): on for every device or not.
+      more: smartMoreOn(''),
       // Connect OpenRouter (board 1127): open `start` in a browser on the hub computer.
       openrouter: { connected: openRouterConnected(), start: '/api/v1/setup/smart-model/openrouter/start' } });
   }
@@ -66,6 +69,15 @@ router.get('/openrouter/callback', async (req, res) => {
     ? `<h2>OpenRouter is connected.</h2><p>${picked ? 'ΠAN will ask DeepSeek V4.1 Flash through OpenRouter for hard questions.' : 'You can pick an OpenRouter model on the smart model screen.'} You can close this page.</p>`
     : `<h2>OpenRouter is not connected.</h2><p>${r.error.replace(/[<>&]/g, '')}</p>`;
   res.status(r.ok ? 200 : 400).type('html').send(`<!doctype html><meta charset="utf-8"><title>ΠAN</title><body style="font-family:sans-serif;max-width:32em;margin:3em auto">${body}</body>`);
+});
+// "Use the smart model more" (smart-more.js): { on: true | false }.
+router.put('/more', (req, res) => {
+  if (req.user?.role !== 'owner') return res.status(403).json({ error: 'owner only' });
+  try {
+    const on = setSmartMore(req.body?.on === true);
+    console.log(`[PAN Settings] smart_model_more -> ${on ? 'on' : 'off'} (from ${req.headers['x-device-name'] || req.ip})`);
+    res.json({ ok: true, more: on });
+  } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
 });
 router.put('/', async (req, res) => {
   if (req.user?.role !== 'owner') return res.status(403).json({ error: 'owner only' });

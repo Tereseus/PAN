@@ -9,6 +9,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -46,6 +47,7 @@ internal fun SmartModelSection(viewModel: SettingsViewModel, snackbar: SnackbarH
     var current by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var testing by remember { mutableStateOf<SmartTest?>(null) }
+    var more by remember { mutableStateOf(false) }
 
     fun readTest(o: JSONObject?): SmartTest? {
         if (o == null || o.optBoolean("finished", true)) return null
@@ -63,6 +65,7 @@ internal fun SmartModelSection(viewModel: SettingsViewModel, snackbar: SnackbarH
                 o.optString("own"), o.optInt("test_min", 2))
         }
         current = r.second.optString("current")
+        more = r.second.optBoolean("more")
         testing = readTest(r.second.optJSONObject("test"))
     }
 
@@ -83,6 +86,15 @@ internal fun SmartModelSection(viewModel: SettingsViewModel, snackbar: SnackbarH
         busy = false
         if (r == null || r.first != 200) snackbar.showSnackbar("ΠAN could not change that right now.")
         else current = r.second.optString("current", id)
+    }
+
+    // "Use the smart model more" (service/src/smart-more.js): more turns go to the smart model, private ones stay home.
+    suspend fun setMore(on: Boolean) {
+        busy = true
+        val r = viewModel.hub("PUT", "/api/v1/setup/smart-model/more", JSONObject().put("on", on))
+        busy = false
+        if (r == null || r.first != 200) snackbar.showSnackbar("ΠAN could not change that right now.")
+        else more = r.second.optBoolean("more", on)
     }
 
     LaunchedEffect(Unit) { load() }
@@ -127,6 +139,17 @@ internal fun SmartModelSection(viewModel: SettingsViewModel, snackbar: SnackbarH
                 }
             }
         }
+    }
+    Row(
+        Modifier.fillMaxWidth().clickable(enabled = !busy) { scope.launch { setMore(!more) } }.padding(vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text("Use the smart model more", style = MaterialTheme.typography.bodyLarge)
+            Text("Questions that need real thought or knowledge go to your smart model, not the small models on your computer. Slower to start, about 3 seconds, and better answers. Anything private stays on your computer, and names, numbers and addresses are taken out first.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Switch(checked = more, enabled = !busy, onCheckedChange = { scope.launch { setMore(it) } })
     }
     HorizontalDivider()
 }

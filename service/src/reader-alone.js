@@ -13,6 +13,19 @@ export const SHORT_WORDS = 6;
 /** True when the voice model may answer this line itself. */
 export function readerMayAnswer(text, intent) {
   if (!TALK.has(String(intent || '').toLowerCase())) return true;
-  const words = String(text || '').match(/[\p{L}\p{N}']+/gu) || [];
-  return words.length <= SHORT_WORDS;
+  return wordCount(text) <= SHORT_WORDS;
+}
+
+/**
+ * Words in a line, in any script: runs of letters split by spaces, and for writing with no spaces
+ * (Chinese, Japanese) about one word per two characters. Before Dec 2 a whole Japanese question
+ * counted as one word, so the voice model kept it as short talk.
+ */
+export function wordCount(text) {
+  let n = 0;
+  for (const w of String(text || '').match(/[\p{L}\p{N}']+/gu) || []) {
+    const close = (w.match(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/gu) || []).length;
+    n += close ? Math.ceil(close / 2) : 1;
+  }
+  return n;
 }

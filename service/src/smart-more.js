@@ -1,0 +1,113 @@
+// "Use the smart model more" (the owner, Dec 2 2026): a switch that sends more turns to the person's
+// own smart model instead of the hub's small models. For almost everyone the smart model is a cloud
+// model, so a turn goes up only when it holds nothing of the person's private life; a private turn
+// stays on the hub as before.
+//
+// Setting smart_model_more: 'on' (every device), 'bench' (devices ending in -bench), else off.
+// When on (router.js):
+//   - the voice model keeps only short talk and its own actions (as voice_reader_alone);
+//   - the lines it hands up ([THINK] and the rest) and questions about the world go to the smart
+//     model first, the hub model behind it when the smart model does not start in time;
+//   - a line that reads as private by meaning (private-labels.json: health, money, the people close
+//     to him, where he is, private work, accounts, legal matters, what he told PAN) stays on the hub.
+// What goes up: his line, the last few lines of the talk and the date. Never his name, where he is,
+// his memory or his notes. The prompt is scrubbed on the way (anonymizeForAI: emails, numbers, card
+// and ID numbers, addresses) and his people and towns are swapped for stand-ins (mask.js) because the
+// smart model is a cloud model.
+//
+// Private or not is decided by meaning, never by words: the line's embedding is compared with
+// labelled lines in 15 languages and slang. When it cannot be read (the embedder is down, the labels
+// are not ready) the line counts as private and stays home.
+
+import { join, dirname } from 'path';
+import { fileURLToPath } from 'url';
+import { get, run } from './db.js';
+import { labelSet, lineVector } from './meaning-gate.js';
+import { classScores } from './project-focus.js';
+import { cosineSimilarity } from './memory/embeddings.js';
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const PRIVATE = labelSet('private-label', join(HERE, 'private-labels.json'), { his: 'his', world: 'world', talk: 'talk' });
+
+// World and talk must win clearly; a close call stays home. Held-out bench, Dec 2 (668 made-up lines
+// in 15 languages and slang, evals/smart-more/private_bench.mjs; only a line read as world leaves the
+// house): at 0.03, 1 of 241 private lines would go up (a product code name, in Japanese), 203 of 248
+// plain ones go up (Greek keeps the most home) and 167 of 179 short talk lines stay with the voice
+// model. At 0.02: 3 private up, 208 plain; at 0.05: 1 and 184.
+export const PRIVATE_BAR = { over: 0.03 };
+// The smart model's first word, past which the hub model answers instead. Claude through the
+// person's sign in starts in about 2 to 4 s.
+export const SMART_FIRST_MS = 9000;
+export const prepareSmartMore = () => PRIVATE.prepare();
+setTimeout(() => { PRIVATE.prepare(); }, 90_000).unref?.();
+
+/** Whether the switch is on for this device. */
+export function smartMoreOn(deviceId) {
+  try {
+    const v = String(get("SELECT value FROM settings WHERE key = 'smart_model_more'")?.value || '').replace(/^"|"$/g, '').trim().toLowerCase();
+    return v === 'on' || v === 'all' || (v === 'bench' && /-bench$/.test(String(deviceId || '')));
+  } catch { return false; }
+}
+
+/** Turn the switch on or off for every device (the phone's Smart model settings). */
+export function setSmartMore(on) {
+  run("INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES ('smart_model_more', :v, datetime('now','localtime'))", { ':v': on ? 'on' : '' });
+  return !!on;
+}
+
+/**
+ * Pure: what kind of line it is from the class scores, best first: 'world' (nothing private, for
+ * the smart model), 'talk' (short everyday talk, the voice model's own) or 'his' (private, stays
+ * on the hub). 'world' and 'talk' must be clear of 'his' by the bar; a close call, or nothing to
+ * read, is 'his'.
+ */
+export function kindFromScores(classes, bar = PRIVATE_BAR) {
+  const top = classes?.[0];
+  if (!top || top.cls === 'his') return 'his';
+  const his = classes.find((x) => x.cls === 'his')?.s ?? 0;
+  return top.s - his >= bar.over ? top.cls : 'his';
+}
+/** Pure: private unless "world" or "talk" wins clearly. */
+export const privateFromScores = (classes, bar = PRIVATE_BAR) => kindFromScores(classes, bar) === 'his';
+
+/**
+ * His line by meaning: 'world', 'talk' or 'his'. 'his' when it cannot be read. Never throws.
+ * Logs the scores only, never the words.
+ */
+export async function lineKind(text) {
+  const t = String(text || '').trim();
+  if (!t) return 'his';
+  const refs = PRIVATE.refs();
+  if (!refs) { PRIVATE.prepare(); console.log('[smart-more] labels not ready: stays home'); return 'his'; }
+  const t0 = Date.now();
+  // Read at the start of the turn (router.js privateSoon), so a little more time costs nothing.
+  const v = await lineVector(t, 2500);
+  if (!v) { console.log(`[smart-more] no embedding of the line in ${Date.now() - t0} ms: stays home`); return 'his'; }
+  const classes = classScores(v, refs, { cos: cosineSimilarity });
+  const kind = kindFromScores(classes);
+  console.log(`[smart-more] ${kind === 'his' ? 'private, stays home' : kind === 'talk' ? 'short talk, the voice model' : 'nothing private, the smart model'}: ${classes.map((x) => `${x.cls} ${x.s.toFixed(2)}`).join(', ')}`);
+  return kind;
+}
+/** Whether his line reads as private, by meaning. True when it cannot be read. */
+export const isPrivate = async (text) => (await lineKind(text)) === 'his';
+
+const RULES = {
+  THINK: 'This one needs real thought. Answer the way a smart friend would out loud: a real view and the reason for it. If he says you did not answer him, answer his last real question from the talk now. Never dodge.',
+  ASKED: 'He asked you to come up with something yourself: a joke, an idea, a story, your opinion, or a question for him. Do it now; never just agree and never ask what he would like.',
+  WORLD: 'He asked something that needs real knowledge or judgment. Answer it correctly and plainly with the real figure, step or reason. If it may have changed since you learned it, say so in a few words. Never make up a number, a date or a name.',
+};
+
+/**
+ * The prompt for the smart model: the date, the last few lines of the talk, his line and the rule.
+ * history: the talk as the router has it ("User: ..." / "PAN: ..." lines).
+ */
+export function smartMorePrompt(kind, line, history = '', day = new Date().toDateString()) {
+  const last = String(history || '').split('\n').map((l) => l.trim()).filter((l) => l && l !== 'Recent conversation:').slice(-6).join('\n');
+  return [
+    `Today is ${day}. You are PAN, his own voice assistant and a friend. He is talking to you out loud.`,
+    last ? `The last lines of the talk:\n${last}` : '',
+    `He just said: "${String(line || '').replace(/"/g, "'")}"`,
+    RULES[kind] || RULES.THINK,
+    'Say it the way you would out loud: one to three short sentences, the answer first, talking to him as "you", in the language of his line. No markdown, no lists, no dashes.',
+  ].filter(Boolean).join('\n\n');
+}
