@@ -3453,8 +3453,10 @@ below are before / after on the same day.
   Setting `cloud_scrub` for prompts to cloud-tier models: `full` (default: the pattern scrub, anonymize.js,
   plus his people and towns swapped, mask.js), `names` (only the swap) or `off` (nothing taken out).
   `GET /api/v1/setup/smart-model/choices` carries `scrub`; `PUT /api/v1/setup/smart-model/scrub {level}`
-  sets it (owner only). The app shows the three choices on the Smart model screen only with developer
-  options on. The hub's own models are not affected. The owner's hub is set to `off` (his own Claude,
+  sets it (owner only). The app shows the three choices under the How ΠAN works cards (Settings > Diagnostics,
+  `SmartModelSwitches.kt`, with Use the smart model more and Keep the smart model ready) only with
+  developer options on. The old Smart model section (`SmartModel.kt`) is not shown since 0.5.74; its
+  switches moved in 0.5.94. The hub's own models are not affected. The owner's hub is set to `off` (his own Claude,
   Dec 3: "You don't have to scrub it for me because I don't care"). `answered_by.scrubbed` follows it.
 - **Who answered each line (Dec 3, the owner: "it should say that in the logs as to which model it went
   to"; `service/src/answered-by.js`, `router.js`, `routes/api.js`).** Every voice turn notes who answered:

@@ -490,7 +490,7 @@ fun SettingsScreen(
             // App Updates — manual OTA pull. The app auto-checks ~8s after
             // launch; this button lets the user pull the update immediately.
             Text("App Updates", style = MaterialTheme.typography.titleMedium)
-            // Seven taps on either version line turn Developer options on (its switch shows only once it
+            // Seven taps on the version line under About turn Developer options on (its switch shows only once it
             // is on). From the third tap it says how many are left, as Android's own build number does
             // (the owner, Dec 3: he tapped the About line, which did nothing, and nothing told him).
             var versionTaps by remember { mutableIntStateOf(0) }
@@ -507,12 +507,6 @@ fun SettingsScreen(
                     }
                 }
             }
-            Text(
-                "Version ${dev.pan.app.BuildConfig.VERSION_NAME} (${dev.pan.app.BuildConfig.VERSION_CODE})",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.clickable(enabled = !developerMode) { tapVersion() }
-            )
             Button(
                 onClick = { viewModel.checkForUpdate() },
                 enabled = !updateChecking,
@@ -536,7 +530,8 @@ fun SettingsScreen(
             HorizontalDivider()
 
             Text("About", style = MaterialTheme.typography.titleMedium)
-            Text("\u03A0AN " + dev.pan.app.BuildConfig.VERSION_NAME, style = MaterialTheme.typography.bodyMedium,
+            // One version line (the owner, Dec 3: two made no sense); seven taps turn Developer options on.
+            Text("\u03A0AN " + dev.pan.app.BuildConfig.VERSION_NAME + " (" + dev.pan.app.BuildConfig.VERSION_CODE + ")", style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.clickable(enabled = !developerMode) { tapVersion() })
             Credits()
@@ -546,7 +541,7 @@ fun SettingsScreen(
             if (developerMode) {
                 SettingToggle(
                     title = "Developer options",
-                    description = "Tools for building ΠAN. Tap the version seven times to turn them on again.",
+                    description = "Tools for building ΠAN. Tap the version under About seven times to turn them on again.",
                     checked = true,
                     onToggle = { on -> DevOptions.set(context, on) }
                 )
