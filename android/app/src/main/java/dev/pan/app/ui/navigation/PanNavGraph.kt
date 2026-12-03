@@ -141,6 +141,8 @@ fun PanNavGraph() {
         }
         if (onTab && route != Screen.People.route) CallStrip(peopleViewModel,
             modifier = Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(top = 8.dp, end = 12.dp))
+        // A talk with a phone nearby (board 1202): its list, code and End show on every screen.
+        dev.pan.app.ui.people.PeerTalkPanel(modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 56.dp))
         }
     }
 }

@@ -295,6 +295,15 @@ class PanServerClient @Inject constructor(
     }
 
     /**
+     * A line in [src] put into [tgt] by the hub (POST /api/v1/translate, peer-translate.js): its own
+     * translator first, the smart model only when that has nothing. Null when neither can.
+     */
+    suspend fun translateText(text: String, src: String, tgt: String): String? {
+        val r = hubJson("POST", "/api/v1/translate", JSONObject().put("text", text).put("src", src).put("tgt", tgt)) ?: return null
+        return r.second.optString("text").takeIf { r.first == 200 && r.second.optBoolean("ok") && it.isNotBlank() }
+    }
+
+    /**
      * How a line in another script is said: Latin letters for the whole line and, word by word, the
      * reading and a short meaning. The hub works it out (reading.js); null when it has no reader
      * for the language or cannot be reached.

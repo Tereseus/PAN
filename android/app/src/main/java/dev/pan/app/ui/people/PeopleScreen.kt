@@ -221,6 +221,7 @@ private fun PeopleList(viewModel: PeopleViewModel, snackbar: SnackbarHostState, 
                 micContext.startService(android.content.Intent(micContext, PanForegroundService::class.java).apply { action = "TOGGLE_MIC" })
             })
         }
+        PeerTalkEntry(modifier = Modifier.padding(start = 8.dp))
         if (!micOn && (talkWith != 0 || callingMe != 0 || roomOn != null || roomsRinging.isNotEmpty())) Text("Muted: nobody on a call can hear you, and ΠAN cannot either. Tap the microphone to unmute.",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 20.dp, vertical = 2.dp))
