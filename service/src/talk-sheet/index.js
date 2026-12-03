@@ -1,26 +1,34 @@
 // The conversation program (board 1206, the owner Dec 3: "make the conversation be a program...
 // the LLM just kind of works on top of that"). Every turn:
-//   1. his line goes on the talk sheet (sheet.js) and the move is picked by meaning (moves.js);
-//   2. in the background the small model writes one command line (the move, the topic, the facts
-//      he gave, his open question) and plain code puts it on the sheet for this and the next turns;
+//   1. his line goes on the talk sheet (sheet.js) and the move is picked by meaning (moves.js):
+//      ΠAN's last line and his line read together as a pair, so "you got it wrong", "say that again"
+//      and "back to the boat plan" can be told apart;
+//   2. AFTER the reply (talkSheetAfter, called when the turn ends) a model writes one command line
+//      (the move, the topic, the facts he gave, his open question) and plain code puts it on the
+//      sheet for the next turns. A line that reads as nothing private (smart-more.js lineKind) is
+//      planned by his own smart model kept open (smart-ready.js), else by the hub model. The turn
+//      itself never waits for it;
 //   3. when the program acts, the model that writes the words gets a short brief (brief.js) and only
 //      says the move; a reply that goes against what he told ΠAN is written again once (check.js).
 // Plan and bench: docs/TALK-SHEET-PLAN.md. Research: docs/research/conversation-programs.md.
 //
 // Setting voice_talk_sheet: '' off; 'shadow' = keep the sheet and record the move (voice-timing
-// stage talk_sheet), act on nothing; 'bench' = devices ending in -bench get replies from it; 'on'
-// = every device. The small model: setting voice_talk_sheet_model, else voice_world_model.
-// The words he says are never written to the console.
+// stages talk_sheet and talk_sheet_plan), act on nothing; 'bench' = devices ending in -bench get
+// replies from it; 'on' = every device. The hub model: setting voice_talk_sheet_model, else
+// voice_world_model. The words he says are never written to the console.
 
 import { get } from '../db.js';
 import { lineVector } from '../meaning-gate.js';
 import { classScores } from '../project-focus.js';
 import { cosineSimilarity } from '../memory/embeddings.js';
-import { askAI } from '../llm.js';
+import { askAI, askAIStream } from '../llm.js';
 import { askAIStreamWithFallback } from '../llm-fallback.js';
 import { recordTiming } from '../voice-timing.js';
+import { readyFor } from '../smart-ready.js';
+import { smartModel } from '../smart-model-pick.js';
+import { lineKind } from '../smart-more.js';
 import { sheetFor, saveSheet, render, addFact, setQuestion, setTopic, noteSaid, addCorrection, shiftTopic, resumeTopic, staleDraft } from './sheet.js';
-import { MOVE_SET, prepareMoves, moveFromScores, parseCommand, commandPrompt } from './moves.js';
+import { MOVE_SET, prepareMoves, moveFromScores, parseCommand, commandPrompt, MOVE_BAR, READER_BAR, moveReader, readerScores } from './moves.js';
 import { buildBrief } from './brief.js';
 import { contradicts } from './check.js';
 
@@ -30,18 +38,15 @@ import { contradicts } from './check.js';
 // 3 s slower), so answer, clarify and smart_model stay with those roads, look_up with the lookup
 // road and stay_quiet with the quiet gate.
 export const ACT_MOVES = new Set(['fix_my_mistake', 'back_to_topic', 'repeat']);
-// How long a move waits for the command line. It acts only when the nearest move by meaning and the
-// command line agree (repeat by meaning alone took 22 of 62 bench lines).
-export const UNSURE_WAIT_MS = 1800;
-export const AGREE_WAIT_MS = 3500;
-const COMMAND_MS = 9000;
-const COLD_WAIT_MS = 4000;
+const COMMAND_MS = 12000;
 // A new topic this far in meaning from the sheet's topic puts the old one on the stack.
 export const TOPIC_FAR = 0.45;
+// The caller name the smart model's kept-open program answers (smart-ready.js readyFor: voice callers).
+export const PLAN_CALLER = 'router-talk-sheet-plan';
 
-// The move labels are read (and embedded the first time) a minute after boot when the talk sheet is
-// on in any form, so the first line of a talk has them.
-setTimeout(() => { if (talkSheetMode('')) prepareMoves(); }, 60_000).unref?.();
+// Without the move reader, the move labels are read (and embedded the first time) a minute after boot
+// when the talk sheet is on in any form, so the first line of a talk has them.
+setTimeout(() => { if (talkSheetMode('') && !moveReader()) prepareMoves(); }, 60_000).unref?.();
 
 const setting = (k) => { try { return String(get(`SELECT value FROM settings WHERE key = '${k}'`)?.value || '').replace(/^"|"$/g, '').trim(); } catch { return ''; } };
 const bench = (deviceId) => /-bench$/.test(String(deviceId || ''));
@@ -57,7 +62,7 @@ export function talkSheetMode(deviceId) {
   return '';
 }
 
-/** The small model that writes the command line and the check: from settings, never a name in code. */
+/** The hub model that plans a private line and writes the check: from settings, never a name in code. */
 export function smallModel() {
   for (const k of ['voice_talk_sheet_model', 'voice_world_model']) {
     const m = setting(k).replace(/^bench=/, '');
@@ -77,24 +82,46 @@ export function lastPanLine(history) {
   return '';
 }
 
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-
 /** The command line's results onto the sheet: facts (one fact said again replaces itself), question, topic. */
-export async function applyCommand(sheet, c, { turn = '' } = {}) {
+export async function applyCommand(sheet, c, { turn = '', home = false } = {}) {
   if (!c) return;
   if (c.topic && c.topic !== sheet.topic) {
     const tv = await lineVector(c.topic, 2500);
     if (sheet.topic && sheet.topicVec && tv && cosineSimilarity(tv, sheet.topicVec) < TOPIC_FAR) shiftTopic(sheet);
     setTopic(sheet, c.topic, tv);
   }
-  for (const f of c.facts.slice(0, 3)) addFact(sheet, f, { turn, vec: await lineVector(f, 2500), cos: cosineSimilarity });
+  for (const f of c.facts.slice(0, 3)) addFact(sheet, f, { turn, vec: await lineVector(f, 2500), cos: cosineSimilarity, home });
   if (c.question) setQuestion(sheet, c.question);
   saveSheet(sheet);
 }
 
 /**
- * Start the turn: the sheet, the move, the command line in the background. Returns a promise of the
- * plan { mode, move, by, sure, sheet, draftV, text } or null when off. Never throws.
+ * Pure: the move. The reader (move-reader.json) reads his line with ΠAN's last line when there is one
+ * (by 'pair') or alone (by 'reader'); without the reader, the nearest labelled line (by 'line').
+ * Returns { move, sure, s, margin, by }.
+ */
+export function pickMove({ lineVec = null, panVec = null, reader = null, lineRefs = null, cos = cosineSimilarity }) {
+  const odds = lineVec && reader ? readerScores(reader, lineVec, panVec) : null;
+  if (odds) return { ...moveFromScores(odds, READER_BAR), by: panVec ? 'pair' : 'reader' };
+  if (lineVec && lineRefs) return { ...moveFromScores(classScores(lineVec, lineRefs, { cos }), MOVE_BAR), by: 'line' };
+  return { move: '', sure: false, s: 0, margin: 0, by: 'none' };
+}
+
+// The planning waiting for each turn to end (talkSheetAfter), by turn id. Old ones are dropped.
+const _pending = new Map();
+const PENDING_MS = 3 * 60_000;
+const keyOf = (context) => String(context?.turn_id || `dev:${context?.device_id || 'none'}`);
+// Planning running per device: a new turn on that device stops it, so the hub model writing a
+// command line never runs beside the next turn's answer.
+const _planning = new Map();
+// Only a line that reads as private stays home (smart-more.js lineKind: 'his'); world questions and
+// short talk may be planned by his own smart model.
+export const mayGoOut = (kind) => kind === 'world' || kind === 'talk';
+
+/**
+ * Start the turn: the sheet and the move. Returns a promise of the plan { mode, move, by, sure,
+ * sheet, draftV, text } or null when off. Never throws, and starts no model: the command line is
+ * written after the reply (talkSheetAfter).
  */
 export function talkSheetStart(text, context = {}) {
   const mode = talkSheetMode(context.device_id);
@@ -102,58 +129,88 @@ export function talkSheetStart(text, context = {}) {
   const t0 = Date.now();
   const device = String(context.device_id || 'none');
   const turn = context.turn_id || '';
+  _planning.get(device)?.abort();
   const sheet = sheetFor(device);
   sheet.turns++;
   const said = lastPanLine(context.conversation_history);
   if (said) noteSaid(sheet, said);
-  const small = smallModel();
-  const cmdP = small
-    ? askAI(commandPrompt(render(sheet), lastLines(context.conversation_history), text), { model: small, timeout: COMMAND_MS, maxTokens: 120, caller: 'talk-sheet', _skipAnonymize: true, temperature: 0 })
-      .then((out) => {
-        const raw = typeof out === 'string' ? out : out?.text || out?.response || '';
-        // A dev server's bench with made-up lines only: never set where his real lines run.
-        if (process.env.PAN_TALK_SHEET_DEBUG) console.log(`[talk-sheet] command raw: ${JSON.stringify(raw).slice(0, 400)}`);
-        const c = parseCommand(raw);
-        console.log(`[talk-sheet] command in ${Date.now() - t0} ms: ${c.move || 'no move'}, ${c.facts.length} facts${c.topic ? ', a topic' : ''}${c.question ? ', a question' : ''}`);
-        return c;
-      })
-      .catch((e) => { console.log(`[talk-sheet] command failed in ${Date.now() - t0} ms: ${String(e?.message || e).slice(0, 120)}`); return null; })
-    : Promise.resolve(null);
-  const appliedP = cmdP.then((c) => applyCommand(sheet, c, { turn })).catch(() => {});
-  // The first line of a talk with talk before it (after a restart or a long quiet the history is
-  // still there): the sheet is filled from that talk before the reply is written.
-  const cold = sheet.turns === 1 && !!lastLines(context.conversation_history);
+  // Private or not, by meaning (the same embedding as the other checks on this line): it decides
+  // who may plan the line after the reply, and keeps its facts on the hub.
+  const kindP = lineKind(text).catch(() => 'his');
+  const pending = { text, history: context.conversation_history || '', sheet, kindP, turn, device, at: t0, move: '' };
+  _pending.set(keyOf(context), pending);
+  for (const [k, p] of _pending) if (t0 - p.at > PENDING_MS) _pending.delete(k);
   return (async () => {
-    const v = await lineVector(text, 2500);
-    if (!v) console.log(`[talk-sheet] no embedding of the line in ${Date.now() - t0} ms`);
-    const refs = MOVE_SET?.refs();
-    if (!refs) prepareMoves();
-    let pick = v && refs ? moveFromScores(classScores(v, refs, { cos: cosineSimilarity })) : { move: '', sure: false, s: 0, margin: 0 };
-    let by = pick.move ? 'meaning' : 'none';
-    // Only a sure move the program would act on waits, for the command line to agree (and, on the
-    // first line of a talk, for the sheet to fill). Every other line goes on at once: the turn waits
-    // for nothing it will not use (bench, Dec 3: waiting on every line cost 2 to 3 s).
-    const mayAct = mode === 'act' && ACT_MOVES.has(pick.move) && pick.sure;
-    if (cold && mayAct) await Promise.race([appliedP, sleep(COLD_WAIT_MS)]);
-    const wait = mayAct ? AGREE_WAIT_MS : mode === 'shadow' && !pick.sure ? UNSURE_WAIT_MS : 0;
-    const c = wait ? await Promise.race([cmdP, sleep(wait).then(() => null)]) : null;
-    const agree = !!c?.move && c.move === pick.move;
-    if (!pick.sure && c?.move && !agree) { by = 'command'; pick = { ...pick, move: c.move }; }
-    if (pick.move === 'fix_my_mistake') addCorrection(sheet, text, { turn });
-    if (pick.move === 'back_to_topic') resumeTopic(sheet, { vec: v, cos: cosineSimilarity });
+    const reader = moveReader();
+    if (!reader && !MOVE_SET?.refs()) prepareMoves();
+    // Both lines' embeddings are shared with the other checks for a minute (meaning-gate.js lineVector).
+    const [lineVec, panVec] = await Promise.all([lineVector(text, 2500), said ? lineVector(said, 2500) : null]);
+    const pick = pickMove({ lineVec, panVec, reader, lineRefs: MOVE_SET?.refs() });
+    pending.move = pick.move;
+    if (pick.sure && pick.move === 'fix_my_mistake') addCorrection(sheet, text, { turn, home: !mayGoOut(await kindP) });
+    if (pick.sure && pick.move === 'back_to_topic') resumeTopic(sheet, { vec: lineVec, cos: cosineSimilarity });
     saveSheet(sheet);
-    const plan = { mode, move: pick.move, by, agree, sure: pick.sure, s: pick.s, margin: pick.margin, sheet, draftV: sheet.factsV, text, talk: lastLines(context.conversation_history, 4), t0 };
+    const plan = { mode, move: pick.move, by: pick.by, sure: pick.sure, s: pick.s, margin: pick.margin, sheet, draftV: sheet.factsV, text, talk: lastLines(context.conversation_history, 4), t0 };
     try {
-      recordTiming({ turn, device, stage: 'talk_sheet', mode, move: plan.move, by, agree, sure: plan.sure, s: Math.round((plan.s || 0) * 1000) / 1000, margin: Math.round((plan.margin || 0) * 1000) / 1000,
-        cold, facts: sheet.facts.length, corrections: sheet.corrections.length, v: sheet.v, ms: Date.now() - t0 });
+      recordTiming({ turn, device, stage: 'talk_sheet', mode, move: plan.move, by: plan.by, sure: plan.sure, s: Math.round((plan.s || 0) * 1000) / 1000, margin: Math.round((plan.margin || 0) * 1000) / 1000,
+        facts: sheet.facts.length, corrections: sheet.corrections.length, v: sheet.v, ms: Date.now() - t0 });
     } catch {}
-    console.log(`[talk-sheet] ${mode}: ${plan.move || 'no move'} by ${by}${plan.sure ? '' : ' (unsure)'}${agree ? ', the command agrees' : ''}, ${sheet.facts.length} facts, ${Date.now() - t0} ms`);
+    console.log(`[talk-sheet] ${mode}: ${plan.move || 'no move'} by ${plan.by}${plan.sure ? '' : ' (unsure)'}, ${sheet.facts.length} facts, ${Date.now() - t0} ms`);
     return plan;
   })().catch(() => null);
 }
 
-/** Whether the program answers this turn itself. */
-export const talkSheetActs = (plan) => !!plan && plan.mode === 'act' && plan.agree && ACT_MOVES.has(plan.move) && !(plan.move === 'repeat' && !plan.sheet.said);
+/**
+ * The turn has ended (router.js routeStream): the command line for it is written now, in the
+ * background, and lands on the sheet for the next turns. A line that reads as nothing private goes
+ * to his own smart model when its kept-open program is free (smart-ready.js), with only the sheet's
+ * outside blocks; else the hub model. Never throws; returns the work's promise (tests and benches).
+ */
+export function talkSheetAfter(context = {}) {
+  const k = keyOf(context);
+  const p = _pending.get(k);
+  if (!p) return Promise.resolve(null);
+  _pending.delete(k);
+  const t0 = Date.now();
+  const stop = new AbortController();
+  _planning.get(p.device)?.abort();
+  _planning.set(p.device, stop);
+  return (async () => {
+    const kind = await p.kindP;
+    if (stop.signal.aborted) throw new Error('a new turn began first');
+    const smart = smartModel();
+    const outside = mayGoOut(kind) && !!smart && !!readyFor(smart, PLAN_CALLER);
+    const prompt = commandPrompt(render(p.sheet, { outside }), lastLines(p.history), p.text);
+    let raw = '', by = 'none';
+    if (outside) {
+      by = 'smart';
+      for await (const c of askAIStream(prompt, { model: smart, caller: PLAN_CALLER, maxTokens: 120, timeout: COMMAND_MS, temperature: 0, signal: stop.signal })) raw += c;
+    } else {
+      const small = smallModel();
+      if (!small) return null;
+      by = 'hub';
+      for await (const c of askAIStream(prompt, { model: small, timeout: COMMAND_MS, maxTokens: 120, caller: 'talk-sheet', _skipAnonymize: true, temperature: 0, signal: stop.signal })) raw += c;
+    }
+    // A dev server's bench with made-up lines only: never set where his real lines run.
+    if (process.env.PAN_TALK_SHEET_DEBUG) console.log(`[talk-sheet] command raw: ${JSON.stringify(raw).slice(0, 400)}`);
+    const c = parseCommand(raw);
+    const home = !mayGoOut(kind);
+    // The command line saw a correction the pair did not: kept, so the next reply knows.
+    if (c.move === 'fix_my_mistake' && p.move !== 'fix_my_mistake') addCorrection(p.sheet, p.text, { turn: p.turn, home });
+    await applyCommand(p.sheet, c, { turn: p.turn, home });
+    try { recordTiming({ turn: p.turn, device: p.device, stage: 'talk_sheet_plan', by, kind, move: c.move, pair_move: p.move, facts: c.facts.length, topic: !!c.topic, question: !!c.question, ms: Date.now() - t0 }); } catch {}
+    console.log(`[talk-sheet] planned by ${by} in ${Date.now() - t0} ms: ${c.move || 'no move'} (pair ${p.move || 'none'}), ${c.facts.length} facts${c.topic ? ', a topic' : ''}${c.question ? ', a question' : ''}`);
+    return c;
+  })().catch((e) => {
+    const why = stop.signal.aborted ? 'stopped: a new turn began' : `failed: ${String(e?.message || e).slice(0, 120)}`;
+    try { recordTiming({ turn: p.turn, device: p.device, stage: 'talk_sheet_plan', by: 'none', stopped: stop.signal.aborted, ms: Date.now() - t0 }); } catch {}
+    console.log(`[talk-sheet] planning ${why} after ${Date.now() - t0} ms`);
+    return null;
+  }).finally(() => { if (_planning.get(p.device) === stop) _planning.delete(p.device); });
+}
+
+/** Whether the program answers this turn itself: a sure move about the talk, from the pair. */
+export const talkSheetActs = (plan) => !!plan && plan.mode === 'act' && plan.sure && ACT_MOVES.has(plan.move) && !(plan.move === 'repeat' && !plan.sheet.said);
 
 async function collect(stream) { let s = ''; for await (const c of stream) s += c; return s.trim(); }
 

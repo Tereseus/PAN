@@ -32,7 +32,7 @@ import { cleanName as cleanPanName, mapName as mapPanName, callsOwnName, nameLin
 // The smart model: the person's own terminal (task 1091), picked in Settings (smart-model-pick.js).
 import { smartModel, smartModelMissing, noSmartModelLine } from './smart-model-pick.js';
 import { smartMoreOn, lineKind, smartMorePrompt, SMART_FIRST_MS } from './smart-more.js';
-import { talkSheetStart, talkSheetActs, talkSheetReply, talkSheetMode } from './talk-sheet/index.js';
+import { talkSheetStart, talkSheetActs, talkSheetReply, talkSheetMode, talkSheetAfter } from './talk-sheet/index.js';
 import { projectTurn, projectAnswerModel, projectReply, projectListTurn } from './projects.js';
 import { recordTiming, step } from './voice-timing.js';
 import { shadowWant, wantTurnStarted, wantTurnEnded, wantMode, wantActsOn, benchWant, wantReader } from './want-shadow.js';
@@ -3661,7 +3661,9 @@ function playAsk(text) {
 // began ran beside the hub model's read and the reply took 8.7 s).
 export async function* routeStream(text, context = {}) {
   const wantTok = wantTurnStarted();
-  try { return yield* routeStreamTurn(text, context); } finally { wantTurnEnded(wantTok); }
+  // The talk sheet's command line for this turn is written once the turn has ended (talk-sheet/,
+  // board 1206): the reply never waits for it.
+  try { return yield* routeStreamTurn(text, context); } finally { wantTurnEnded(wantTok); talkSheetAfter(context); }
 }
 
 async function* routeStreamTurn(text, context = {}) {

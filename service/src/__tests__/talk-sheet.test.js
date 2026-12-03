@@ -2,10 +2,10 @@
 // from scores, the command line, the brief in a fixed order, the check's answer.
 import assert from 'node:assert/strict';
 import { newSheet, addFact, addCorrection, staleDraft, shiftTopic, resumeTopic, setTopic, setQuestion, noteSaid, render, LIMITS } from '../talk-sheet/sheet.js';
-import { moveFromScores, parseCommand, commandPrompt, MOVES } from '../talk-sheet/moves.js';
+import { moveFromScores, parseCommand, commandPrompt, MOVES, pairText, readerFeatures, readerScores } from '../talk-sheet/moves.js';
 import { buildBrief, RULES } from '../talk-sheet/brief.js';
 import { parseCheck, checkPrompt, contradicts } from '../talk-sheet/check.js';
-import { lastPanLine, lastLines, talkSheetActs } from '../talk-sheet/index.js';
+import { lastPanLine, lastLines, talkSheetActs, pickMove, mayGoOut } from '../talk-sheet/index.js';
 
 const cos = (a, b) => { let d = 0, x = 0, y = 0; for (let i = 0; i < a.length; i++) { d += a[i] * b[i]; x += a[i] * a[i]; y += b[i] * b[i]; } return d / Math.sqrt(x * y); };
 
@@ -105,13 +105,50 @@ assert.equal(lastPanLine('You: hi\nPAN: Hello there.\nYou: how far is it'), 'Hel
 assert.equal(lastPanLine('You: hi'), '');
 assert.equal(lastLines('Recent conversation:\nYou: a\nPAN: b\nYou: c', 2), 'PAN: b\nYou: c');
 
-// When the program answers itself: a talk move, acting, and the command line agrees.
+// When the program answers itself: a talk move, acting, and sure from the pair (no command line at turn time).
 const said = newSheet('z'); noteSaid(said, 'Change the cassette.');
-assert.equal(talkSheetActs({ mode: 'act', agree: true, move: 'fix_my_mistake', sheet: said }), true);
-assert.equal(talkSheetActs({ mode: 'act', agree: false, move: 'fix_my_mistake', sheet: said }), false, 'no agreement: the usual roads');
-assert.equal(talkSheetActs({ mode: 'shadow', agree: true, move: 'fix_my_mistake', sheet: said }), false, 'shadow acts on nothing');
-assert.equal(talkSheetActs({ mode: 'act', agree: true, move: 'answer', sheet: said }), false, 'answer stays with the usual roads');
-assert.equal(talkSheetActs({ mode: 'act', agree: true, move: 'repeat', sheet: newSheet('w') }), false, 'nothing said yet: nothing to repeat');
+assert.equal(talkSheetActs({ mode: 'act', sure: true, move: 'fix_my_mistake', sheet: said }), true);
+assert.equal(talkSheetActs({ mode: 'act', sure: false, move: 'fix_my_mistake', sheet: said }), false, 'not sure: the usual roads');
+assert.equal(talkSheetActs({ mode: 'shadow', sure: true, move: 'fix_my_mistake', sheet: said }), false, 'shadow acts on nothing');
+assert.equal(talkSheetActs({ mode: 'act', sure: true, move: 'answer', sheet: said }), false, 'answer stays with the usual roads');
+assert.equal(talkSheetActs({ mode: 'act', sure: true, move: 'repeat', sheet: newSheet('w') }), false, 'nothing said yet: nothing to repeat');
+
+// The reader: his line with ΠAN's last line (by pair), alone (by reader), and the labels without it.
+assert.equal(pairText('Try a new  cassette.', 'it is a single speed'), 'PAN: Try a new cassette.\nHe: it is a single speed');
+assert.equal(readerFeatures([1, 0], [0.5, 0.5]).length, 6);
+assert.deepEqual(readerFeatures([1, 0], null).slice(2), [0, 0, 0, 0], 'no line from ΠAN: those features are zero');
+// A made-up two move reader: move a when his line points one way, b when it points the other.
+const rd = { moves: ['fix_my_mistake', 'repeat'], dim: 6, b: [0, 0], W: [[4, 0, 0, 0, 0, 0], [-4, 0, 0, 0, 0, 0]] };
+const sc = readerScores(rd, [1, 0], [0, 1]);
+assert.equal(sc[0].cls, 'fix_my_mistake');
+assert.ok(Math.abs(sc[0].s + sc[1].s - 1) < 1e-9, 'odds add up to one');
+assert.equal(readerScores(rd, [1, 0, 0], null), null, 'a vector of the wrong size: no odds');
+assert.equal(pickMove({ lineVec: [1, 0], panVec: [0, 1], reader: rd }).by, 'pair');
+assert.equal(pickMove({ lineVec: [1, 0], panVec: [0, 1], reader: rd }).move, 'fix_my_mistake');
+assert.equal(pickMove({ lineVec: [-1, 0], panVec: null, reader: rd }).move, 'repeat');
+assert.equal(pickMove({ lineVec: [-1, 0], panVec: null, reader: rd }).by, 'reader');
+assert.equal(pickMove({ lineVec: [-1, 0], panVec: null, reader: rd }).sure, true, 'far apart: sure');
+const refsL = [{ v: [1, 0], cls: 'answer' }, { v: [0, 1], cls: 'repeat' }];
+const cosT = (a, b) => (a[0] * b[0] + a[1] * b[1]) / (Math.hypot(...a) * Math.hypot(...b));
+assert.equal(pickMove({ lineVec: [1, 0.1], reader: null, lineRefs: refsL, cos: cosT }).by, 'line', 'no reader: the nearest labelled line');
+assert.equal(pickMove({ lineVec: [1, 0.1], reader: null, lineRefs: refsL, cos: cosT }).move, 'answer');
+assert.equal(pickMove({ lineVec: null, reader: rd, lineRefs: refsL, cos: cosT }).by, 'none');
+
+// Who may plan a line: only a private one stays home.
+assert.equal(mayGoOut('world'), true);
+assert.equal(mayGoOut('talk'), true);
+assert.equal(mayGoOut('his'), false);
+assert.equal(mayGoOut(undefined), false, 'unread: stays home');
+
+// A fact or correction from a private line stays on the hub: left out of the outside sheet.
+const priv = newSheet('p');
+addFact(priv, 'the garden hose is brand new');
+addFact(priv, 'his blood test is on Friday', { home: true });
+addCorrection(priv, 'no, the test is on Friday', { home: true });
+assert.ok(render(priv).includes('Friday'), 'the hub model sees everything');
+assert.ok(!render(priv, { outside: true }).includes('Friday'), 'a smart model off the hub does not');
+assert.ok(render(priv, { outside: true }).includes('brand new'));
+
 assert.equal(talkSheetActs(null), false);
 
 console.log('talk-sheet tests passed');

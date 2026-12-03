@@ -35,7 +35,7 @@ export function newSheet(device = '', now = Date.now()) {
  * its version and the sheet's facts version (a reply drafted on the old one is stale). vec and cos
  * are optional: with no vectors every fact is new. Returns the fact.
  */
-export function addFact(sheet, text, { turn = '', vec = null, cos = null, now = Date.now() } = {}) {
+export function addFact(sheet, text, { turn = '', vec = null, cos = null, now = Date.now(), home = false } = {}) {
   const t = clip(text, LIMITS.fact);
   if (!t) return null;
   let best = null, bs = -1;
@@ -44,9 +44,11 @@ export function addFact(sheet, text, { turn = '', vec = null, cos = null, now = 
   if (best && bs >= SAME_FACT) {
     if (best.text !== t) { best.text = t; best.v++; best.turn = turn; sheet.factsV++; }
     best.vec = vec || best.vec;
+    best.home = !!(best.home || home);
     return best;
   }
-  const f = { id: (sheet.facts.reduce((m, x) => Math.max(m, x.id), 0) || 0) + 1, text: t, v: 1, turn, vec: vec || null };
+  // home: it came from a line that read as private (smart-more.js lineKind), so it stays on the hub.
+  const f = { id: (sheet.facts.reduce((m, x) => Math.max(m, x.id), 0) || 0) + 1, text: t, v: 1, turn, vec: vec || null, ...(home ? { home: true } : {}) };
   sheet.facts.push(f);
   while (sheet.facts.length > LIMITS.facts) sheet.facts.shift();
   sheet.factsV++;
@@ -58,10 +60,10 @@ export function setTopic(sheet, text, vec = null, now = Date.now()) { sheet.topi
 export function noteSaid(sheet, text) { const t = clip(text, LIMITS.said); if (t && t !== sheet.said) { sheet.said = t; sheet.v++; } }
 
 /** He corrected ΠAN: kept (the last few), and every draft from before is stale. */
-export function addCorrection(sheet, text, { turn = '', now = Date.now() } = {}) {
+export function addCorrection(sheet, text, { turn = '', now = Date.now(), home = false } = {}) {
   const t = clip(text, LIMITS.correction);
   if (!t) return;
-  sheet.corrections.push({ text: t, turn });
+  sheet.corrections.push({ text: t, turn, ...(home ? { home: true } : {}) });
   while (sheet.corrections.length > LIMITS.corrections) sheet.corrections.shift();
   sheet.factsV++; sheet.v++; sheet.at = now;
 }
@@ -94,16 +96,19 @@ export function resumeTopic(sheet, { vec = null, cos = null, now = Date.now() } 
 
 /**
  * The sheet as labelled blocks, always in this order (Letta's blocks): an empty block is left out.
- * Facts are numbered so a check can name one.
+ * Facts are numbered so a check can name one. outside: for a model off the hub (the person's smart
+ * model planning the sheet), facts and corrections from a line that read as private are left out.
  */
-export function render(sheet) {
+export function render(sheet, { outside = false } = {}) {
   if (!sheet) return '';
   const out = [];
+  const facts = outside ? sheet.facts.filter((f) => !f.home) : sheet.facts;
+  const corrections = outside ? sheet.corrections.filter((c) => !c.home) : sheet.corrections;
   if (sheet.topic) out.push(`Topic: ${sheet.topic}`);
-  if (sheet.facts.length) out.push(`What he told you (true; never argue with these):\n${sheet.facts.map((f, i) => `${i + 1}. ${f.text}`).join('\n')}`);
+  if (facts.length) out.push(`What he told you (true; never argue with these):\n${facts.map((f, i) => `${i + 1}. ${f.text}`).join('\n')}`);
   if (sheet.question) out.push(`His open question: ${sheet.question}`);
   if (sheet.said) out.push(`What you said last: ${sheet.said}`);
-  if (sheet.corrections.length) out.push(`Where he corrected you:\n${sheet.corrections.map((c) => `- ${c.text}`).join('\n')}`);
+  if (corrections.length) out.push(`Where he corrected you:\n${corrections.map((c) => `- ${c.text}`).join('\n')}`);
   if (sheet.earlier.length && sheet.earlier[0].topic) out.push(`Earlier topic: ${sheet.earlier[0].topic}`);
   return out.join('\n');
 }

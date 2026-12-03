@@ -3504,26 +3504,35 @@ below are before / after on the same day.
   size limits; in memory and `<data>/talk-sheets/<device>.json`; fresh after 10 minutes of quiet; the
   words are never logged. Every turn (router `sheetSoon`, read at the start beside `kindSoon`) the move
   is picked by meaning (`moves.js`): answer, fix_my_mistake, clarify, look_up, smart_model, stay_quiet,
-  repeat, back_to_topic, against made-up example lines in 15 languages and slang (`moves-labels.json`,
-  GLM-5.3 Flash, `F:/pan-finetune/talksheet/gen_moves.py`); when the nearest move does not win by
-  `MOVE_BAR.over` the small model's command line decides. In the background the small model (setting
-  `voice_talk_sheet_model`, else `voice_world_model`) writes `MOVE ...; TOPIC ...; FACT ...; QUESTION
-  ...` and plain code puts it on the sheet; on the first line of a talk with talk before it the reply
-  waits up to 4 s for it (only when it may act). When it acts, `voiceStream` hands the hub model (or, for smart_model on a line
+  repeat, back_to_topic. A small linear reader over the hub embedder (`move-reader.json`, trained on
+  made-up labels only by `F:/pan-finetune/talksheet/train_reader.mjs`: 1,208 pairs of ΠAN's line and
+  his in 15 languages and slang, `move-pairs.json`, `gen_pairs.py`, plus the single lines in
+  `moves-labels.json`) reads his line together with ΠAN's last line (both embeddings shared with the
+  other checks), so a correction, "say that again" and "back to ..." can be told apart; sure when its
+  odds beat the next move by `READER_BAR.over` 0.5. Without the reader file (or on another embedder) the
+  nearest labelled line decides. The turn starts no model. AFTER the reply (`talkSheetAfter`, called in
+  `routeStream`'s finally) one command line `MOVE ...; TOPIC ...; FACT ...; QUESTION ...` is written
+  and plain code puts it on the sheet for the next turns: by his own smart model kept open
+  (`smart-ready.js`, caller `router-talk-sheet-plan`) when the line reads as nothing private
+  (`smart-more.js` `lineKind` world or short talk) and the program is free, with only the sheet's outside blocks
+  (facts and corrections from private lines are marked `home` and left out); else by the hub model
+  (setting `voice_talk_sheet_model`, else `voice_world_model`). Voice-timing stages `talk_sheet` (the
+  move, by pair, reader or line) and `talk_sheet_plan` (by smart or hub, ms). When it acts, `voiceStream` hands the hub model (or, for smart_model on a line
   "use the smart model more" read as `world`, the smart model) a brief (`brief.js`: who ΠAN is, the
   date, the sheet, the last 4 lines word for word, his line, the move's rule); repeat says ΠAN's last
   line again with no model. With facts on the sheet the reply is written whole and checked (`check.js`,
   the small model answers YES <fact> or NO); a reply that goes against a fact, or one drafted before a
   correction landed, is written again once. It acts only on fix_my_mistake, back_to_topic and repeat,
-  and only when the move by meaning is sure and the command line agrees (the turn waits up to 3.5 s
-  for that, and for nothing on other lines); never on the other moves, nor when his notes or memories are in play, a
+  and only when the reader is sure; never on the other moves, nor when his notes or memories are in play, a
   word search, a standing instruction, a lesson, a laid-out problem or a serious line, nor on a line
   that may not be for ΠAN (others in the talk, no name, no talk going, not addressed). Setting
   `voice_talk_sheet`: empty off, `shadow` (record the move, voice-timing stage `talk_sheet`), `bench`
   (devices ending in -bench), `on`; `PAN_TALK_SHEET` in a dev server's environment comes first. Plan,
   bench and results: `docs/TALK-SHEET-PLAN.md` (Dec 3 replay: answering most moves itself lost to the
-  roads, 11 better, 21 worse, 17 the same, and 2 to 3 s slower; the narrow form acts on about 1 line
-  in 50 and still costs about 1 s, so it stays off). Test: `__tests__/talk-sheet.test.js`.
+  roads, 11 better, 21 worse, 17 the same; after the four fixes the move reader is right on 78% of
+  held-out made-up pairs, the sheet costs nothing on lines it does not act on, and acting is still not
+  better on his real talk: 0 better, 2 worse, 2 the same of 4 lines). Live in shadow (Craft 218, Dec 3):
+  records the move and the plan on every real turn, acts on nothing. Test: `__tests__/talk-sheet.test.js`.
 
 - **The smart model picker (app 0.5.62 / versionCode 191, hub Craft 109, Nov 27; task 1091).**
   Settings > Voice and sounds > Smart model (`ui/settings/SmartModel.kt`), owner only. The hub

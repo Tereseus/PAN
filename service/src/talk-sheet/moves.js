@@ -6,8 +6,9 @@
 
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
-import { existsSync } from 'fs';
+import { existsSync, readFileSync } from 'fs';
 import { labelSet } from '../meaning-gate.js';
+import { EMBED_MODEL } from '../memory/embeddings.js';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 
@@ -16,7 +17,47 @@ export const MOVES = ['answer', 'fix_my_mistake', 'clarify', 'look_up', 'smart_m
 
 const LABELS = join(HERE, 'moves-labels.json');
 export const MOVE_SET = existsSync(LABELS) ? labelSet('talk-move', LABELS, Object.fromEntries(MOVES.map((m) => [m, m]))) : null;
+
 export const prepareMoves = () => (MOVE_SET ? MOVE_SET.prepare() : Promise.resolve(false));
+
+// The move read with ΠAN's last line (fix 1, Dec 3): "you got it wrong", "say that again", "what?"
+// and "back to the boat plan" are about ΠAN's last reply, which his line alone does not show. A
+// small linear reader over the hub embedder (move-reader.json), trained on made-up labels only:
+// pairs of ΠAN's line and his (move-pairs.json, F:/pan-finetune/talksheet/gen_pairs.py) and single
+// lines (moves-labels.json), F:/pan-finetune/talksheet/train_reader.mjs. Features: his line, his line
+// times ΠAN's line and his line minus ΠAN's line (each normalised; zero when ΠAN said nothing yet).
+// Embedding the two lines as one text lost to his line alone (24% against 56% on held-out pairs):
+// the subject of ΠAN's line drowned the move. See docs/TALK-SHEET-PLAN.md, fix 1.
+/** Pure: the text a pair is shown as (benches, the command prompt). */
+export const pairText = (pan, his) => `PAN: ${String(pan || '').replace(/\s+/g, ' ').trim()}\nHe: ${String(his || '').replace(/\s+/g, ' ').trim()}`;
+const READER_FILE = join(HERE, 'move-reader.json');
+let _reader;
+/** The reader's weights, or null (no file, or trained on another embedder). */
+export function moveReader() {
+  if (_reader !== undefined) return _reader;
+  _reader = null;
+  try {
+    const r = JSON.parse(readFileSync(READER_FILE, 'utf8'));
+    if (r.embed_model === EMBED_MODEL && Array.isArray(r.W) && r.W.length === r.moves.length) _reader = r;
+    else console.log(`[talk-sheet] move reader trained on ${r.embed_model}, the embedder is ${EMBED_MODEL}: the line alone decides`);
+  } catch {}
+  return _reader;
+}
+const unit = (v) => { let n = 0; for (const x of v) n += x * x; n = Math.sqrt(n) || 1; return v.map((x) => x / n); };
+/** Pure: the reader's features from his line's vector and ΠAN's last line's (or null). */
+export function readerFeatures(his, pan) {
+  const h = Array.from(his);
+  if (!pan) return [...h, ...h.map(() => 0), ...h.map(() => 0)];
+  return [...h, ...unit(h.map((v, k) => v * pan[k])), ...unit(h.map((v, k) => v - pan[k]))];
+}
+/** Pure: the moves with their odds, best first. */
+export function readerScores(reader, his, pan) {
+  const x = readerFeatures(his, pan);
+  if (!reader || x.length !== reader.dim) return null;
+  const z = reader.W.map((w, c) => { let s = reader.b[c]; for (let k = 0; k < x.length; k++) s += w[k] * x[k]; return s; });
+  const m = Math.max(...z); const ex = z.map((v) => Math.exp(v - m)); const S = ex.reduce((a, v) => a + v, 0);
+  return reader.moves.map((cls, c) => ({ cls, s: ex[c] / S })).sort((a, b) => b.s - a.s);
+}
 
 // The nearest move is sure when it beats the next one by `over`; else the command line decides.
 // Held-out bench, Dec 3 (480 made-up lines, 15 languages, evals/talk-sheet/moves_bench.mjs): the
@@ -24,6 +65,12 @@ export const prepareMoves = () => (MOVE_SET ? MOVE_SET.prepare() : Promise.resol
 // ΠAN's last reply, which the line alone does not tell apart); at 0.03, 41% are sure and 71% of
 // those right; at 0.05, 26% and 77%.
 export const MOVE_BAR = { over: 0.03 };
+// The reader's move is sure when its odds beat the next move's by `over`. Held-out bench, Dec 3
+// (evals/talk-sheet/reader_bench.mjs): 247 made-up pairs, right 78% (his line alone against the
+// labels 56%, the two lines as one text 24%); at 0.5, 47% are sure and 97% of those right, and of the
+// sure fix, repeat and back moves 54 of 56. 480 made-up lines with no line from ΠAN: right 70% (the
+// labels alone 49%); at 0.5, 24% sure, 97% of those right. Greek is the weakest (59% and 46%).
+export const READER_BAR = { over: 0.5 };
 
 /** Pure: the move from the class scores (best first). sure = it wins clearly. */
 export function moveFromScores(classes, bar = MOVE_BAR) {
