@@ -31,7 +31,8 @@ import * as layingOut from './intuition/laying-out.js';
 import { cleanName as cleanPanName, mapName as mapPanName, callsOwnName, nameLine as panNameLine } from './pan-name.js';
 // The smart model: the person's own terminal (task 1091), picked in Settings (smart-model-pick.js).
 import { smartModel, smartModelMissing, noSmartModelLine } from './smart-model-pick.js';
-import { smartMoreOn, lineKind, smartMorePrompt, SMART_FIRST_MS } from './smart-more.js';
+import { smartMoreOn, smartMoreAll, lineKind, smartMorePrompt, SMART_FIRST_MS } from './smart-more.js';
+import { noteAnswerer } from './answered-by.js';
 import { talkSheetStart, talkSheetActs, talkSheetReply, talkSheetMode, talkSheetAfter } from './talk-sheet/index.js';
 import { projectTurn, projectAnswerModel, projectReply, projectListTurn } from './projects.js';
 import { recordTiming, step } from './voice-timing.js';
@@ -469,7 +470,7 @@ function worldCloudWebAlways() {
 // Words that tie a world question to him or to where he is: such a line stays on the hub.
 const HIS_WORLD = /\b(?:my|mine|our|ours|we|us|here|near(?:by)?|around (?:me|here)|local|this area|my area|where i)\b/i;
 // The lines "use the smart model more" sends up (smart-more.js): real thought, and something to come up with.
-const SMART_MORE_KINDS = new Set(['THINK', 'ASKED']);
+const SMART_MORE_KINDS = new Set(['THINK', 'ASKED', 'LOST', 'ABOUT_TALK', 'KIND']);
 const HUB_TEMPERATURE = 0.3;   // steadier facts: at the default, phi4-mini named Inception once and Interstellar the next time (Nov 16)
 const HUB_SENTENCES = 3;       // a hub model's spoken reply stops after this many sentences (plainAsReply)
 const WORLD_LOCAL_MS = 4000;   // a hub model reads the prompt before its first word; past this the voice model answers
@@ -4857,10 +4858,12 @@ answer an earlier question, and do not narrate what the context blocks mention.`
     const asked = followsWorld ? `${followUp.asked} ${text}` : String(text || '');
     const smartWorld = !worldCloudModel(context.device_id) && smartMoreNow();
     // Something to come up with (a joke, an idea, his opinion) is not a lookup: the smart model's ASKED rule.
-    if (smartWorld && askedFor && !shelf.named.length && (await (kindSoon || lineKind(text))) === 'world') { yield* bigAsk('', 'ASKED'); return; }
+    if (smartWorld && askedFor && !shelf.named.length && (smartMoreAll(context.device_id) || (await (kindSoon || lineKind(text))) === 'world')) { yield* bigAsk('', 'ASKED'); return; }
     const cloud = worldCloudModel(context.device_id) || (smartWorld ? smartModel() : '');
-    const cloudOk = cloud && !askedFor && !shelf.named.length && !HIS_WORLD.test(asked) && classifyFast(asked).sensitivity === 0
-      && (!smartWorld || (await (followsWorld ? lineKind(asked) : (kindSoon || lineKind(asked)))) === 'world');
+    // 'all' (smartMoreAll): his own lines go to his smart model too, scrubbed; only a sensitive one stays home.
+    const allUp = smartWorld && smartMoreAll(context.device_id);
+    const cloudOk = cloud && !askedFor && !shelf.named.length && (allUp || !HIS_WORLD.test(asked)) && classifyFast(asked).sensitivity === 0
+      && (!smartWorld || allUp || (await (followsWorld ? lineKind(asked) : (kindSoon || lineKind(asked)))) === 'world');
     const webSoon = cloudOk && worldCloudWebAlways() && webLookupOn(context.device_id)
       ? lookupNotes(searchWords(), { engine: webLookupEngine(), deadlineMs: WEB_LOOKUP_MS, talk: String(context.device_id || '') }).catch(() => null)
       : null;
@@ -4889,7 +4892,10 @@ answer an earlier question, and do not narrate what the context blocks mention.`
       try {
         // maxTokens leaves room for the model's own short thinking (excluded from the reply): at 220
         // DeepSeek V4.1 Flash came back empty on "when is the next full moon" (Nov 28).
-        for await (const c of plainAsReply(askAIStreamWithFallback(cloudPrompt, { ...streamOpts, caller: 'router-world-cloud', _skipAnonymize: false, chain: [cloud], firstTokenMs: smartWorld ? SMART_FIRST_MS : 2500, maxTokens: 1000, temperature: HUB_TEMPERATURE }), HUB_SENTENCES)) { any = true; yield c; }
+        for await (const c of plainAsReply(askAIStreamWithFallback(cloudPrompt, { ...streamOpts, caller: 'router-world-cloud', _skipAnonymize: false, chain: [cloud], firstTokenMs: smartWorld ? SMART_FIRST_MS : 2500, maxTokens: 1000, temperature: HUB_TEMPERATURE }), HUB_SENTENCES)) {
+          if (!any) noteAnswerer(context.turn_id, smartWorld ? 'smart' : 'cloud', cloud, true);
+          any = true; yield c;
+        }
         console.log(`[routeStream] world question answered by ${cloud} (${notes.length} notes)`);
         return;
       } catch (e) {
@@ -4955,9 +4961,10 @@ answer an earlier question, and do not narrate what the context blocks mention.`
   // (by meaning; a private line stays on the hub). Only his line, the last lines of the talk and the
   // date go, scrubbed (_skipAnonymize false) and with his people and towns swapped (mask.js).
   const bigAsk = async function* (prompt, kind, extra = '') {
-    if (SMART_MORE_KINDS.has(kind) && smartMoreNow() && (await (kindSoon || lineKind(text))) === 'world') {
-      console.log(`[routeStream] ${kind} line, nothing private - ${smartModel()} answers (smart model more)`);
+    if (SMART_MORE_KINDS.has(kind) && smartMoreNow() && (smartMoreAll(context.device_id) || (await (kindSoon || lineKind(text))) === 'world')) {
+      console.log(`[routeStream] ${kind} line${smartMoreAll(context.device_id) ? ', every line goes up scrubbed' : ', nothing private'} - ${smartModel()} answers (smart model more)`);
       try { recordTiming({ turn: context.turn_id, device: context.device_id, stage: 'path', path: 'smart_more' }); } catch {}
+      noteAnswerer(context.turn_id, 'smart', smartModel(), true);
       yield* plainAsReply(askAIStreamWithFallback(smartMorePrompt(kind, text, historyBlock), { ...streamOpts, caller: 'router-smart-more', _skipAnonymize: false,
         maxTokens: 400, timeout: 60_000, chain: [smartModel(), hubBig || worldModel(context.device_id), ...cloudFirst()].filter(Boolean).slice(0, 3),
         firstTokenMs: SMART_FIRST_MS, temperature: HUB_TEMPERATURE }), HUB_SENTENCES);
@@ -5236,6 +5243,7 @@ answer an earlier question, and do not narrate what the context blocks mention.`
       if (forPan) {
         console.log(`[routeStream] a serious line (${stakes}) - ${smartModel()} answers, not ${studentModel || 'the voice model'}`);
         notePath('stakes');
+        noteAnswerer(context.turn_id, 'smart', smartModel(), true);
         yield* plainAsReply(askAIStreamWithFallback(stakesPrompt(stakes, safeText, context.conversation_history), { ...streamOpts, _skipAnonymize: false, maxTokens: 300, timeout: 30_000,
           chain: [smartModel(), ...cloudFirst()].slice(0, 3), firstTokenMs: 20_000 }), 3);
         return;
@@ -5308,7 +5316,7 @@ answer an earlier question, and do not narrate what the context blocks mention.`
           if (worldQ && !r.startsWith('[') && /^(?:query|question|chat|)$/.test(head.match(/"intent"\s*:\s*"([^"]*)"/)?.[1] || '')) { world = true; break; }
           // voice_reader_alone: the voice model keeps only short talk and its own actions; every
           // other line goes to the hub model the [THINK] way (reader-alone.js, Nov 21).
-          if (!r.startsWith('[') && readerAloneOn(context.device_id) && smartKind !== 'talk' && !readerMayAnswer(text, head.match(/"intent"\s*:\s*"([^"]*)"/)?.[1])) { think = true; break; }
+          if (!r.startsWith('[') && readerAloneOn(context.device_id) && (smartMoreAll(context.device_id) || smartKind !== 'talk') && !readerMayAnswer(text, head.match(/"intent"\s*:\s*"([^"]*)"/)?.[1])) { think = true; break; }
           yield head;
           head = null;
         }

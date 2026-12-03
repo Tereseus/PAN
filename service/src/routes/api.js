@@ -1,4 +1,5 @@
 import { ringing } from '../ringing.js';
+import { answererOf } from '../answered-by.js';
 import { recentSwaps } from '../mask.js';
 import express, { Router } from 'express';
 import { insert, all, get, run, db, logEvent, anonymize, anonymizeEventData, allScoped, getScoped, runScoped, insertScoped } from '../db.js';
@@ -451,6 +452,8 @@ function recordVoiceTurn(req, { text, result, deviceId, turnId, sensors, voice =
         // false someone else, null not sure or not heard by the hub; likeness: the score.
         voice_his: typeof voice.voice_his === 'boolean' ? voice.voice_his : null,
         voice_likeness: Number.isFinite(voice.likeness) ? voice.likeness : null,
+        // Who answered (answered-by.js): phone, hub or smart, the model, and whether it went up scrubbed.
+        answered_by: answererOf(turnId),
       }), undefined, { trustOrigin: turnTrust(voice, result) });
       // Talk threads (talk-threads.js, board 1143): the turn joins its topic's thread, in the
       // background. Only his main memory: an incognito or other scope keeps no thread.

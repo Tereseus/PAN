@@ -3,7 +3,8 @@
 // model, so a turn goes up only when it holds nothing of the person's private life; a private turn
 // stays on the hub as before.
 //
-// Setting smart_model_more: 'on' (every device), 'bench' (devices ending in -bench), else off.
+// Setting smart_model_more: 'on' (every device), 'all' (every device, private lines too, scrubbed),
+// 'bench' (devices ending in -bench), else off.
 // When on (router.js):
 //   - the voice model keeps only short talk and its own actions (as voice_reader_alone);
 //   - the lines it hands up ([THINK] and the rest) and questions about the world go to the smart
@@ -41,12 +42,21 @@ export const SMART_FIRST_MS = 9000;
 export const prepareSmartMore = () => PRIVATE.prepare();
 setTimeout(() => { PRIVATE.prepare(); }, 90_000).unref?.();
 
+const moreSetting = () => {
+  try { return String(get("SELECT value FROM settings WHERE key = 'smart_model_more'")?.value || '').replace(/^"|"$/g, '').trim().toLowerCase(); } catch { return ''; }
+};
 /** Whether the switch is on for this device. */
 export function smartMoreOn(deviceId) {
-  try {
-    const v = String(get("SELECT value FROM settings WHERE key = 'smart_model_more'")?.value || '').replace(/^"|"$/g, '').trim().toLowerCase();
-    return v === 'on' || v === 'all' || (v === 'bench' && /-bench$/.test(String(deviceId || '')));
-  } catch { return false; }
+  const v = moreSetting();
+  return v === 'on' || v === 'all' || (v === 'bench' && /-bench$/.test(String(deviceId || '')));
+}
+/**
+ * 'all' (the owner, Dec 3: "or it should be anonymized"): every line that needs more than the
+ * voice model goes to the smart model, his private ones too, scrubbed on the way (anonymizeForAI
+ * and mask.js). For a smart model that is his own (his Claude plan), not a shared cloud model.
+ */
+export function smartMoreAll(deviceId) {
+  return smartMoreOn(deviceId) && moreSetting() === 'all';
 }
 
 /** Turn the switch on or off for every device (the phone's Smart model settings). */
@@ -93,6 +103,9 @@ export const isPrivate = async (text) => (await lineKind(text)) === 'his';
 
 const RULES = {
   THINK: 'This one needs real thought. Answer the way a smart friend would out loud: a real view and the reason for it. If he says you did not answer him, answer his last real question from the talk now. Never dodge.',
+  LOST: 'He says your last answers missed his point. Read the talk again, find what he really asked, and answer that now. Admit the miss in a few words, never argue, and never ask him to repeat what is already in the talk.',
+  ABOUT_TALK: 'He asks about this talk itself. Answer from the lines of the talk above, plainly.',
+  KIND: 'He asks about his own chances or worth. Be honest and kind, with a real view and the reason for it.',
   ASKED: 'He asked you to come up with something yourself: a joke, an idea, a story, your opinion, or a question for him. Do it now; never just agree and never ask what he would like.',
   WORLD: 'He asked something that needs real knowledge or judgment. Answer it correctly and plainly with the real figure, step or reason. If it may have changed since you learned it, say so in a few words. Never make up a number, a date or a name.',
 };
