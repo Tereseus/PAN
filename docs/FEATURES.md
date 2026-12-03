@@ -3497,6 +3497,33 @@ below are before / after on the same day.
   (`--experimental-acp`); each needs its own message framing in this file and a check that the
   program as published supports it. Test: `__tests__/smart-ready.test.js` (arguments, stream-json in
   and out, when to start fresh, finding the program).
+- **The talk sheet: a conversation program the model answers from (board 1206, Dec 3, the owner; `service/src/talk-sheet/`, `router.js`). Off by default.**
+  A program keeps the talk; the model only writes the words. Per device and talk a sheet
+  (`sheet.js`): topic, what he told ΠAN (up to 6 facts, each with a version), his open question, what
+  ΠAN said last, where he corrected ΠAN, the topic left earlier; fixed blocks in a fixed order with
+  size limits; in memory and `<data>/talk-sheets/<device>.json`; fresh after 10 minutes of quiet; the
+  words are never logged. Every turn (router `sheetSoon`, read at the start beside `kindSoon`) the move
+  is picked by meaning (`moves.js`): answer, fix_my_mistake, clarify, look_up, smart_model, stay_quiet,
+  repeat, back_to_topic, against made-up example lines in 15 languages and slang (`moves-labels.json`,
+  GLM-5.3 Flash, `F:/pan-finetune/talksheet/gen_moves.py`); when the nearest move does not win by
+  `MOVE_BAR.over` the small model's command line decides. In the background the small model (setting
+  `voice_talk_sheet_model`, else `voice_world_model`) writes `MOVE ...; TOPIC ...; FACT ...; QUESTION
+  ...` and plain code puts it on the sheet; on the first line of a talk with talk before it the reply
+  waits up to 4 s for it (only when it may act). When it acts, `voiceStream` hands the hub model (or, for smart_model on a line
+  "use the smart model more" read as `world`, the smart model) a brief (`brief.js`: who ΠAN is, the
+  date, the sheet, the last 4 lines word for word, his line, the move's rule); repeat says ΠAN's last
+  line again with no model. With facts on the sheet the reply is written whole and checked (`check.js`,
+  the small model answers YES <fact> or NO); a reply that goes against a fact, or one drafted before a
+  correction landed, is written again once. It acts only on fix_my_mistake, back_to_topic and repeat,
+  and only when the move by meaning is sure and the command line agrees (the turn waits up to 3.5 s
+  for that, and for nothing on other lines); never on the other moves, nor when his notes or memories are in play, a
+  word search, a standing instruction, a lesson, a laid-out problem or a serious line, nor on a line
+  that may not be for ΠAN (others in the talk, no name, no talk going, not addressed). Setting
+  `voice_talk_sheet`: empty off, `shadow` (record the move, voice-timing stage `talk_sheet`), `bench`
+  (devices ending in -bench), `on`; `PAN_TALK_SHEET` in a dev server's environment comes first. Plan,
+  bench and results: `docs/TALK-SHEET-PLAN.md` (Dec 3 replay: answering most moves itself lost to the
+  roads, 11 better, 21 worse, 17 the same, and 2 to 3 s slower; the narrow form acts on about 1 line
+  in 50 and still costs about 1 s, so it stays off). Test: `__tests__/talk-sheet.test.js`.
 
 - **The smart model picker (app 0.5.62 / versionCode 191, hub Craft 109, Nov 27; task 1091).**
   Settings > Voice and sounds > Smart model (`ui/settings/SmartModel.kt`), owner only. The hub

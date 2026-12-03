@@ -32,6 +32,7 @@ import { cleanName as cleanPanName, mapName as mapPanName, callsOwnName, nameLin
 // The smart model: the person's own terminal (task 1091), picked in Settings (smart-model-pick.js).
 import { smartModel, smartModelMissing, noSmartModelLine } from './smart-model-pick.js';
 import { smartMoreOn, lineKind, smartMorePrompt, SMART_FIRST_MS } from './smart-more.js';
+import { talkSheetStart, talkSheetActs, talkSheetReply, talkSheetMode } from './talk-sheet/index.js';
 import { projectTurn, projectAnswerModel, projectReply, projectListTurn } from './projects.js';
 import { recordTiming, step } from './voice-timing.js';
 import { shadowWant, wantTurnStarted, wantTurnEnded, wantMode, wantActsOn, benchWant, wantReader } from './want-shadow.js';
@@ -4112,6 +4113,8 @@ async function* routeStreamTurn(text, context = {}) {
   // models are idle. Read later, the embedder waited behind the hub model's answer and the line
   // counted as private for want of an embedding (dev, Dec 2: 1.2 s, no vector).
   const kindSoon = smartMoreOn(context.device_id) ? lineKind(text).catch(() => 'his') : null;
+  // The talk sheet (talk-sheet/, board 1206): the move on his line, read now beside the rest.
+  const sheetSoon = !interpreting && !claudeQuiet && context.wearer !== false ? talkSheetStart(text, context) : null;
   // "Use the smart model more" (smart-more.js): on for this device, ΠAN not told to keep Claude quiet, and a smart model to ask.
   const smartMoreNow = () => {
     if (!smartMoreOn(context.device_id)) return false;
@@ -5099,6 +5102,25 @@ answer an earlier question, and do not narrate what the context blocks mention.`
       return;
     }
     if (translatePrompt && !claudeQuiet) { notePath('translate'); yield* interpretStream(translatePrompt, localOneOff, oneOffLang?.code || null); return; }
+    // The talk sheet answers when it acts (voice_talk_sheet 'bench' or 'on'): the code picked the move
+    // and the model only says it from the sheet. Not when his own notes or memories are in play, a
+    // word search, a standing instruction, a lesson, a laid-out problem or a serious line: those roads
+    // know more. Only his line said to ΠAN (as for a note above): with others in the talk the
+    // reader's odds and the quiet gate decide.
+    if (sheetSoon && talkSheetMode(context.device_id) === 'act' && !laidOut && (callsPanInLine(text) || talking || context.addressed_now || (part?.others ?? 0) === 0) && !wordSearch && !standing && !teaching && !shelf.named.length && !/Relevant memories:|His own notes from/.test(String(memoryContext || ''))) {
+      const plan = await sheetSoon;
+      // A serious line (stakes.js) keeps its own road to the smart model.
+      if (talkSheetActs(plan) && !(await stakesP.catch(() => null))) {
+        notePath(`sheet_${plan.move}`);
+        yield* plainAsReply(talkSheetReply(plan, {
+          hub: worldModel(context.device_id, 'voice_hub_paths_model') || worldModel(context.device_id),
+          smart: smartKind === 'world' ? smartModel() : '',
+          opts: { callerClass: 'voice', caller: 'router', maxTokens: 300, source: context.source, device_id: context.device_id, signal: context.signal || null, turn_id: context.turn_id,
+            onModel: (m) => noteAnswer(context.turn_id, m), firstTokenMs: WORLD_LOCAL_MS, temperature: HUB_TEMPERATURE },
+        }), HUB_SENTENCES);
+        return;
+      }
+    }
     // A problem he laid out over pauses (laying-out.js): Claude works it out, on his own Claude
     // login through the hub's Claude terminal (the sdk provider, claude -p), the owner Nov 26. Only
     // the problem goes, names anonymized (anonymizeForAI), no memory and no talk. The local voice
