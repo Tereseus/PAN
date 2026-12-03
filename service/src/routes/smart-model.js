@@ -9,6 +9,7 @@ import { checkSmartModel } from '../smart-model.js';
 import { smartModel, smartModelChoices, setSmartModel } from '../smart-model-pick.js';
 import { startTest, testState } from '../smart-model-test.js';
 import { smartMoreOn, setSmartMore } from '../smart-more.js';
+import { keepReadyState, setKeepReady, keep as keepSmartReady } from '../smart-ready.js';
 
 const router = Router();
 
@@ -25,6 +26,8 @@ router.get('/choices', async (req, res) => {
     res.json({ ok: true, current: smartModel(), choices: await smartModelChoices(), test: testState(),
       // "Use the smart model more" (smart-more.js): on for every device or not.
       more: smartMoreOn(''),
+      // "Keep the smart model ready" (smart-ready.js): { on, claude, running, ready }.
+      keepReady: keepReadyState(),
       // Connect OpenRouter (board 1127): open `start` in a browser on the hub computer.
       openrouter: { connected: openRouterConnected(), start: '/api/v1/setup/smart-model/openrouter/start' } });
   }
@@ -79,12 +82,22 @@ router.put('/more', (req, res) => {
     res.json({ ok: true, more: on });
   } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
 });
+// "Keep the smart model ready" (smart-ready.js): the person's Claude program kept running.
+router.put('/keep-ready', (req, res) => {
+  if (req.user?.role !== 'owner') return res.status(403).json({ error: 'owner only' });
+  try {
+    const on = setKeepReady(req.body?.on === true);
+    console.log(`[PAN Settings] smart_model_keep_ready -> ${on ? 'on' : 'off'} (from ${req.headers['x-device-name'] || req.ip})`);
+    res.json({ ok: true, keepReady: keepReadyState() });
+  } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
+});
 router.put('/', async (req, res) => {
   if (req.user?.role !== 'owner') return res.status(403).json({ error: 'owner only' });
   try {
     const saved = await setSmartModel(req.body?.id);
     if (!saved) return res.status(400).json({ ok: false, error: 'this hub does not have that model' });
     console.log(`[PAN Settings] smart_model -> ${saved} (from ${req.headers['x-device-name'] || req.ip})`);
+    setTimeout(() => { try { keepSmartReady(); } catch {} }, 0);   // the kept program follows the pick
     res.json({ ok: true, current: saved });
   } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
 });

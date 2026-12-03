@@ -3468,6 +3468,36 @@ below are before / after on the same day.
   Bench: `src/evals/smart-more/private_bench.mjs` (held-out made-up lines) and `turns_bench.mjs`
   (13 made-up turns on a dev hub, off then on). Test: `__tests__/smart-more.test.js`.
 
+- **Keep the smart model ready (Dec 3, the owner; `service/src/smart-ready.js`, `llm.js`, `routes/smart-model.js`, app `ui/settings/SmartModel.kt`).**
+  The smart model on the voice path used to start the Claude program fresh for every line (one
+  `claude -p` through the Agent SDK), and the start was most of the wait. Now, when the person's
+  pick (`smartModel()`) is a Claude model and setting `smart_model_keep_ready` is not `off` (on by
+  default), the hub keeps ONE copy of the person's own Claude Code running for it: the program as
+  Anthropic publishes it (`claude` on the PATH, the npm package's `claude.exe` on Windows, else the
+  copy inside the Agent SDK), signed in by the person through Anthropic's own sign in, started with
+  `-p --input-format stream-json --output-format stream-json --verbose --include-partial-messages
+  --model <m> --system-prompt <short voice rule> --tools "" --setting-sources "" --strict-mcp-config
+  --mcp-config {"mcpServers":{}} --no-session-persistence --disable-slash-commands`, in an empty temp
+  folder, with the same isolation as `sdkPlainOptions` (no CLAUDE.md, auto memory, MCP servers or
+  git instructions; `CLAUDE_CONFIG_DIR` from `claudeConfigDir()`). Each voice line for the smart
+  model is a new stream-json user message; the text pieces stream back as the reply
+  (`llm.js askAIStreamRaw`, only callers starting `router`/`routeStream`, only the person's pick,
+  only when warmed and free). When it is not ready, busy, or fails before its first word, the line
+  goes the old way. It is replaced by a fresh program after 8 lines, after 5 minutes with no line
+  once used (the talk has ended), when a cut-off answer does not end within 15 s, and when it dies;
+  a fresh one is warmed with a one word line. Started 60 s after boot in Craft or the dev server
+  only (`PAN_CRAFT`/`PAN_DEV`, never in tests or tools); the keeper looks every minute and follows a
+  new pick. Words are never logged. `GET /api/v1/setup/smart-model/choices` carries `keepReady`
+  `{on, claude, running, ready}`; `PUT /api/v1/setup/smart-model/keep-ready {on}` (owner only; off
+  stops the program now). The phone row "Keep the smart model ready" shows only when the smart model
+  is a Claude model. Dev hub, Dec 3 (5 made-up ASKED lines through `/query/stream`, Sonnet 5.5):
+  first word 1.07 to 1.89 s kept open, 2.95 to 3.99 s (the whole answer at once) without.
+  Codex and Gemini are not kept open yet. They could be the same way: Codex has a long-running mode
+  (`codex app-server`/`codex mcp-server`, one process taking many turns), Gemini CLI an ACP mode
+  (`--experimental-acp`); each needs its own message framing in this file and a check that the
+  program as published supports it. Test: `__tests__/smart-ready.test.js` (arguments, stream-json in
+  and out, when to start fresh, finding the program).
+
 - **The smart model picker (app 0.5.62 / versionCode 191, hub Craft 109, Nov 27; task 1091).**
   Settings > Voice and sounds > Smart model (`ui/settings/SmartModel.kt`), owner only. The hub
   lists what IT can use (`service/src/smart-model-pick.js` `smartModelChoices()`): Claude (Claude

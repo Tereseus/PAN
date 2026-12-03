@@ -28,6 +28,7 @@ const ANTHROPIC_URL = 'https://api.anthropic.com/v1/messages';
 // the same one, Dec 2).
 export { claudeConfigDir } from './smart-model.js';
 import { claudeConfigDir } from './smart-model.js';
+import { readyFor } from './smart-ready.js';
 
 /**
  * Options for a plain one-turn Claude call through the Agent SDK: the prompt in, words out, and
@@ -682,6 +683,7 @@ async function* askAIStreamRaw(rawPrompt, { model, timeout = 20000, maxTokens = 
   // has parsed enough JSON). Otherwise the generator's return() short-circuits
   // logUsage and the row never lands in ai_usage.
   let streamUsage = null;
+  let keptOpen = null;
   try {
     if (model.startsWith('gemini:')) {
       streamUsage = { input_tokens: 0, output_tokens: 0 };
@@ -715,6 +717,19 @@ async function* askAIStreamRaw(rawPrompt, { model, timeout = 20000, maxTokens = 
       streamUsage = { input_tokens: 0, output_tokens: 0 };
       for await (const chunk of callReaderStream(prompt, model.replace('reader:', ''), maxTokens, controller.signal, streamUsage, readerOpts)) {
         yield chunk;
+      }
+    } else if (model.startsWith('anthropic:') && (keptOpen = readyFor(model, caller))) {
+      // The person's smart model kept open (smart-ready.js): the first word in about a second
+      // instead of starting Claude for every line. Fails before its first word: the usual way.
+      streamUsage = { input_tokens: 0, output_tokens: 0 };
+      let any = false;
+      try {
+        for await (const chunk of keptOpen.ask(prompt, { signal: controller.signal, usage: streamUsage })) { any = true; yield chunk; }
+      } catch (e) {
+        if (any || !e.beforeFirst || controller.signal.aborted) throw e;
+        console.warn(`[llm] smart model kept open: ${e.message} - started fresh for this line`);
+        const text = await askAI(rawPrompt, { model, timeout, maxTokens, caller, _skipAnonymize, source, device_id });
+        if (text) yield text;
       }
     } else {
       // Genuinely non-streaming providers: yield full result at once.

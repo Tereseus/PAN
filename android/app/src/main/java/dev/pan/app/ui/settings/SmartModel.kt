@@ -48,6 +48,9 @@ internal fun SmartModelSection(viewModel: SettingsViewModel, snackbar: SnackbarH
     var busy by remember { mutableStateOf(false) }
     var testing by remember { mutableStateOf<SmartTest?>(null) }
     var more by remember { mutableStateOf(false) }
+    // "Keep the smart model ready" (service/src/smart-ready.js): shown when the smart model is a Claude model.
+    var keepReady by remember { mutableStateOf(true) }
+    var keepReadyShown by remember { mutableStateOf(false) }
 
     fun readTest(o: JSONObject?): SmartTest? {
         if (o == null || o.optBoolean("finished", true)) return null
@@ -66,6 +69,7 @@ internal fun SmartModelSection(viewModel: SettingsViewModel, snackbar: SnackbarH
         }
         current = r.second.optString("current")
         more = r.second.optBoolean("more")
+        r.second.optJSONObject("keepReady")?.let { keepReady = it.optBoolean("on", true); keepReadyShown = it.optBoolean("claude") }
         testing = readTest(r.second.optJSONObject("test"))
     }
 
@@ -95,6 +99,15 @@ internal fun SmartModelSection(viewModel: SettingsViewModel, snackbar: SnackbarH
         busy = false
         if (r == null || r.first != 200) snackbar.showSnackbar("ΠAN could not change that right now.")
         else more = r.second.optBoolean("more", on)
+    }
+
+    // "Keep the smart model ready": the smart model's program stays running, so answers start in about a second.
+    suspend fun setKeepReady(on: Boolean) {
+        busy = true
+        val r = viewModel.hub("PUT", "/api/v1/setup/smart-model/keep-ready", JSONObject().put("on", on))
+        busy = false
+        if (r == null || r.first != 200) snackbar.showSnackbar("ΠAN could not change that right now.")
+        else keepReady = r.second.optJSONObject("keepReady")?.optBoolean("on", on) ?: on
     }
 
     LaunchedEffect(Unit) { load() }
@@ -150,6 +163,19 @@ internal fun SmartModelSection(viewModel: SettingsViewModel, snackbar: SnackbarH
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Switch(checked = more, enabled = !busy, onCheckedChange = { scope.launch { setMore(it) } })
+    }
+    if (keepReadyShown) {
+        Row(
+            Modifier.fillMaxWidth().clickable(enabled = !busy) { scope.launch { setKeepReady(!keepReady) } }.padding(vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text("Keep the smart model ready", style = MaterialTheme.typography.bodyLarge)
+                Text("Keeps your smart model's program running so answers start in about a second.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Switch(checked = keepReady, enabled = !busy, onCheckedChange = { scope.launch { setKeepReady(it) } })
+        }
     }
     HorizontalDivider()
 }
