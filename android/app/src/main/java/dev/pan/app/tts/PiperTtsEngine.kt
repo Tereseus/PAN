@@ -322,6 +322,35 @@ class PiperTtsEngine(private val context: Context) {
             field = value
         }
 
+    /**
+     * Where a car screen gets each line's sound before building it here (TetherVoice.fetch): null
+     * when the hub names no phone to build for it, or the phone did not answer in time.
+     */
+    @Volatile var remoteBuilder: ((String, String?, Int?) -> GeneratedAudio?)? = null
+
+    // speak() starts UNDISPATCHED on the caller's thread (the main one) inside a scope on
+    // Dispatchers.IO, so withContext(Dispatchers.IO) saw the same dispatcher and did not switch: the
+    // first piece of every line was built on the main thread (found Dec 4 with TEST_CABLE, where
+    // the cable fetch failed with NetworkOnMainThreadException). A view of IO is another dispatcher,
+    // so this one always moves the build off the caller's thread.
+    private val BUILD = Dispatchers.IO.limitedParallelism(2)
+
+    /**
+     * A line built here for another device (the car screen on this phone's cable, TetherVoice):
+     * in the same queue as this phone's own lines, nothing plays. null when the voice is not loaded.
+     */
+    suspend fun buildForOther(text: String, lang: String?, sid: Int?): GeneratedAudio? {
+        val tts = offlineTts ?: return null
+        // TEST_CABLE asks this same phone, whose speak() holds the lock while it waits for the answer.
+        if (TetherVoice.testing) return withContext(Dispatchers.IO) { synthesize(tts, text, lang, sid, measure = false) }
+        genLock.lock()
+        try {
+            return withContext(Dispatchers.IO) { synthesize(tts, text, lang, sid, measure = false) }
+        } finally {
+            genLock.unlock()
+        }
+    }
+
     // A line built before anyone asked for it, for speak() to find.
     private class Built(val text: String, val lang: String?, val sid: Int?, val audio: GeneratedAudio)
     @Volatile private var built: Built? = null
@@ -499,7 +528,9 @@ class PiperTtsEngine(private val context: Context) {
                 piece.builtFrom = SystemClock.elapsedRealtime()
                 val ready = built?.takeIf { it.text == text && it.lang == lang && it.sid == sid }
                 built = null
-                val audio = ready?.audio ?: withContext(Dispatchers.IO) { synthesize(tts, text, lang, sid) }
+                // A car screen too slow to build its voice gets the sound from the phone on its cable
+                // (TetherVoice, board 1225); when the phone does not answer it builds the line itself.
+                val audio = ready?.audio ?: withContext(BUILD) { remoteBuilder?.invoke(text, lang, sid) ?: synthesize(tts, text, lang, sid) }
                 val samples = if (currentVoice?.kind == "supertonic") trimQuiet(audio.samples, audio.sampleRate) else audio.samples
                 piece.built = SystemClock.elapsedRealtime()
                 piece.audioMs = VoiceTiming.audioMs(samples.size, audio.sampleRate)

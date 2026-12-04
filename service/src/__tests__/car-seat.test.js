@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import { shouldYield, noteSeat, speakerFor, _resetSeats, FRESH_MS } from '../car-seat.js';
+import { shouldYield, noteSeat, speakerFor, _resetSeats, FRESH_MS, tetherKey } from '../car-seat.js';
 
 const now = 1_000_000;
 const unit = (ratio) => ({ unit: true, ratio, at: now });
@@ -56,3 +56,32 @@ describe('car-seat noteSeat', () => {
     expect(speakerFor(1, 'car', now + 5000)).toBe(null);
   });
 });
+
+describe('car-seat over the cable (USB tethering, board 1225)', () => {
+  beforeEach(() => _resetSeats());
+  // Android's usual address for a phone on a USB tethering cable: a private one, not a host of ours.
+  const AT = [192, 168, 42, 129].join('.') + ':7796';
+  it('a slow screen plays lines the tethered phone builds, with the shared key; no Bluetooth needed', () => {
+    const phoneAsk = noteSeat(1, 'pixel', { tether: AT, listening: '0', name: 'Pixel' }, now, 'split');
+    expect(phoneAsk.build_key).toBe(tetherKey(1));
+    const r = noteSeat(1, 'car', { unit: '1', speech_ratio: '2347' }, now + 1000, 'split');
+    expect(r.voice_from).toBe(`http://${AT}`);
+    expect(r.voice_key).toBe(tetherKey(1));
+    expect(r.speaker).toBeUndefined();
+  });
+  it('the cable comes before split, and holds in phone mode; off is off', () => {
+    const both = ['pixel', { unit: false, car: 'Joying', tether: AT, listening: true, at: now }];
+    expect(shouldYield(unit(2347), [both], now, 'split').voice_from).toBe(`http://${AT}`);
+    expect(shouldYield(unit(2347), [both], now, 'phone').voice_from).toBe(`http://${AT}`);
+    expect(shouldYield(unit(2347), [both], now, 'off').voice_from).toBeUndefined();
+  });
+  it('a quick screen, a stale phone, another person or a public address get nothing', () => {
+    const cable = ['pixel', { unit: false, tether: AT, at: now }];
+    expect(shouldYield(unit(600), [cable], now).voice_from).toBeUndefined();
+    expect(shouldYield(unit(2347), [cable], now + FRESH_MS + 1).voice_from).toBeUndefined();
+    noteSeat(2, 'pixel2', { tether: AT }, now, 'split');
+    expect(noteSeat(1, 'car', { unit: '1', speech_ratio: '2347' }, now, 'split').voice_from).toBeUndefined();
+    expect(noteSeat(1, 'pixel', { tether: '203.0.113.5:7796' }, now, 'split').build_key).toBeUndefined();
+  });
+});
+

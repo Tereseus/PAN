@@ -22,12 +22,30 @@
 // Either way only when the unit cannot keep up and one of the same person's phones is in a car and
 // was heard from in the last 20 s. When the phone leaves the unit takes back over: slow beats
 // nothing. The hub never turns a phone's mic on.
+//
+// Over the cable (board 1225, Dec 4): his car's Bluetooth would not pair, and the car's internet
+// comes from the phone by USB tethering. A phone that tethers by USB says where it builds lines on
+// that cable (tether: its address there and port, tts/TetherVoice.kt). A slow unit of the same
+// person is then told to fetch each line's sound from the phone (voice_from, voice_token) and play
+// it itself: the phone builds a line in about 0.5 s, the unit took 2.2 to 3.5 s. Its own mic and
+// speakers stay; when the phone does not answer, the unit builds the line itself. This comes before
+// 'split' (it needs no Bluetooth) and holds in every mode but 'off'.
 
+import { randomBytes } from 'crypto';
 import { get } from './db.js';
 
 export const SLOW_RATIO = 1000;   // build ms per second of sound: past this it cannot keep up
 export const FRESH_MS = 20_000;   // a phone not heard from for this long is not there
-const seen = new Map();           // person -> Map(device -> { car, listening, unit, ratio, name, at, speaker })
+const seen = new Map();           // person -> Map(device -> { car, listening, unit, ratio, name, tether, at, speaker })
+const keys = new Map();           // person -> the key a phone and a unit share for lines over the cable
+const TETHER = /^(10|172\.(1[6-9]|2\d|3[01])|192\.168)\.\d{1,3}\.\d{1,3}(\.\d{1,3})?:\d{2,5}$/;
+
+/** The key a person's phone and car unit share for lines over the cable (new at each hub start). */
+export function tetherKey(person) {
+  const p = String(person);
+  if (!keys.has(p)) keys.set(p, randomBytes(16).toString('hex'));
+  return keys.get(p);
+}
 
 export function seatMode() {
   try {
@@ -44,8 +62,11 @@ export function seatMode() {
 export function shouldYield(me, others, now = Date.now(), mode = 'split') {
   if (!me?.unit || mode === 'off') return { yield: false };
   if (!(Number(me.ratio) > SLOW_RATIO)) return { yield: false, why: me.ratio ? 'this screen keeps up' : 'no speed yet' };
-  const inCar = (others || []).filter(([, o]) => !o.unit && o.car && now - o.at <= FRESH_MS);
   const slow = `this screen takes ${(me.ratio / 1000).toFixed(1)} s to say 1 s`;
+  // A phone tethering by USB builds the lines and this screen plays them (no Bluetooth needed).
+  const cable = (others || []).find(([, o]) => !o.unit && o.tether && now - o.at <= FRESH_MS);
+  if (cable) return { yield: false, voice_from: `http://${cable[1].tether}`, why: `${slow}; ${cable[1].name || 'the phone'} builds its lines over the cable` };
+  const inCar = (others || []).filter(([, o]) => !o.unit && o.car && now - o.at <= FRESH_MS);
   if (mode === 'phone') {
     const p = inCar.find(([, o]) => o.listening);
     if (!p) return { yield: false, why: 'no phone in the car with its mic on' };
@@ -72,18 +93,23 @@ export function noteSeat(person, device, q = {}, now = Date.now(), mode = seatMo
     unit: q.unit === '1' || q.unit === true,
     ratio: Number(q.speech_ratio) || 0,
     name: String(q.name || '').slice(0, 60),
+    tether: TETHER.test(String(q.tether || '')) ? String(q.tether) : '',
     at: now,
   };
   const before = mine.get(device);
   mine.set(device, me);
   const others = [...mine.entries()].filter(([d]) => d !== device);
   if (!me.unit) {
+    // A phone on the cable gets the key the unit will send with each line.
+    const key = me.tether ? { build_key: tetherKey(p) } : {};
+    if (me.tether && (!before || before.tether !== me.tether)) console.log(`[car-seat] ${device}: builds lines over the cable at ${me.tether}`);
     const speaksFor = others.some(([, o]) => o.unit && o.speaker === device && now - o.at <= FRESH_MS);
-    return speaksFor ? { yield: false, speaks_for_car: true } : { yield: false };
+    return speaksFor ? { yield: false, speaks_for_car: true, ...key } : { yield: false, ...key };
   }
   const answer = shouldYield(me, others, now, mode);
-  const state = answer.yield ? 'yield' : answer.speaker ? 'split' : 'self';
-  if (!before || before.state !== state) console.log(`[car-seat] ${device}: ${state === 'yield' ? 'hands its mic and voice to the phone' : state === 'split' ? 'listens, the phone speaks' : 'talks itself'} (${answer.why || ''})`);
+  if (answer.voice_from) answer.voice_key = tetherKey(p);
+  const state = answer.yield ? 'yield' : answer.voice_from ? 'cable' : answer.speaker ? 'split' : 'self';
+  if (!before || before.state !== state) console.log(`[car-seat] ${device}: ${state === 'yield' ? 'hands its mic and voice to the phone' : state === 'cable' ? 'plays lines the phone builds' : state === 'split' ? 'listens, the phone speaks' : 'talks itself'} (${answer.why || ''})`);
   me.state = state;
   me.speaker = answer.speaker || null;
   return answer;
@@ -96,4 +122,4 @@ export function speakerFor(person, device, now = Date.now()) {
   return me.speaker;
 }
 
-export function _resetSeats() { seen.clear(); }
+export function _resetSeats() { seen.clear(); keys.clear(); }

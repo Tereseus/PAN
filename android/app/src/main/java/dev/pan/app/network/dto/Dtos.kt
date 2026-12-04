@@ -206,7 +206,12 @@ data class SlackPendingResponse(
     // This car screen keeps its mic, and the phone with this device key says its lines (car-seat.js 'split').
     @com.google.gson.annotations.SerializedName("car_speaker") val carSpeaker: String? = null,
     // This phone says a car screen's lines: the car's mic listens, so this phone sends no turns.
-    @com.google.gson.annotations.SerializedName("speaks_for_car") val speaksForCar: Boolean = false
+    @com.google.gson.annotations.SerializedName("speaks_for_car") val speaksForCar: Boolean = false,
+    // This car screen plays lines the phone on its USB cable builds (car-seat.js, TetherVoice): where, and the key.
+    @com.google.gson.annotations.SerializedName("voice_from") val voiceFrom: String? = null,
+    @com.google.gson.annotations.SerializedName("voice_key") val voiceKey: String? = null,
+    // This phone tethers by USB: the key a car screen sends with each line it asks for.
+    @com.google.gson.annotations.SerializedName("build_key") val buildKey: String? = null
 )
 
 // Tolerant of BOTH queue shapes. Slack items fill channelId/sender/text/…;

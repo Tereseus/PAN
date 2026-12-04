@@ -3915,6 +3915,27 @@ below are before / after on the same day.
   Opus 5.5 20 of 20, 0.9 s and 1.4 s. Opus needed Claude Code 2.1.280 or newer; the hub's was updated
   from 2.1.251 to 2.1.336 that day.
 
+- **The phone builds the car's lines over the USB cable (app 0.5.100, Dec 4, board 1225;
+  `car-seat.js` tether, `routes/api.js` /slack/pending `voice_from` `voice_key` `build_key`, app
+  `tts/TetherVoice.kt`, `PiperTtsEngine.remoteBuilder` and `buildForOther`, `PanForegroundService.carCable`).**
+  The owner's car Bluetooth would not pair, and the car screen gets its internet from his phone by USB
+  tethering, so the Bluetooth hand over below never started ("no phone in the car") and the screen
+  built every line itself at 2.2 to 3.5 s a sentence. Now a phone tethering by USB (an up `rndis`,
+  `ncm` or `usb` interface with a private IPv4 address) listens on that address only, port 7796, and
+  reports it with its ask (`tether`); the hub gives it a key (`build_key`, new at each hub start). A
+  slow car screen of the same person (ratio over 1,000, any `car_seat_mode` but 'off') is answered
+  `voice_from` (http://address:port) and `voice_key`, before 'split', since it needs no Bluetooth.
+  The screen keeps its own mic, speakers, queue and timing; at each piece's build it asks the phone
+  (POST /build, header X-Pan-Key, body text, lang, sid; answer 16 bit PCM, rate in X-Rate) and plays
+  the sound. No answer in 0.5 s to connect or 4 s to build, or a wrong key (403): it builds the line
+  itself and leaves the phone alone for 30 s. The phone builds with its own voice and pace, in the
+  same queue as its own lines. Same pass: a piece's build ran on the caller's (main) thread whenever
+  the voice lock was free (`withContext(Dispatchers.IO)` inside a scope already on IO does not
+  switch); it now has its own dispatcher (`BUILD`). Tests: `__tests__/car-seat.test.js` (12, 3 new).
+  Debug action `TEST_CABLE` (the builder on 127.0.0.1, fetching its own lines): Pixel 6 Pro, three
+  pieces built by the builder in 1.36 to 1.45 s and here 6 to 11 ms later, played in order; a wrong
+  key refused (403) and the piece built locally. Not yet tried on a real cable.
+
 - **The car listens, the phone speaks (app 0.5.99, hub Craft 225, Dec 4, board 1217;
   `car-seat.js` setting `car_seat_mode`, `routes/api.js` POST /api/v1/car/say).** The owner: "it
   shouldn't be using the phone microphone. It should be using the car microphone." Default 'split':

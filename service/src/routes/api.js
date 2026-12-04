@@ -1104,7 +1104,9 @@ router.get('/slack/pending', (req, res) => {
   try { seat = noteSeat(person ? Number(person.id) : 1, key || dev.linkDevice, { ...req.query, name: req.query.seat_name || req.headers['x-device-name'] }); } catch {}
   res.json({ ok: true, notifications, fast: fast || !!seat.speaks_for_car, voice, ...(stop_ringing ? { stop_ringing } : {}),
     ...(seat.yield ? { yield_to_phone: true, yield_why: seat.why } : {}),
-    ...(seat.speaker ? { car_speaker: seat.speaker, yield_why: seat.why } : {}) });
+    ...(seat.speaker ? { car_speaker: seat.speaker, yield_why: seat.why } : {}),
+    ...(seat.voice_from ? { voice_from: seat.voice_from, voice_key: seat.voice_key, yield_why: seat.why } : {}),
+    ...(seat.build_key ? { build_key: seat.build_key } : {}) });
 });
 
 // A car screen too slow to speak sends each line here instead of building it (car-seat.js 'split'):

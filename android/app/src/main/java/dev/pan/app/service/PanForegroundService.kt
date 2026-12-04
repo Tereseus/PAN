@@ -1392,6 +1392,24 @@ class PanForegroundService : Service() {
         }
     }
 
+    /**
+     * A car screen too slow to build its voice plays the lines the phone on its USB cable builds
+     * (car-seat.js, TetherVoice, board 1225). [from] null: the screen builds its own lines again.
+     */
+    @Volatile private var carCableFrom: String? = null
+    private fun carCable(from: String?, key: String?, why: String?) {
+        val use = from?.takeIf { !key.isNullOrEmpty() }
+        if (use == carCableFrom) return
+        carCableFrom = use
+        if (use != null && key != null) {
+            tts.piper.remoteBuilder = { text, lang, sid -> dev.pan.app.tts.TetherVoice.fetch(use, key, text, lang, sid) { panLog(it) } }
+            panLog("Car: the phone on the cable builds the lines, this screen plays them (${why ?: use})")
+        } else {
+            tts.piper.remoteBuilder = null
+            panLog("Car: no phone on the cable, this screen builds its own lines")
+        }
+    }
+
     // ── Slack bridge ─────────────────────────────────────────────────────────
     // The phone has no open push channel (DevicePushClient is unused) — every
     // server->phone signal today is POLLED (permissions, intuition). Slack
@@ -1412,15 +1430,21 @@ class PanForegroundService : Service() {
                 while (android.os.SystemClock.elapsedRealtime() < waitUntil && dev.pan.app.audio.Ringing.changes == ringSeen) delay(250)
                 try {
                     val ringingNow = dev.pan.app.audio.Ringing.now
+                    // A phone tethering a car screen by USB builds its lines over the cable (TetherVoice, board 1225).
+                    val cable = if (isCarScreen) null else withContext(Dispatchers.IO) { dev.pan.app.tts.TetherVoice.keepServing(tts.piper) { panLog(it) } }
                     val resp = serverClient.api.getSlackPending(getPanDeviceId(),
                         ringing = if (ringingNow) "1" else null, name = if (ringingNow) android.os.Build.MODEL else null,
                         car = if (isCarScreen) null else accessoryHub.car.value,
                         listening = if (micEnabled.value) "1" else "0",
                         unit = if (isCarScreen) "1" else null,
                         speechRatio = if (isCarScreen) dev.pan.app.tts.VoiceTiming.stats(this@PanForegroundService).ratio.takeIf { it > 0 } else null,
-                        seatName = android.os.Build.MODEL)
-                    if (isCarScreen) carSeat(resp.body()?.yieldToPhone == true, resp.body()?.yieldWhy, resp.body()?.carSpeaker)
-                    else (resp.body()?.speaksForCar == true).let { now ->
+                        seatName = android.os.Build.MODEL,
+                        tether = cable)
+                    if (isCarScreen) {
+                        carSeat(resp.body()?.yieldToPhone == true, resp.body()?.yieldWhy, resp.body()?.carSpeaker)
+                        carCable(resp.body()?.voiceFrom, resp.body()?.voiceKey, resp.body()?.yieldWhy)
+                    } else resp.body()?.buildKey?.let { dev.pan.app.tts.TetherVoice.key = it }
+                    if (!isCarScreen) (resp.body()?.speaksForCar == true).let { now ->
                         if (now != speaksForCar) { speaksForCar = now; panLog(if (now) "Car: this phone says the car's lines; the car's mic listens" else "Car: this phone listens for itself again") }
                     }
                     if (resp.body()?.stopRinging == true) dev.pan.app.audio.Ringing.stop(this@PanForegroundService) { panLog(it) }
@@ -3700,6 +3724,21 @@ class PanForegroundService : Service() {
         if (dev.pan.app.BuildConfig.DEBUG && intent?.action == "TEST_STOP_RINGING") {
             panLog("TEST_STOP_RINGING: ringing=${dev.pan.app.audio.Ringing.now}")
             mainHandler.postDelayed({ dev.pan.app.audio.Ringing.stop(this) { panLog(it) } }, 3000)
+        }
+        // TEST_CABLE --es text <line> [--es key <key>]: the car cable loop on one phone (TetherVoice,
+        // board 1225): the builder on 127.0.0.1, this phone's voice fetching its lines from it and
+        // playing them. A wrong key must fall back to building here. Undone after 30 s.
+        if (dev.pan.app.BuildConfig.DEBUG && intent?.action == "TEST_CABLE") {
+            val t = intent.getStringExtra("text") ?: "This line was built for the car and sent back over the cable."
+            val sendKey = intent.getStringExtra("key") ?: "test-key"
+            dev.pan.app.tts.TetherVoice.key = "test-key"
+            dev.pan.app.tts.TetherVoice.forgetDown()
+            val up = dev.pan.app.tts.TetherVoice.serveLoopbackForTest(tts.piper)
+            panLog("TEST_CABLE: builder on 127.0.0.1 $up, key ${if (sendKey == "test-key") "right" else "wrong"}")
+            tts.piper.remoteBuilder = { text, lang, sid -> dev.pan.app.tts.TetherVoice.fetch("http://127.0.0.1:${dev.pan.app.tts.TetherVoice.PORT}", sendKey, text, lang, sid) { panLog(it) } }
+            // Straight to the voice: a muted test phone holds panSpeak back.
+            mainHandler.post { tts.speak(t) }
+            mainHandler.postDelayed({ tts.piper.remoteBuilder = null; dev.pan.app.tts.TetherVoice.testing = false; panLog("TEST_CABLE: done") }, 30_000)
         }
         if (dev.pan.app.BuildConfig.DEBUG && intent?.action == "TEST_SPEAK") {
             val t = intent.getStringExtra("text") ?: "This is a test of the PAN voice system."

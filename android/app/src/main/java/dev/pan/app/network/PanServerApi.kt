@@ -73,7 +73,9 @@ interface PanServerApi {
         @retrofit2.http.Query("listening") listening: String? = null,
         @retrofit2.http.Query("unit") unit: String? = null,
         @retrofit2.http.Query("speech_ratio") speechRatio: Long? = null,
-        @retrofit2.http.Query("seat_name") seatName: String? = null
+        @retrofit2.http.Query("seat_name") seatName: String? = null,
+        // A phone tethering by USB: where on that cable it builds a car screen's lines (TetherVoice).
+        @retrofit2.http.Query("tether") tether: String? = null
     ): Response<SlackPendingResponse>
 
     @POST("/api/v1/terminal/permissions/respond")
