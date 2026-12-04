@@ -3870,13 +3870,13 @@ below are before / after on the same day.
   `__tests__/navigate-ask.test.js` (15). Dev 7781: the four orders answered in under 2 s with the
   action, "He took me to the market yesterday" stayed talk. Not tried on a device yet.
 
-- **A slow car screen hands its voice to the phone (app 0.5.97, hub Craft 224, Dec 4, board 1217;
+- **A slow car screen hands its voice to the phone (app 0.5.97 and 0.5.98, hub Craft 224, Dec 4, board 1217;
   `service/src/car-seat.js`, `routes/api.js` /slack/pending, app `PanForegroundService.carSeat`).**
   The owner, in the car: "make it come from the phone". His head unit builds ΠAN's voice at 2.3 to 3.4
   s a sentence for about 1 s of sound (build ratio about 2,350 ms per second of sound), so every
   sentence waited and there were 1.3 to 1.6 s silences between sentences; the network was fine (up 0.2
   to 0.6 s, back under 0.2 s). Every device already asks the hub for its notes every 5 s; with that ask
-  a car's own screen (no battery: `SensorContext.isCarUnit`) sends its voice build ratio (the middle of
+  a car's own screen (`SensorContext.isCarUnit`: no battery, or a fake one with status and health unknown and nothing charging it, as the owner's Joying reports; 0.5.98, `CarBatteryTest`) sends its voice build ratio (the middle of
   its last 50 lines, `VoiceTiming`), and a phone sends the car it is on (the car's Bluetooth,
   `AccessoryHub.car`) and whether its mic is on. The hub answers `yield_to_phone` when the screen's
   ratio is over 1,000 (it cannot keep up with its own voice) and one of the same person's phones is in

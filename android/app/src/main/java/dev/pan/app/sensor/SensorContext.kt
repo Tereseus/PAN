@@ -37,11 +37,25 @@ class SensorContext @Inject constructor(
     companion object {
         private const val TAG = "PanSensor"
 
-        /** A car unit (Joying and the like) has no battery; a phone or tablet always has one. */
+        /**
+         * A car unit (Joying and the like) has no real battery; a phone or tablet always has one.
+         * Some units report none; the owner's Joying (Dec 4) reports a fake one that is "present"
+         * with status and health unknown and nothing charging it, which no phone ever does.
+         */
         fun isCarUnit(ctx: Context): Boolean = runCatching {
             val b = ctx.registerReceiver(null, android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED))
-            b != null && !b.getBooleanExtra(android.os.BatteryManager.EXTRA_PRESENT, true)
+                ?: return@runCatching false
+            val present = b.getBooleanExtra(android.os.BatteryManager.EXTRA_PRESENT, true)
+            carBattery(present,
+                b.getIntExtra(android.os.BatteryManager.EXTRA_STATUS, -1),
+                b.getIntExtra(android.os.BatteryManager.EXTRA_HEALTH, -1),
+                b.getIntExtra(android.os.BatteryManager.EXTRA_PLUGGED, -1))
         }.getOrDefault(false)
+
+        /** Pure: a battery that is not there, or a fake one (status and health unknown, never charging). */
+        fun carBattery(present: Boolean, status: Int, health: Int, plugged: Int): Boolean =
+            !present || (status == android.os.BatteryManager.BATTERY_STATUS_UNKNOWN &&
+                health == android.os.BatteryManager.BATTERY_HEALTH_UNKNOWN && plugged == 0)
     }
 
     /**
