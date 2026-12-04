@@ -133,6 +133,8 @@ class KeptClaude {
     this.listener = null;    // gets each readLine() result while a line is out
     this.buf = '';
     this.dead = false;
+    this.onReady = null;     // called once when warmed (keep(): the fresh program takes over)
+    this.retire = false;     // replaced: end it when its line is answered
   }
 
   start() {
@@ -165,7 +167,7 @@ class KeptClaude {
     this.busy = true;
     const done = (ok) => {
       this.listener = null; this.busy = false;
-      if (ok && !this.dead) { this.ready = true; console.log(`[smart-ready] ${this.name} ready in ${Date.now() - t0} ms`); }
+      if (ok && !this.dead) { this.ready = true; console.log(`[smart-ready] ${this.name} ready in ${Date.now() - t0} ms`); try { this.onReady?.(); } catch {} }
       else { console.log(`[smart-ready] ${this.name} did not warm up in ${Date.now() - t0} ms`); this.kill(); }
     };
     const timer = setTimeout(() => done(false), READY.WARM_MS);
@@ -218,7 +220,7 @@ class KeptClaude {
     } finally {
       if (signal) { try { signal.removeEventListener('abort', onAbort); } catch {} }
       this.lastUsedAt = Date.now();
-      if (how === 'done') { this.listener = null; this.busy = false; }
+      if (how === 'done') { this.listener = null; this.busy = false; if (this.retire) this.kill(); }
       else if (how !== 'exit' && !this.dead) this.drain();   // cut off, or the reader stopped early
     }
   }
@@ -228,7 +230,7 @@ class KeptClaude {
     if (this.listener && this.listener.drained) return;
     let ended = false;
     const timer = setTimeout(() => { if (!ended) { console.log(`[smart-ready] ${this.name}: a cut-off answer did not end, starting fresh`); this.kill(); } }, READY.DRAIN_MS);
-    const l = (r) => { if (r.kind === 'done' || r.kind === 'exit') { ended = true; clearTimeout(timer); this.listener = null; this.busy = false; } };
+    const l = (r) => { if (r.kind === 'done' || r.kind === 'exit') { ended = true; clearTimeout(timer); this.listener = null; this.busy = false; if (this.retire) this.kill(); } };
     l.drained = true;
     this.listener = l;
   }
@@ -237,6 +239,7 @@ class KeptClaude {
 // ---- the keeper ----
 
 const kept = new Map();   // model -> KeptClaude
+const next = new Map();   // model -> the fresh KeptClaude warming up to take over (after MAX_TURNS)
 
 /** Whether the switch is on (on unless it is 'off'). */
 export function keepReadyOn() {
@@ -255,6 +258,7 @@ export function setKeepReady(on) {
 }
 
 function stopAll(why) {
+  for (const [m, n] of next) { n.kill(); next.delete(m); }
   for (const [m, k] of kept) { k.kill(); kept.delete(m); console.log(`[smart-ready] ${claudeModelName(m)} stopped: ${why}`); }
 }
 
@@ -264,12 +268,28 @@ export function keep() {
   for (const [m, k] of kept) {
     if (m !== want) { k.kill(); kept.delete(m); console.log(`[smart-ready] ${claudeModelName(m)} stopped: no longer the smart model`); }
   }
+  for (const [m, n] of next) if (m !== want) { n.kill(); next.delete(m); }
   if (!claudeModelName(want)) return;
   let k = kept.get(want);
-  if (k && !k.dead && !k.busy) {
+  if (k && !k.dead) {
     const why = needsFresh(k);
-    if (why) { console.log(`[smart-ready] ${k.name}: fresh program (${why === 'turns' ? `${k.turns} lines` : 'the talk ended'})`); k.kill(); k = null; }
+    // Too many lines: the fresh program warms up first and the old one answers until then. Killed
+    // first, a line in the 1.5 to 2.3 s of warming went to a fresh Claude per line, 4.8 s (dev, Dec 4).
+    if (why === 'turns' && !next.has(want)) {
+      console.log(`[smart-ready] ${k.name}: fresh program after ${k.turns} lines, warming it first`);
+      const n = new KeptClaude(want);
+      next.set(want, n);
+      n.onReady = () => {
+        next.delete(want);
+        const old = kept.get(want);
+        kept.set(want, n);
+        if (old && old !== n) { if (old.busy) old.retire = true; else old.kill(); }
+      };
+      if (!n.start()) next.delete(want);
+    } else if (why === 'idle' && !k.busy) { console.log(`[smart-ready] ${k.name}: fresh program (the talk ended)`); k.kill(); k = null; }
   }
+  const n = next.get(want);
+  if (n && n.dead) next.delete(want);
   if (!k || k.dead) {
     k = new KeptClaude(want);
     kept.set(want, k);
@@ -292,6 +312,13 @@ export function readyFor(model, caller = '') {
       finally { if (needsFresh(k)) setTimeout(keep, 500).unref?.(); }
     },
   };
+}
+
+/** Whether the kept program for this model could take a voice line right now (smart-early.js). */
+export function keptFree(model) {
+  if (!claudeModelName(model) || model !== smartModel() || !keepReadyOn()) return false;
+  const k = kept.get(model);
+  return !!(k && k.usable());
 }
 
 /** What the Settings screen shows. */

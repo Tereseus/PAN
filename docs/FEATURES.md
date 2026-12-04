@@ -3557,7 +3557,9 @@ below are before / after on the same day.
   only when warmed and free). When it is not ready, busy, or fails before its first word, the line
   goes the old way. It is replaced by a fresh program after 8 lines, after 5 minutes with no line
   once used (the talk has ended), when a cut-off answer does not end within 15 s, and when it dies;
-  a fresh one is warmed with a one word line. Started 60 s after boot in Craft or the dev server
+  a fresh one is warmed with a one word line. After 8 lines the fresh one warms up first and the old
+  one answers until it is ready, then ends once its line is done (Dec 4: killed first, a line in the
+  1.5 to 2.3 s of warming went to a fresh Claude per line, 4.8 s). Started 60 s after boot in Craft or the dev server
   only (`PAN_CRAFT`/`PAN_DEV`, never in tests or tools); the keeper looks every minute and follows a
   new pick. Words are never logged. `GET /api/v1/setup/smart-model/choices` carries `keepReady`
   `{on, claude, running, ready}`; `PUT /api/v1/setup/smart-model/keep-ready {on}` (owner only; off
@@ -3569,6 +3571,23 @@ below are before / after on the same day.
   (`--experimental-acp`); each needs its own message framing in this file and a check that the
   program as published supports it. Test: `__tests__/smart-ready.test.js` (arguments, stream-json in
   and out, when to start fresh, finding the program).
+- **Start the smart model beside the voice model (board 1220, Dec 4, the owner; `service/src/smart-early.js`, `router.js`, `smart-ready.js keptFree`).**
+  With "Send everything" (`smart_model_more` 'all') the voice model reads each line first and hands
+  most of them to the smart model ([THINK], or `reader-alone.js`); the smart model used to start only
+  after that, so his hand-off turns took 3.1 to 6.2 s to the first words (Dec 3 and 4). Now, when the
+  voice model starts, the smart model's request goes out too, with the same prompt and models the
+  hand-off sends (`smartMorePrompt('THINK', ...)`, `router-smart-more`), read ahead and held
+  (`readAhead`). The voice model hands over: the held words are said at once, the rest streams, and the
+  "one moment" filler is skipped when words are already there. The voice model keeps the line (an
+  action, the camera, mute, a backup answer) or the turn is cut: the early request is aborted and
+  nothing of it is said. Only when all of: `smart_model_early` is not `off` (on by default), "Send
+  everything", the voice model keeps only short talk, a smart model is set and Claude is not kept
+  quiet, the kept-open program is free (`keptFree`; never a fresh Claude per line beside the voice
+  model), not interpreting, not a world question (that has its own road), not a bench want-model
+  turn, and the line has more than 6 words (`SHORT_WORDS`, shorter talk stays with the voice model).
+  Timing stage `smart_early` {used, held, ms}. Dev hub Dec 4 (made-up lines, Sonnet 5.5 kept open):
+  hand-off turns 2.64 and 2.25 s to the first words before, 1.40 and 1.39 s after; other lines
+  unchanged. Test: `__tests__/smart-early.test.js`.
 - **The talk sheet: a conversation program the model answers from (board 1206, Dec 3, the owner; `service/src/talk-sheet/`, `router.js`). Off by default.**
   A program keeps the talk; the model only writes the words. Per device and talk a sheet
   (`sheet.js`): topic, what he told ΠAN (up to 6 facts, each with a version), his open question, what

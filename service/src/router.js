@@ -11,6 +11,8 @@ import { noteLookup, lookupAnswer, titlesOnly, teasersOnly } from './lookup-sour
 import { wikiNotes } from './library/zim.js';
 import { peekSearch, peekDecline } from './search-again.js';
 import { readerMayAnswer } from './reader-alone.js';
+import { smartEarlyOn, startEarly, readAhead } from './smart-early.js';
+import { keptFree } from './smart-ready.js';
 import { buildSelfBlock, buildSelfLine } from './self.js';
 import { anonymizeForAI } from './anonymize.js';
 import { isAvailable as weztermAvailable, openTerminal as weztermOpen, sendText as weztermSend, getText as weztermGet, listPanes as weztermList } from './wezterm.js';
@@ -5305,6 +5307,27 @@ answer an earlier question, and do not narrate what the context blocks mention.`
       recordTiming({ turn: context.turn_id, device: context.device_id, stage: 'setup', ms: Date.now() - _turnStart, prompt_chars: studentPrompt.length, model: studentModel });
       mark('voice_prompt_built');
       const _modelStart = Date.now();
+      // The smart model starts now, beside the voice model, on "Send everything" (smart-early.js,
+      // board 1220): its words are held, and said only if the voice model hands the line over.
+      let early = null;
+      if (!wantReply && !worldQ && startEarly({ on: smartEarlyOn(), all: smartMoreAll(context.device_id), alone: readerAloneOn(context.device_id),
+        now: smartMoreNow(), free: keptFree(smartModel()), quiet: claudeQuiet, interpreting, text })) {
+        const ctl = new AbortController();
+        if (context.signal) { if (context.signal.aborted) ctl.abort(); else context.signal.addEventListener('abort', () => ctl.abort(), { once: true }); }
+        // The same prompt and models as the hand-off below (bigAsk, THINK); the voice model is not held up.
+        early = readAhead((async function* () {
+          yield* askAIStreamWithFallback(smartMorePrompt('THINK', text, historyBlock, undefined, await smartExtra()), { ...streamOpts, signal: ctl.signal, caller: 'router-smart-more', _skipAnonymize: false,
+            maxTokens: 400, timeout: 60_000, chain: [smartModel(), hubBig || worldModel(context.device_id), ...cloudFirst()].filter(Boolean).slice(0, 3),
+            firstTokenMs: SMART_FIRST_MS, temperature: HUB_TEMPERATURE });
+        })(), ctl);
+      }
+      let earlyEnded = false;
+      const earlyDone = (used) => {
+        if (!early || earlyEnded) return;
+        earlyEnded = true;
+        if (!used) early.cancel();
+        try { recordTiming({ turn: context.turn_id, device: context.device_id, stage: 'smart_early', used, held: early.held(), ms: Date.now() - _modelStart }); } catch {}
+      };
       let _firstLogged = false;
       let got = false;
       let head = '';        // held until the reply's first characters show whether it is [CAMERA]
@@ -5345,6 +5368,7 @@ answer an earlier question, and do not narrate what the context blocks mention.`
           yield head;
           head = null;
         }
+        if (!think) earlyDone(false);
         if (readerMuted) {
           console.log(`[routeStream] ${studentModel} says he told PAN to go quiet ([MUTE])`);
           notePath('mute');
@@ -5354,6 +5378,18 @@ answer an earlier question, and do not narrate what the context blocks mention.`
           console.log(`[routeStream] a question about the world - ${worldHub || 'the bigger model'} answers, not ${studentModel} (first_chunk was ${Date.now() - _modelStart}ms)`);
           notePath('world');
           yield* worldAsk(false);
+          return;
+        }
+        if (think && early) {
+          // Started beside the voice model: what it wrote so far is said now. The filler is not
+          // sent when words are already there.
+          const held = early.held();
+          console.log(`[routeStream] ${studentModel} handed this one to ${smartModel()} ([THINK]), started early (${held} pieces held)`);
+          earlyDone(true);
+          if (held) { try { recordTiming({ turn: context.turn_id, device: context.device_id, stage: 'path', path: 'think' }); } catch {} } else notePath('think');
+          try { recordTiming({ turn: context.turn_id, device: context.device_id, stage: 'path', path: 'smart_more' }); } catch {}
+          noteAnswerer(context.turn_id, 'smart', smartModel(), scrubLevel() !== 'off');
+          yield* plainAsReply(early.take(), HUB_SENTENCES);
           return;
         }
         if (think) {
@@ -5416,6 +5452,7 @@ answer an earlier question, and do not narrate what the context blocks mention.`
         ].filter(Boolean).join('\n\n'), 'WORDS_ALONE');
         return;
       } catch (e) {
+        earlyDone(false);
         if (got && head === null) throw e;
         // Cancelled (he said something new, or the phone hung up) is not a voice model failure: stop here.
         // It used to go on to the full prompt, which was cancelled too, and the turn ended on "Sorry, I ran
