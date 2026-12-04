@@ -3870,6 +3870,24 @@ below are before / after on the same day.
   `__tests__/navigate-ask.test.js` (15). Dev 7781: the four orders answered in under 2 s with the
   action, "He took me to the market yesterday" stayed talk. Not tried on a device yet.
 
+- **A slow car screen hands its voice to the phone (app 0.5.97, hub Craft 224, Dec 4, board 1217;
+  `service/src/car-seat.js`, `routes/api.js` /slack/pending, app `PanForegroundService.carSeat`).**
+  The owner, in the car: "make it come from the phone". His head unit builds ΠAN's voice at 2.3 to 3.4
+  s a sentence for about 1 s of sound (build ratio about 2,350 ms per second of sound), so every
+  sentence waited and there were 1.3 to 1.6 s silences between sentences; the network was fine (up 0.2
+  to 0.6 s, back under 0.2 s). Every device already asks the hub for its notes every 5 s; with that ask
+  a car's own screen (no battery: `SensorContext.isCarUnit`) sends its voice build ratio (the middle of
+  its last 50 lines, `VoiceTiming`), and a phone sends the car it is on (the car's Bluetooth,
+  `AccessoryHub.car`) and whether its mic is on. The hub answers `yield_to_phone` when the screen's
+  ratio is over 1,000 (it cannot keep up with its own voice) and one of the same person's phones is in
+  a car with its mic on, heard from in the last 20 s. The screen then turns its own mic off and shows
+  "ΠAN is on your phone: this screen is too slow to speak"; the phone listens and talks through the
+  car's speakers (car mode). When the phone leaves, is muted or stops asking, the screen turns its mic
+  back on: slow beats nothing. Only a mic the screen turned off itself is turned back on; a mute or
+  unmute by hand ends the hand over. The hub never turns a phone's mic on. Tests:
+  `__tests__/car-seat.test.js` (8). Dev 7781: a made-up slow screen got the hand over once a made-up
+  phone in a car with its mic on had asked.
+
 - **The hub model stays warm too, and a cold model says so (hub Craft 222, Dec 4, board 1216;
   `hub-llm.js` keepHubWarm, `cold-alert.js`, `llm.js` pinFor, `voice-reader.js`).** In the car his
   first question after a quiet night waited 44 s: the hub model's voice server (:7788, Gemma) read his

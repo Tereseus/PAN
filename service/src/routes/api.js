@@ -1,4 +1,5 @@
 import { ringing } from '../ringing.js';
+import { noteSeat } from '../car-seat.js';
 import { answererOf } from '../answered-by.js';
 import { recentSwaps } from '../mask.js';
 import express, { Router } from 'express';
@@ -1090,7 +1091,11 @@ router.get('/slack/pending', (req, res) => {
     stop_ringing = ringing.report(person ? Number(person.id) : 1, key || dev.linkDevice,
       { ringing: req.query.ringing === '1', name: String(req.query.name || req.headers['x-device-name'] || '') });
   } catch {}
-  res.json({ ok: true, notifications, fast, voice, ...(stop_ringing ? { stop_ringing } : {}) });
+  // Who talks in the car (car-seat.js): a slow car screen hands its voice to the phone.
+  let seat = { yield: false };
+  try { seat = noteSeat(person ? Number(person.id) : 1, key || dev.linkDevice, { ...req.query, name: req.query.seat_name || req.headers['x-device-name'] }); } catch {}
+  res.json({ ok: true, notifications, fast, voice, ...(stop_ringing ? { stop_ringing } : {}),
+    ...(seat.yield ? { yield_to_phone: true, yield_why: seat.why } : {}) });
 });
 
 // The People tab (person-messages.js): the other people on this hub with the newest message

@@ -66,7 +66,14 @@ interface PanServerApi {
         @retrofit2.http.Query("device_id") deviceId: String,
         // A timer or alarm rings here now (audio/Ringing.kt), and this device's name for the hub to say.
         @retrofit2.http.Query("ringing") ringing: String? = null,
-        @retrofit2.http.Query("name") name: String? = null
+        @retrofit2.http.Query("name") name: String? = null,
+        // Who talks in the car (service/src/car-seat.js): the car this phone is in (its Bluetooth),
+        // whether the mic is on, and for a car's own screen how long it takes to build its voice.
+        @retrofit2.http.Query("car") car: String? = null,
+        @retrofit2.http.Query("listening") listening: String? = null,
+        @retrofit2.http.Query("unit") unit: String? = null,
+        @retrofit2.http.Query("speech_ratio") speechRatio: Long? = null,
+        @retrofit2.http.Query("seat_name") seatName: String? = null
     ): Response<SlackPendingResponse>
 
     @POST("/api/v1/terminal/permissions/respond")

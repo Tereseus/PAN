@@ -179,6 +179,9 @@ class PanForegroundService : Service() {
     private var isMuted = false
     /** The mic was off when a call's sound started and the call turned it on (CallRules). */
     @Volatile private var micOpenedByCall = false
+    // This car screen turned its own mic off because the phone in the car talks instead (car-seat.js).
+    @Volatile private var micClosedByPhone = false
+    private val isCarScreen by lazy { dev.pan.app.sensor.SensorContext.isCarUnit(this) }
     /** When the hub first failed to answer during a call (elapsed time), 0 while it answers. */
     private var callPollFailedAt = 0L
     private var flashlightOn = false
@@ -1355,6 +1358,28 @@ class PanForegroundService : Service() {
         notificationManager?.notify(999, notification)
     }
 
+    /**
+     * A car's own screen hands its voice to the phone in the car (the owner, Dec 4: "make it come
+     * from the phone"), when the hub says so (service/src/car-seat.js): it is too slow to build
+     * ΠAN's voice and one of his phones is in the car with its mic on. The screen turns its mic off
+     * and says why on screen; when the phone leaves or is muted it turns its mic back on. Only a mic
+     * this turned off is turned back on: a mute by hand stays.
+     */
+    private fun carSeat(yieldNow: Boolean, why: String?) {
+        if (yieldNow && micEnabled.value && !micClosedByPhone) {
+            micClosedByPhone = true
+            panLog("Car: the phone talks instead (${why ?: "this screen is slow to speak"})")
+            startService(Intent(this, PanForegroundService::class.java).setAction("TOGGLE_MIC").putExtra("on", false).putExtra("by_phone", true))
+            mainHandler.post {
+                android.widget.Toast.makeText(this, "ΠAN is on your phone: this screen is too slow to speak", android.widget.Toast.LENGTH_LONG).show()
+            }
+        } else if (!yieldNow && micClosedByPhone) {
+            micClosedByPhone = false
+            panLog("Car: the phone is gone or muted, this screen talks again")
+            startService(Intent(this, PanForegroundService::class.java).setAction("TOGGLE_MIC").putExtra("on", true).putExtra("by_phone", true))
+        }
+    }
+
     // ── Slack bridge ─────────────────────────────────────────────────────────
     // The phone has no open push channel (DevicePushClient is unused) — every
     // server->phone signal today is POLLED (permissions, intuition). Slack
@@ -1376,7 +1401,13 @@ class PanForegroundService : Service() {
                 try {
                     val ringingNow = dev.pan.app.audio.Ringing.now
                     val resp = serverClient.api.getSlackPending(getPanDeviceId(),
-                        ringing = if (ringingNow) "1" else null, name = if (ringingNow) android.os.Build.MODEL else null)
+                        ringing = if (ringingNow) "1" else null, name = if (ringingNow) android.os.Build.MODEL else null,
+                        car = if (isCarScreen) null else accessoryHub.car.value,
+                        listening = if (micEnabled.value) "1" else "0",
+                        unit = if (isCarScreen) "1" else null,
+                        speechRatio = if (isCarScreen) dev.pan.app.tts.VoiceTiming.stats(this@PanForegroundService).ratio.takeIf { it > 0 } else null,
+                        seatName = android.os.Build.MODEL)
+                    if (isCarScreen) carSeat(resp.body()?.yieldToPhone == true, resp.body()?.yieldWhy)
                     if (resp.body()?.stopRinging == true) dev.pan.app.audio.Ringing.stop(this@PanForegroundService) { panLog(it) }
                     callPollFailedAt = 0L
                     val nowFast = resp.body()?.fast == true
@@ -4010,6 +4041,8 @@ class PanForegroundService : Service() {
             val newState = if (intent.hasExtra("on")) intent.getBooleanExtra("on", true) else !micEnabled.value
             // A mic press by hand during a call: the call no longer puts the mic back at its end.
             if (!intent.getBooleanExtra("by_call", false)) micOpenedByCall = false
+            // A mic press by hand: the phone in the car no longer decides this screen's mic.
+            if (!intent.getBooleanExtra("by_phone", false)) micClosedByPhone = false
             if (newState) {
                 // Without the permission the button showed "listening" and heard nothing.
                 if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {

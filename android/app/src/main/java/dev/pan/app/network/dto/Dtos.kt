@@ -198,7 +198,11 @@ data class SlackPendingResponse(
     // This device carries its person's call and someone else is on: send and play the sound (CallAudio).
     val voice: Boolean = false,
     // The person asked ΠAN to stop what rings here (audio/Ringing.kt).
-    @com.google.gson.annotations.SerializedName("stop_ringing") val stopRinging: Boolean = false
+    @com.google.gson.annotations.SerializedName("stop_ringing") val stopRinging: Boolean = false,
+    // This is a car's own screen and it is too slow to speak: the phone in the car talks instead
+    // (service/src/car-seat.js). [yieldWhy] says why, for the log and the screen.
+    @com.google.gson.annotations.SerializedName("yield_to_phone") val yieldToPhone: Boolean = false,
+    @com.google.gson.annotations.SerializedName("yield_why") val yieldWhy: String? = null
 )
 
 // Tolerant of BOTH queue shapes. Slack items fill channelId/sender/text/…;
