@@ -5,6 +5,7 @@
 // the new part.
 
 import { render } from './sheet.js';
+import { SAY_SIZED } from '../reply-size.js';
 
 export const RULES = {
   answer: 'Answer him the way a friend would out loud, from the talk and what he told you.',
@@ -16,7 +17,8 @@ export const RULES = {
 };
 
 const LEAD = 'You are PAN, his voice assistant and a friend, talking with him out loud.';
-const TAIL = 'Say it the way you would out loud: one to three short sentences, the answer first, talking to him as "you", in the language of his line. No markdown, no lists, no dashes.';
+// How to say it and how long, by the kind of talk (reply-size.js, board 1219).
+const TAIL = SAY_SIZED;
 
 /**
  * The whole brief: who ΠAN is, the date, the sheet, the last lines of the talk word for word (the

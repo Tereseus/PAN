@@ -34,6 +34,7 @@ import { cleanName as cleanPanName, mapName as mapPanName, callsOwnName, nameLin
 // The smart model: the person's own terminal (task 1091), picked in Settings (smart-model-pick.js).
 import { smartModel, smartModelMissing, noSmartModelLine } from './smart-model-pick.js';
 import { smartMoreOn, smartMoreAll, lineKind, smartMorePrompt, SMART_FIRST_MS } from './smart-more.js';
+import { SIZE } from './reply-size.js';
 import { noteAnswerer } from './answered-by.js';
 import { scrubLevel } from './scrub-level.js';
 import { smartContext } from './smart-context.js';
@@ -4897,7 +4898,9 @@ answer an earlier question, and do not narrate what the context blocks mention.`
       const cloudPrompt = [
         `Today is ${day}. You are a voice assistant answering a question about the world.`,
         extraCtx,
-        'Answer the way you would say it out loud: one to three short sentences, the answer first, no lists, no markdown.',
+        // Sized by the kind of question (reply-size.js, board 1219).
+        'Answer the way you would say it out loud: the answer first, no lists, no markdown.',
+        SIZE,
         'Use the notes when they hold the answer. Otherwise answer from what you know, and if it may have changed since you learned it, say so in a few words. Never make up a number or a date.',
         smartWorld ? 'Answer in the language of his question.' : '',
         notes.length ? 'Notes, looked up just now:\n' + wrapOutside(notes.map((n) => '- ' + n).join('\n'), 'web page') : '',

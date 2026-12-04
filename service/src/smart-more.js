@@ -26,6 +26,7 @@ import { get, run } from './db.js';
 import { labelSet, lineVector } from './meaning-gate.js';
 import { classScores } from './project-focus.js';
 import { cosineSimilarity } from './memory/embeddings.js';
+import { SAY_SIZED } from './reply-size.js';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const PRIVATE = labelSet('private-label', join(HERE, 'private-labels.json'), { his: 'his', world: 'world', talk: 'talk' });
@@ -136,9 +137,8 @@ export function smartMorePrompt(kind, line, history = '', day = new Date().toDat
     last ? `The last lines of the talk:\n${last}` : '',
     `He just said: "${String(line || '').replace(/"/g, "'")}"`,
     RULES[kind] || RULES.THINK,
-    'Say it the way you would out loud: one to three short sentences, the answer first, talking to him as "you", in the language of his line. No markdown, no lists, no dashes.',
-    // Replay Dec 3: with more context the replies grew, and a line asking for no reply got a whole
-    // explanation back where one line was right.
-    'Match his line: a short line gets a short reply, one sentence or a few words. When he tells you not to reply, to stop or to be quiet, say a few words at most.',
+    // Sized by the kind of talk (reply-size.js, board 1219). Replay Dec 3: with more context the
+    // replies grew, and a line asking for no reply got a whole explanation back.
+    SAY_SIZED,
   ].filter(Boolean).join('\n\n');
 }

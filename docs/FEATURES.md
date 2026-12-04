@@ -3588,6 +3588,20 @@ below are before / after on the same day.
   Timing stage `smart_early` {used, held, ms}. Dev hub Dec 4 (made-up lines, Sonnet 5.5 kept open):
   hand-off turns 2.64 and 2.25 s to the first words before, 1.40 and 1.39 s after; other lines
   unchanged. Test: `__tests__/smart-early.test.js`.
+- **Reply length by the kind of talk (board 1219, Dec 4, the owner; `service/src/reply-size.js`, `smart-more.js smartMorePrompt`, `talk-sheet/brief.js`, `router.js` world road).**
+  His first day with every line going to his Claude: fast and informative, but too much. Every
+  smart model prompt said "one to three short sentences" for every line, and the replies ran 34 to
+  79 words. Now the prompt tells the model to size the reply by what kind of talk it is: a fact or
+  quick answer in one short sentence; an instruction in a few words (done, or why it cannot be); an
+  idea or plain talk as a friend's reaction in one or two sentences, with a short question back when
+  it wants to know more; a view or advice as the view in one sentence and its one main reason; how
+  something works as the answer and two or three short sentences; a feeling short and warm; "don't
+  reply" in a few words. Sentences under about fifteen words, nothing he did not ask for. The model
+  reads the kind; nothing in code decides it. Used by `smartMorePrompt` (every hand-off, the early
+  start, rereads), the talk sheet brief and the world road (`world_smart`, `world_cloud`). Dev hub Dec
+  4, Sonnet 5.5: his 30 real turns of Dec 3 and 4 replayed, 45.6 words a reply before, 24.1 after;
+  reply shape bench (evals/replyshape) 15 of 30 before, 24 of 30 after (talk 5 to 8 of 8, short 5 to
+  8 of 12, info 1 to 4 of 6). First words unchanged.
 - **The talk sheet: a conversation program the model answers from (board 1206, Dec 3, the owner; `service/src/talk-sheet/`, `router.js`). Off by default.**
   A program keeps the talk; the model only writes the words. Per device and talk a sheet
   (`sheet.js`): topic, what he told ΠAN (up to 6 facts, each with a version), his open question, what
