@@ -12,6 +12,8 @@
 //                          Prints ONE line and exits when a job arrives:
 //                            JOB {"job_id","session_id","title","message"}
 //                          The relay thread delivers it, acks, and runs wait again.
+//   node relay.js guard    ΠAN's always on part (guard-plan.js): while the wait loop is gone it
+//                          starts the Claude app again and sends held messages in the background.
 //   node relay.js ack <job_id> <delivered|queued> [message_id]
 //   node relay.js fail <job_id> <reason...>
 //   node relay.js status   ALIVE / DEAD from the hub's heartbeat (exit 0 / 1)
@@ -25,13 +27,15 @@
 // Config: ../pan-client-config.json (hub_ws, device_id) or env PAN_HUB_URL,
 // PAN_RELAY_HOST. Optional config key relay_hub_url overrides the hub URL.
 
-import { readFileSync, writeFileSync, existsSync, readdirSync, statSync, openSync, readSync, closeSync, mkdirSync } from 'fs';
+import { readFileSync, writeFileSync, existsSync, readdirSync, statSync, openSync, readSync, closeSync, mkdirSync, utimesSync } from 'fs';
+import { spawn, execFile } from 'child_process';
+import { guardPlan, openInApp, appRunning, sendPlan, headlessArgs } from './guard-plan.js';
 import { join, dirname } from 'path';
 import { homedir, platform } from 'os';
 import { fileURLToPath } from 'url';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
-const STATE_DIR = join(__dirname, '.state');
+const STATE_DIR = process.env.PAN_RELAY_STATE || join(__dirname, '.state');   // a test guard uses its own
 const LOCK = join(STATE_DIR, 'wait.lock');
 const OFFSETS = join(STATE_DIR, 'offsets.json');
 const RELAY_TITLE_RE = /(?:^|\s)(?:PAN|ΠΑΝ) Voice Relay\b/i;   // the relay thread itself, also "Mint ΠΑΝ Voice Relay"
@@ -377,6 +381,7 @@ async function waitLoop() {
   startReplyCheck();
   for (;;) {
     if (!ownsLock()) await finish(replyTimer, 'SUPERSEDED another wait loop took over; nothing to do');
+    try { const t = new Date(); utimesSync(LOCK, t, t); } catch {}   // the guard reads this as "the loop is here"
     if (Date.now() - lastReport > 60_000) {
       try { await api('POST', '/api/v1/threads/report', { host: HOST, threads: listThreads() }); lastReport = Date.now(); }
       catch (e) { log(`report failed: ${e.message}`); }
@@ -406,12 +411,154 @@ async function waitLoop() {
   }
 }
 
+
+// ── guard ────────────────────────────────────────────────────────────────────
+// Runs all the time (a sign in task, RELAY.md). Does nothing while the wait loop runs.
+
+const APP_ID = (() => { try { return JSON.parse(readFileSync(join(__dirname, '..', 'pan-client-config.json'), 'utf8')).claude_app_id || ''; } catch { return ''; } })()
+  || 'Claude_pzs8sxrjxfjjc!Claude';   // the Microsoft Store app's id
+
+function pidAlive(pid) { try { process.kill(Number(pid), 0); return true; } catch (e) { return e.code === 'EPERM'; } }
+
+function waitState() {
+  try {
+    const pid = readFileSync(LOCK, 'utf8').trim();
+    return { waitPidAlive: !!pid && pidAlive(pid), lockAgeMs: Date.now() - statSync(LOCK).mtimeMs };
+  } catch { return { waitPidAlive: false, lockAgeMs: Infinity }; }
+}
+
+// Command lines of the programs named claude (the app and the Claude programs it starts).
+function claudeLines() {
+  return new Promise((resolve) => {
+    if (platform() === 'win32') {
+      execFile('powershell', ['-NoProfile', '-NonInteractive', '-Command',
+        "Get-CimInstance Win32_Process -Filter \"Name='claude.exe'\" | ForEach-Object { $_.CommandLine }"],
+      { windowsHide: true, timeout: 20_000 }, (e, out) => resolve(e ? null : String(out).split(/\r?\n/).filter(Boolean)));
+    } else {
+      execFile('ps', ['-eo', 'args'], { timeout: 10_000 }, (e, out) => resolve(e ? null : String(out).split('\n').filter(l => /claude/i.test(l))));
+    }
+  });
+}
+
+const LINUX_APP = '/usr/lib/claude-desktop/claude-desktop';
+function launchApp() {
+  try {
+    if (platform() === 'win32') spawn('explorer.exe', [`shell:AppsFolder\\${APP_ID}`], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
+    else if (platform() === 'linux' && existsSync(LINUX_APP) && process.env.DISPLAY) spawn(LINUX_APP, [], { detached: true, stdio: 'ignore' }).unref();
+    else return false;
+    return true;
+  } catch (e) { log(`could not start the Claude app: ${e.message}`); return false; }
+}
+
+// The Claude program the app ships (newest), or one set in the config, or claude on the path.
+function claudeCli() {
+  try { const c = JSON.parse(readFileSync(join(__dirname, '..', 'pan-client-config.json'), 'utf8')).claude_cli; if (c) return c; } catch {}
+  const appDir = platform() === 'win32' ? join(process.env.APPDATA || join(homedir(), 'AppData', 'Roaming'), 'Claude')
+    : platform() === 'darwin' ? join(homedir(), 'Library', 'Application Support', 'Claude')
+    : join(process.env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'Claude');
+  const root = join(appDir, 'claude-code');
+  let best = null, at = -1;
+  for (const v of safeDir(root)) for (const h of safeDir(join(root, v))) {
+    const f = join(root, v, h, platform() === 'win32' ? 'claude.exe' : 'claude');
+    try { const t = statSync(f).mtimeMs; if (t > at) { at = t; best = f; } } catch {}
+  }
+  return best || 'claude';
+}
+
+function metaFor(sessionId) {
+  const f = metaIndex().get(sessionId) || (_metaIndexAt = 0, metaIndex().get(sessionId));
+  return f ? readMeta(f) : null;
+}
+
+// One message into a thread with the Claude program, resuming the thread itself. Resolves the reply.
+function sendHeadless(meta, message) {
+  return new Promise((resolve, reject) => {
+    const env = { ...process.env };
+    for (const k of Object.keys(env)) if (/^CLAUDE_?CODE|^CLAUDECODE$/.test(k)) delete env[k];   // never as a child of another session
+    const p = spawn(claudeCli(), headlessArgs(meta, message), { cwd: existsSync(meta.cwd || '') ? meta.cwd : homedir(), env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    let out = '', err = '';
+    const timer = setTimeout(() => { p.kill(); reject(new Error('no answer in 15 minutes')); }, 15 * 60_000);
+    p.stdout.on('data', d => { out += d; });
+    p.stderr.on('data', d => { err += d; });
+    p.on('error', e => { clearTimeout(timer); reject(e); });
+    p.on('close', (code) => {
+      clearTimeout(timer);
+      let j = null; try { j = JSON.parse(out.trim().split('\n').pop()); } catch {}
+      if (j && !j.is_error && typeof j.result === 'string') resolve(j.result);
+      else reject(new Error((j?.result || err || `exit ${code}`).slice(0, 300)));
+    });
+  });
+}
+
+async function guardJob(job) {
+  if (job.kind === 'status') {
+    try { await api('POST', `/api/v1/threads/jobs/${job.id}/reply`, { text: threadStatus(job.session_id) }); }
+    catch { try { await api('POST', `/api/v1/threads/jobs/${job.id}/fail`, { error: 'the relay could not read it' }); } catch {} }
+    return;
+  }
+  const meta = metaFor(job.session_id);
+  if (!meta?.cliSessionId) { await api('POST', `/api/v1/threads/jobs/${job.id}/fail`, { error: 'that thread is not on this computer any more' }); return; }
+  const lines = await claudeLines();
+  const plan = sendPlan({ open: lines == null || openInApp(meta.cliSessionId, lines), askedAt: job.created_at });
+  if (plan === 'hold') { await api('POST', `/api/v1/threads/jobs/${job.id}/requeue`, { after_ms: 30_000 }); return; }
+  if (plan === 'give_up') {
+    await api('POST', `/api/v1/threads/jobs/${job.id}/fail`, { error: 'that thread is open in the Claude app, and the app\'s relay is down' });
+    return;
+  }
+  await api('POST', `/api/v1/threads/jobs/${job.id}/delivered`, { delivery: 'background' });
+  log(`sending ${job.id} to ${job.title} in the background`);
+  try {
+    const reply = await sendHeadless(meta, job.message);
+    await api('POST', `/api/v1/threads/jobs/${job.id}/reply`, { text: reply });
+    log(`reply posted for ${job.id} (${job.title}): ${reply.slice(0, 80)}`);
+  } catch (e) {
+    log(`background send ${job.id}: ${e.message}`);
+    try { await api('POST', `/api/v1/threads/jobs/${job.id}/fail`, { error: `the background send failed: ${e.message.slice(0, 120)}` }); } catch {}
+  }
+}
+
+async function guardLoop() {
+  // One guard per computer: the sign in task starts it again every 10 minutes in case it died.
+  const GLOCK = join(STATE_DIR, 'guard.lock');
+  try { const p = readFileSync(GLOCK, 'utf8').trim(); if (p && p !== String(process.pid) && pidAlive(p)) { console.log(`a guard already runs (pid ${p})`); process.exit(0); } } catch {}
+  mkdirSync(STATE_DIR, { recursive: true });
+  writeFileSync(GLOCK, String(process.pid));
+  log(`guard for ${HOST} on ${HUB}`);
+  let lastLaunchAt = 0, lastBeat = 0, lastReport = 0, appUp = null, wasUp = true;
+  const busy = new Set();
+  for (;;) {
+    const w = waitState();
+    if (!w.waitPidAlive && w.lockAgeMs > 60_000 && platform() !== 'darwin') { const l = await claudeLines(); appUp = l == null ? null : appRunning(l); }
+    else appUp = null;
+    const plan = guardPlan({ ...w, appUp, lastLaunchAt });
+    if (plan.relayUp !== wasUp) { log(plan.relayUp ? 'the relay is back' : `the relay is gone (app ${appUp === false ? 'closed' : appUp ? 'open' : 'unknown'}): taking over`); wasUp = plan.relayUp; }
+    if (Date.now() - lastBeat > 30_000) {
+      try { await api('POST', '/api/v1/threads/guard', { host: HOST, relay_up: plan.relayUp, app_up: appUp }); } catch (e) { log(`guard beat: ${e.message}`); }
+      lastBeat = Date.now();
+    }
+    if (plan.launchApp && launchApp()) { lastLaunchAt = Date.now(); log('started the Claude app again'); }
+    if (!plan.takeOver) { await new Promise(r => setTimeout(r, 10_000)); continue; }
+    if (Date.now() - lastReport > 60_000) {
+      try { await api('POST', '/api/v1/threads/report', { host: HOST, threads: listThreads() }); lastReport = Date.now(); } catch {}
+      startReplyCheck();
+    }
+    let res = null;
+    try { res = await api('GET', `/api/v1/threads/jobs/next?host=${encodeURIComponent(HOST)}&wait=20000&via=guard&app=${appUp === false ? 0 : appUp ? 1 : ''}`, null, 35_000); }
+    catch (e) { log(`poll failed: ${e.message}`); await new Promise(r => setTimeout(r, 5000)); continue; }
+    if (res?.job && !busy.has(res.job.id)) {
+      busy.add(res.job.id);
+      guardJob(res.job).catch(e => log(`job ${res.job.id}: ${e.message}`)).finally(() => busy.delete(res.job.id));
+    }
+  }
+}
+
 // ── CLI ──────────────────────────────────────────────────────────────────────
 
 const [cmd, ...args] = process.argv.slice(2);
 if (cmd === 'waiting') { writeWaiting(); console.log(readFileSync(WAITING, 'utf8')); process.exit(0); }
 try {
   if (cmd === 'wait') await waitLoop();
+  else if (cmd === 'guard') await guardLoop();
   else if (cmd === 'ack') {
     const [id, delivery = 'delivered', message_id = null] = args;
     await api('POST', `/api/v1/threads/jobs/${id}/delivered`, { delivery, message_id });
@@ -433,7 +580,7 @@ try {
   } else if (cmd === 'peek') {
     console.log(threadStatus(args[0]));
   } else {
-    console.log('usage: relay.js wait | ack <job> <delivered|queued> [message_id] | fail <job> <reason> | status | threads | scan <job> | peek <session>');
+    console.log('usage: relay.js wait | guard | ack <job> <delivered|queued> [message_id] | fail <job> <reason> | status | threads | scan <job> | peek <session>');
     process.exit(2);
   }
 } catch (e) {

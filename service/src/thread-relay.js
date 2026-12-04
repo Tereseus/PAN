@@ -88,6 +88,10 @@ export function ensureThreadRelaySchema() {
   // not_before: a voice send waits a few seconds before the relay may take it, so a longer
   // version of the same line (he is still talking) replaces it instead of going as a second job.
   try { db.exec(`ALTER TABLE thread_relay_jobs ADD COLUMN not_before INTEGER`); } catch {}
+  // The guard (pan-client/thread-relay/guard-plan.js, Dec 4): ΠAN's always on part on a computer,
+  // apart from the relay thread. It says it is there, and whether the relay and the Claude app are.
+  try { db.exec(`ALTER TABLE thread_relay_hosts ADD COLUMN guard_seen INTEGER`); } catch {}
+  try { db.exec(`ALTER TABLE thread_relay_hosts ADD COLUMN guard_info TEXT`); } catch {}
   _schemaReady = true;
 }
 
@@ -158,15 +162,51 @@ export function forgetHostsOf(linkDevice) {
   return hosts.length;
 }
 
+/** The guard on a computer says it is there (every 30 s). info: { relay_up, app_up }. */
+export function guardHeartbeat(host, info = {}) {
+  ensureThreadRelaySchema();
+  const i = JSON.stringify({ relay_up: info.relay_up ?? null, app_up: info.app_up ?? null });
+  run(`INSERT INTO thread_relay_hosts (host, last_seen, info, guard_seen, guard_info) VALUES (:h, 0, '{}', :t, :i)
+       ON CONFLICT(host) DO UPDATE SET guard_seen = :t, guard_info = :i`, { ':h': host, ':t': Date.now(), ':i': i });
+}
+
 export function relayStatus() {
   ensureThreadRelaySchema();
   const now = Date.now();
-  return all(`SELECT host, last_seen, info FROM thread_relay_hosts ORDER BY last_seen DESC`)
+  return all(`SELECT host, last_seen, info, guard_seen, guard_info FROM thread_relay_hosts ORDER BY last_seen DESC`)
     .map(r => {
-      let info = {};
+      let info = {}, guard = {};
       try { info = JSON.parse(r.info || '{}'); } catch {}
-      return { host: r.host, last_seen: r.last_seen, age_ms: now - r.last_seen, alive: now - r.last_seen < RELAY_ALIVE_MS, info };
+      try { guard = JSON.parse(r.guard_info || '{}'); } catch {}
+      const alive = now - r.last_seen < RELAY_ALIVE_MS;
+      return { host: r.host, last_seen: r.last_seen, age_ms: now - r.last_seen, alive, info,
+        guard_alive: !!r.guard_seen && now - r.guard_seen < RELAY_ALIVE_MS, guard,
+        // the guard is sending for it: the relay thread is gone (the Claude app crashed or closed)
+        background: alive && info.via === 'guard' };
     });
+}
+
+/**
+ * Pure: the first words of a voice send to a thread, from its computer's state.
+ * relay: a relayStatus() row (or undefined). status: a "what is it doing" ask.
+ */
+export function sendAck(name, relay, { status = false, convo = false } = {}) {
+  if (!relay?.alive) {
+    if (relay?.guard_alive) return `Queued for ${name}. Claude on that computer is down, so ΠAN will send it in the background in a minute or two.`;
+    return `Queued for ${name}, but that computer looks off or asleep.`;
+  }
+  if (status) return `Checking.`;
+  const lead = relay.background ? `Claude on that computer is down, so I sent it to ${name} in the background` : `Sent to ${name}`;
+  return convo ? `${lead}, with what we were just talking about.` : `${lead}.`;
+}
+
+/** Put a claimed job back in the queue (the guard holds it: the app has that thread open). */
+export function requeueJob(id, afterMs = 30_000) {
+  run(`UPDATE thread_relay_jobs SET status = 'queued', claimed_at = NULL, not_before = :nb WHERE id = :id AND status = 'claimed'`,
+    { ':nb': Date.now() + Math.max(0, Math.min(10 * 60_000, Number(afterMs) || 0)), ':id': id });
+  const job = getJob(id);
+  if (job) setTimeout(() => wakeHost(job.host), Math.max(0, (job.not_before || 0) - Date.now()) + 50).unref?.();
+  return job;
 }
 
 export function reportThreads(host, threads) {
@@ -629,10 +669,10 @@ function claimOne(host) {
 }
 
 // Long-poll: resolve with the next job for this host, or null after waitMs.
-export async function claimNext(host, waitMs = 25_000) {
+export async function claimNext(host, waitMs = 25_000, info = {}) {
   ensureThreadRelaySchema();
   sweep();
-  relayHeartbeat(host, { polling: true });
+  relayHeartbeat(host, { polling: true, ...info });
   const now = claimOne(host);
   if (now) return now;
   return new Promise((resolve) => {
@@ -1146,7 +1186,8 @@ export async function* handleThreadCommand(cmd, utterance, context = {}, inlineW
   }
 
   const name = shortTitle(cmd.thread.title);
-  const alive = relayStatus().find(r => r.host === cmd.thread.host)?.alive;
+  const relay = relayStatus().find(r => r.host === cmd.thread.host);
+  const alive = relay?.alive;
   const said = cmd.utterance || utterance;
   const convo = !cmd.status && REFERS_BACK.test(cmd.text) ? recentConvo(context.conversation_history, said, cmd.text) : null;
   const { job, plan } = sendOnce({ thread: cmd.thread, text: cmd.text, utterance: said, source: context.source || null, device_id: context.device_id || null, kind: cmd.status ? 'status' : 'send', convo,
@@ -1157,7 +1198,7 @@ export async function* handleThreadCommand(cmd, utterance, context = {}, inlineW
     yield done('', { thread_job: job.id, thread: cmd.thread.title, same_talk: plan });
     return;
   }
-  const ack = !alive ? `Queued for ${name}, but its relay looks offline.` : cmd.status ? `Checking.` : convo ? `Sent to ${name}, with what we were just talking about.` : `Sent to ${name}.`;
+  const ack = sendAck(name, relay, { status: cmd.status, convo: !!convo });
   yield { type: 'chunk', text: ack };
 
   const outcome = alive ? await waitForOutcome(job.id, inlineWaitMs, context.signal) : null;

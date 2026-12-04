@@ -1,0 +1,89 @@
+// The relay guard (pan-client/thread-relay/guard-plan.js) and what the voice says from a computer's
+// state (thread-relay.js sendAck, requeueJob). Dec 4: the laptop's Claude app crashed while the
+// owner was driving and his messages failed with "the relay never picked it up".
+// Runs standalone on a fresh database.  Usage: node service/src/__tests__/thread-relay-guard.test.js
+import { mkdtempSync } from 'fs';
+import { join } from 'path';
+import { tmpdir } from 'os';
+import assert from 'node:assert/strict';
+
+process.env.PAN_DATA_DIR = mkdtempSync(join(tmpdir(), 'pan-relay-guard-'));
+process.env.PAN_DEV = '1';
+const tr = await import('../thread-relay.js');
+const g = await import('../../../pan-client/thread-relay/guard-plan.js');
+
+let passed = 0;
+const t = async (name, fn) => { await fn(); passed++; console.log('ok', name); };
+const MIN = 60_000;
+
+await t('the guard does nothing while the wait loop runs or touched its lock lately', () => {
+  assert.deepEqual(g.guardPlan({ waitPidAlive: true, lockAgeMs: 99 * MIN, appUp: true }), { relayUp: true, launchApp: false, takeOver: false });
+  assert.equal(g.guardPlan({ waitPidAlive: false, lockAgeMs: 30_000, appUp: false }).takeOver, false);   // between two jobs
+});
+
+await t('gone a while: take over, and start the app only when it is closed, at most every 5 minutes', () => {
+  const now = 100 * MIN;
+  assert.deepEqual(g.guardPlan({ waitPidAlive: false, lockAgeMs: 3 * MIN, appUp: false, lastLaunchAt: 0, now }), { relayUp: false, launchApp: true, takeOver: true });
+  assert.equal(g.guardPlan({ waitPidAlive: false, lockAgeMs: 3 * MIN, appUp: false, lastLaunchAt: now - 2 * MIN, now }).launchApp, false);
+  assert.equal(g.guardPlan({ waitPidAlive: false, lockAgeMs: 3 * MIN, appUp: true, now }).launchApp, false);
+  assert.equal(g.guardPlan({ waitPidAlive: false, lockAgeMs: 3 * MIN, appUp: null, now }).launchApp, false);   // cannot tell: never
+});
+
+await t('the app and the threads it has open, from process command lines', () => {
+  const lines = [
+    '"C:/Program Files/WindowsApps/Claude_1_x64__abc/app/Claude.exe" ',
+    '"C:/Program Files/WindowsApps/Claude_1_x64__abc/app/Claude.exe" --type=renderer --user-data-dir=x',
+    'C:/Users/u/AppData/Roaming/Claude/claude-code/2.1.330/h/claude.exe --output-format stream-json --resume=aaaa-1111',
+  ];
+  assert.equal(g.appRunning(lines), true);
+  assert.equal(g.appRunning(lines.slice(1)), false);   // only helpers and a thread program left
+  assert.equal(g.openInApp('aaaa-1111', lines), true);
+  assert.equal(g.openInApp('bbbb-2222', lines), false);
+  // the Linux app (the Mint)
+  assert.equal(g.appRunning(['/usr/lib/claude-desktop/claude-desktop', '/usr/lib/claude-desktop/claude-desktop --type=zygote']), true);
+  assert.equal(g.appRunning(['/usr/lib/claude-desktop/resources/chrome-native-host chrome-extension://x/', '/usr/bin/claude remote-control --name m']), false);
+});
+
+await t('a thread the app has open is held, then given up with a reason; a closed one is sent', () => {
+  const now = 10 * MIN;
+  assert.equal(g.sendPlan({ open: false, askedAt: now, now }), 'send');
+  assert.equal(g.sendPlan({ open: true, askedAt: now - MIN, now }), 'hold');
+  assert.equal(g.sendPlan({ open: true, askedAt: now - 6 * MIN, now }), 'give_up');
+});
+
+await t('the background send resumes the thread with its own model, effort and mode', () => {
+  const a = g.headlessArgs({ cliSessionId: 'cc-1', model: 'claude-sonnet-5-5', effort: 'medium', permissionMode: 'auto' }, 'hi');
+  assert.deepEqual(a, ['-p', 'hi', '--resume', 'cc-1', '--output-format', 'json', '--model', 'claude-sonnet-5-5', '--effort=medium', '--permission-mode', 'auto']);
+  const b = g.headlessArgs({ cliSessionId: 'cc-1', effort: 'high', effortInherited: true, permissionMode: 'default' }, 'hi');
+  assert.deepEqual(b, ['-p', 'hi', '--resume', 'cc-1', '--output-format', 'json']);   // 'default' is not a program mode
+});
+
+await t('what the voice says, from the computer state', () => {
+  assert.equal(tr.sendAck('Garden', { alive: true }), 'Sent to Garden.');
+  assert.equal(tr.sendAck('Garden', { alive: true, background: true }), 'Claude on that computer is down, so I sent it to Garden in the background.');
+  assert.match(tr.sendAck('Garden', { alive: false, guard_alive: true }), /^Queued for Garden\. Claude on that computer is down/);
+  assert.equal(tr.sendAck('Garden', { alive: false, guard_alive: false }), 'Queued for Garden, but that computer looks off or asleep.');
+  assert.equal(tr.sendAck('Garden', undefined), 'Queued for Garden, but that computer looks off or asleep.');
+  assert.equal(tr.sendAck('Garden', { alive: true }, { status: true }), 'Checking.');
+});
+
+await t('the guard heartbeat and its polls show in relayStatus; a held job goes back to the queue', async () => {
+  tr.ensureThreadRelaySchema();
+  tr.guardHeartbeat('box', { relay_up: false, app_up: false });
+  let r = tr.relayStatus().find(x => x.host === 'box');
+  assert.equal(r.alive, false); assert.equal(r.guard_alive, true); assert.equal(r.guard.app_up, false);
+  tr.reportThreads('box', [{ session_id: 'local_1', title: 'Garden Planner', cwd: null, last_activity: Date.now(), pinned: false }]);
+  const job = tr.enqueueJob({ thread: { host: 'box', session_id: 'local_1', title: 'Garden Planner' }, text: 'hello' });
+  const got = await tr.claimNext('box', 1000, { via: 'guard', app_up: false });
+  assert.equal(got.id, job.id);
+  r = tr.relayStatus().find(x => x.host === 'box');
+  assert.equal(r.alive, true); assert.equal(r.background, true);
+  const back = tr.requeueJob(job.id, 30_000);
+  assert.equal(back.status, 'queued');
+  assert.equal(await tr.claimNext('box', 1000), null);   // held for 30 s
+  tr.relayHeartbeat('box', { polling: true });
+  assert.equal(tr.relayStatus().find(x => x.host === 'box').background, false);   // the relay is back
+});
+
+console.log(`${passed} passed`);
+process.exit(0);

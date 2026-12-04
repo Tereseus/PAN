@@ -60,6 +60,37 @@ send_message it: "Relay keeper: the wait loop is not running. Run step 1 now."
 Then archive this run's own session (get_session "self", then archive_session).
 ```
 
+## 3a. The guard (Dec 4 2026)
+
+The keeper above needs the app and a model turn, so a crash (the laptop's graphics fault on Dec 4
+took the app, the relay thread and its wait loop down while the owner was driving) left voice
+messages failing with "the relay never picked it up". The guard is ΠAN's small always on part on
+each computer, apart from the app: `node relay.js guard` (choices in `guard-plan.js`).
+
+- While the wait loop runs (its pid is alive, or it touched `.state/wait.lock` in the last 2
+  minutes; the loop touches it every poll) the guard only says it is there: `POST
+  /api/v1/threads/guard { host, relay_up, app_up }` every 30 s.
+- When the loop has been gone 2 minutes: if the Claude app is closed it starts it again (at most
+  every 5 minutes; Windows `explorer shell:AppsFolder\Claude_pzs8sxrjxfjjc!Claude`, config key
+  `claude_app_id`; Linux `/usr/lib/claude-desktop/claude-desktop`), and it polls the hub itself
+  (`/jobs/next?via=guard`). Status asks are answered from the transcript as the loop does. A
+  message goes into its thread in the background: the Claude program the app ships (newest under
+  the app's `claude-code` folder, or config key `claude_cli`) with `-p <message> --resume
+  <cliSessionId> --output-format json`, the thread's own model, effort and permission mode, in its
+  own folder. The thread keeps the turn (same session file), and the answer is posted at once.
+- Never into a thread the app has open (a Claude program with `--resume=<id>` runs): that program
+  keeps the talk in memory and would not see the turn. Such a message goes back to the queue
+  (`POST /jobs/:id/requeue`) every 30 s, and fails after 5 minutes with "that thread is open in
+  the Claude app, and the app's relay is down".
+- The voice says what happened: "Claude on that computer is down, so I sent it to X in the
+  background", or, before the guard takes over, "Queued for X. Claude on that computer is down,
+  so ΠAN will send it in the background in a minute or two", or, with no guard either, "Queued
+  for X, but that computer looks off or asleep" (`thread-relay.js` sendAck).
+- One guard per computer (`.state/guard.lock`). Install: Windows `install-guard.ps1` (a task for
+  the signed in person, at sign in and every 10 minutes, running `guard.vbs` with no window; log
+  `.state/guard.log`); Linux a user service `pan-relay-guard.service` (`node relay.js guard`,
+  `Restart=always`, `DISPLAY=:0`). Measured Dec 4: a background message and its answer, 8 s.
+
 ## 4. Jobs for a machine
 
 "on the mint open firefox", "play this video on the g16", "tell the mint to check my messages". The

@@ -6,6 +6,8 @@
 //     POST /api/v1/threads/jobs/:id/delivered { delivery, message_id }
 //     POST /api/v1/threads/jobs/:id/reply     { text }
 //     POST /api/v1/threads/jobs/:id/fail      { error }
+//     POST /api/v1/threads/jobs/:id/requeue   { after_ms }   the guard holds it for the relay
+//     POST /api/v1/threads/guard              { host, relay_up, app_up }   the guard is there
 //
 //   Anyone (dashboard, tests, MCP):
 //     GET  /api/v1/threads                    registry + relay health
@@ -18,7 +20,7 @@ import { Router } from 'express';
 import {
   ensureThreadRelaySchema, reportThreads, listThreads, relayStatus, matchThread, enqueueJob,
   claimNext, markDelivered, postReply, markFailed, getJob, listJobs, waitForOutcome, spokenOutcome,
-  relayHeartbeat, holdHost, holdsJob,
+  relayHeartbeat, holdHost, holdsJob, guardHeartbeat, requeueJob,
 } from '../thread-relay.js';
 
 const router = Router();
@@ -90,7 +92,9 @@ router.get('/jobs/next', async (req, res) => {
   let closed = false;
   req.on('close', () => { closed = true; });
   try {
-    const job = await claimNext(host, Number(req.query.wait) || 25_000);
+    // via=guard: ΠAN's guard polls because the relay thread is gone (pan-client/thread-relay/guard-plan.js).
+    const info = req.query.via === 'guard' ? { via: 'guard', app_up: req.query.app === '1' ? true : req.query.app === '0' ? false : null } : {};
+    const job = await claimNext(host, Number(req.query.wait) || 25_000, info);
     if (!job) return res.status(204).end();
     if (closed) {
       // The relay hung up mid-poll; put the job back so the next poll gets it.
@@ -126,6 +130,20 @@ router.post('/jobs/:id/reply', async (req, res) => {
   if (typeof text !== 'string') return res.status(400).json({ ok: false, error: 'text required' });
   try { res.json(await postReply(req.params.id, text)); }
   catch (e) { res.status(500).json({ ok: false, error: e.message }); }
+});
+
+router.post('/jobs/:id/requeue', (req, res) => {
+  const job = requeueJob(req.params.id, (req.body || {}).after_ms);
+  if (!job) return res.status(404).json({ ok: false, error: 'no such job' });
+  res.json({ ok: true, job });
+});
+
+router.post('/guard', (req, res) => {
+  const { host, relay_up = null, app_up = null } = req.body || {};
+  if (!host) return res.status(400).json({ ok: false, error: 'host required' });
+  if (!holdHost(String(host), caller(req))) return res.status(403).json(NOT_YOURS);
+  guardHeartbeat(String(host), { relay_up, app_up });
+  res.json({ ok: true });
 });
 
 router.post('/jobs/:id/fail', async (req, res) => {
