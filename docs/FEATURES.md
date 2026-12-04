@@ -3881,7 +3881,7 @@ below are before / after on the same day.
   had gone cold, and `noteWarmStep` writes an alert (type `model_cold`) and a note in the ΠΑΝ thread,
   at most once an hour per server, with free memory and the six processes holding the most. (3) An
   Ollama call for the photo reader's model (setting `photo_reader`) keeps it 3 min, not for good, as
-  for the hub model. Tried and refused: `llama-server --load-mode mlock` fails on the hub
+  for the hub model; the photo fallback in `analyzeImage` and the OpenAI-style Ollama path use the same rule (they pinned for good before). Which code loads which model: `docs/PAN-DEPENDENCY-MAP.md` section 8. Tried and refused: `llama-server --load-mode mlock` fails on the hub
   (VirtualLock "Invalid access to memory location"), as the owner and as SYSTEM. Tests:
   `__tests__/cold-alert.test.js` (4).
 

@@ -260,3 +260,49 @@ and PATH issues live here.
   Craft relays via /api/carrier/client-send. Anything on the Craft calling
   getConnectedClients() locally sees an empty map (this bit us in the
   claude_control device picker — fixed by querying /api/carrier/clients).
+
+---
+
+## 8. Models: what loads each one, and what brings it back
+
+Read this before changing or removing any model (the owner, Dec 4 2026). A model left behind by a
+change keeps memory for good, and on the hub that pushed the voice models out to disk: his first
+question in the car waited 44 s. After any model change, look at what is actually loaded on the hub:
+`curl http://127.0.0.1:11434/api/ps` (Ollama) and the `llama-server` command lines
+(`Get-CimInstance Win32_Process -Filter "name='llama-server.exe'"`).
+
+### ΠAN's own model servers (steward.js; detached, survive Craft swaps; the steward relaunches a missing one within a minute)
+
+| Port | What | Model from | Kept warm |
+|---|---|---|---|
+| 7786 | voice reader | setting `voice_student_model` / `voice_student_backup` (`reader:<ollama name>`) | yes, `voice-reader.js` keepReaderWarm |
+| 7788 | hub model, his voice turns | `hub_model_server` = on + `voice_world_model` (`ollama:<name>`) | yes, `hub-llm.js` keepHubWarm |
+| 7789 | hub model, background jobs | same model file as 7788 | no |
+| 7787 | photo reader | setting `photo_reader` | no |
+| 7794 | want shadow | setting `voice_want_model` (a .gguf path), port `voice_want_port` | no |
+| 7784 | translator (MADLAD, Python) | fixed path in `steward.js` | no |
+
+Changing the setting is not enough: the old server keeps running until it is ended (the steward
+only relaunches what is missing). End the old one by its port after the change.
+
+### Ollama: who asks it for a model, and how long it stays
+
+- **Any `ollama:` model a caller asks for** (`llm.js` askAI and the streaming paths): pinned for good
+  (keep_alive -1), except the hub model and the photo reader's model, which stay 3 min (`pinFor`)
+  because ΠAN's own servers above hold them. A dev server pins nothing (5 min).
+- **Photos** (`llm.js` analyzeImage): the photo reader on 7787 first; Ollama when it fails, is down,
+  or the call has reference images. Until Dec 4 that fallback pinned the model for good: Ollama's
+  moondream (4.7 GB) sat beside the photo reader's from Nov 25 to Dec 4.
+- **Embeddings** (`memory/embeddings.js`): the embedding model is pinned for good on purpose.
+- **GPU guard** (`llm.js` guardModelOnGpu): reloads a model pinned, only on a host with a graphics card.
+- **Timing requests** (`server.js`, `compute.js`): keep a model's current keep_alive.
+- **Benches and evals** (`evals/`): 10 min.
+
+### When you change or remove a model
+
+1. Change the setting, then end the old server on its port (table above).
+2. Unload the old model from Ollama: `POST /api/generate {"model":"<name>","keep_alive":0}`.
+3. Search the code for the old name (`grep -rn "<name>" service/src`): a name in code is a bug
+   (models come from settings), and it is what brings an old model back.
+4. Check `/api/ps` and the server list again a day later: anything that came back has a caller
+   that is not in this section yet. Add it here.

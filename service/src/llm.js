@@ -832,7 +832,7 @@ async function callOpenAICompat(prompt, messages, config, maxTokens, signal) {
     // think:false for Ollama: gemma4 thinks by default, which cost 1.52s vs 0.06s
     // on the same question. Harmless for non-thinking models and for LM Studio.
     // keep_alive only means anything to Ollama, hence the spread.
-    body: JSON.stringify({ model: config.id, messages: oaiMessages, max_tokens: maxTokens, stream: false, ...(isOllama ? { think: false, keep_alive: PIN } : {}) }),
+    body: JSON.stringify({ model: config.id, messages: oaiMessages, max_tokens: maxTokens, stream: false, ...(isOllama ? { think: false, keep_alive: pinFor(config.id) } : {}) }),
     signal,
   });
 
@@ -1217,7 +1217,9 @@ export async function analyzeImage(prompt, imageBase64, { caller = 'vision', tim
         prompt,
         images: allImages,
         stream: false,
-        keep_alive: PIN,   // never unload (a dev server: 5 min) — vision model stays hot between captures
+        // Never unload (a dev server: 5 min), except the photo reader's own model: :7787 holds it, and
+        // a pinned copy here sat 4.7 GB for nine days (Nov 25 to Dec 4, pinFor).
+        keep_alive: pinFor(visionModel),
         // gemma4 is a THINKING model and thinks by DEFAULT. With no think flag
         // and no token cap it spends most of the wall clock reasoning before
         // emitting any description. Measured 2026-09-07 on the hub, same model
