@@ -85,5 +85,17 @@ await t('the guard heartbeat and its polls show in relayStatus; a held job goes 
   assert.equal(tr.relayStatus().find(x => x.host === 'box').background, false);   // the relay is back
 });
 
+await t('"Send to Panthread": a glued thread name is split, and "send to X" alone sends what he just said', () => {
+  tr.reportThreads('home', ['ΠΑΝ', 'Garden Planner'].map((title, i) => ({ session_id: 'local_h' + i, title, cwd: null, last_activity: Date.now() - i, pinned: false })));
+  tr.relayHeartbeat('home', {});
+  assert.equal(tr.unglue('Send to Panthread', [{ title: 'ΠΑΝ' }]), 'Send to Pan thread');
+  assert.equal(tr.unglue('rethread the needle', [{ title: 'ΠΑΝ' }]), 'rethread the needle');   // not a name word
+  const a = tr.parseThreadCommand('Send to Panthread', { peek: true });
+  assert.equal(a.kind, 'send'); assert.equal(a.thread.title, 'ΠΑΝ'); assert.equal(a.text, 'Everything I just said.');
+  const b = tr.parseThreadCommand('Just send it to Panthread. Notify the Panthread to read the logs', { peek: true });
+  assert.equal(b.kind, 'send'); assert.equal(b.thread.title, 'ΠΑΝ');
+  assert.equal(tr.parseThreadCommand('tell the garden planner thread', { peek: true }).kind, 'empty');   // "tell" still asks what
+});
+
 console.log(`${passed} passed`);
 process.exit(0);

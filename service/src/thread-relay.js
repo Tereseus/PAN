@@ -964,10 +964,23 @@ export function parseThreadCommand(utterance, { person = null, peek = false } = 
   } finally { _st = before; }
 }
 
+const SEND_ONLY = /^(?:please\s+|just\s+)?(?:send|forward|pass)\b/i;   // the ask is only to send
+
+// The hub's speech model writes "Panthread" for "pan thread" (Dec 4: "Send to Panthread" went to
+// Claude as a plain line, which said it could not send). A word glued to "thread", "session" or
+// "chat" is split again only when what comes before is a word of one of his thread names.
+export function unglue(text, threads) {
+  const names = new Set(threads.flatMap(t => tokens(t.title)));
+  return text.replace(/(\p{L}{2,}?)(threads?|sessions?|chats?)\b/giu, (m, a, b) => {
+    const w = tokens(a);
+    return w.length === 1 && names.has(w[0]) ? `${a} ${b}` : m;
+  });
+}
+
 function parseFor(utterance, person, st) {
   const askedBy = person ? Number(person.id) || -1 : null;
   ensureThreadRelaySchema();
-  const text = String(utterance || '').trim()
+  const text = unglue(String(utterance || '').trim(), listThreads({ person }))
     // Only after a word that can't be part of a name: "tell the PAN thread one more thing" stays as said.
     .replace(new RegExp(`(?<=\\b(?:what's|whats|what is|did|on|in|to|tell|ask|is|about|from|with|of|check)\\s+)(thread|session|chat)\\s+(?:number\\s+|no\\.?\\s*|#\\s*)?(${NUMBER_RE})\\b`, 'gi'), 'number $2 $1');
   if (!text) return null;
@@ -1072,6 +1085,9 @@ function parseFor(utterance, person, st) {
     const body = cleanBody(m[2]);
     if (!threads.length) return { kind: 'no_relay' };
     const r = matchThread(m[1], threads);
+    // "Send to the X thread" with nothing after is what he just said, as "send that to X" is
+    // (Dec 4: after a long line he said "Send to Panthread"). "Tell X" with nothing still asks what.
+    if (r.ok && !body && SEND_ONLY.test(text)) return { kind: 'send', thread: r.thread, text: 'Everything I just said.', utterance: text };
     if (r.ok) return body ? { kind: 'send', thread: r.thread, text: body } : { kind: 'empty', thread: r.thread };
     if (r.reason === 'ambiguous') {
       if (body) {
@@ -1091,6 +1107,7 @@ function parseFor(utterance, person, st) {
   if (emb && threads.length && !WAS_IT_DONE.test(text)) {
     const body = cleanBody(emb[2]);
     const r = matchThread(emb[1], threads);
+    if (r.ok && r.score >= 0.8 && !body && SEND_ONLY.test(text)) return { kind: 'send', thread: r.thread, text: 'Everything I just said.', utterance: text };
     if (r.ok && r.score >= 0.8) return body ? { kind: 'send', thread: r.thread, text: body } : { kind: 'empty', thread: r.thread };
   }
 
