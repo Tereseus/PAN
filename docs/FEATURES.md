@@ -3870,6 +3870,21 @@ below are before / after on the same day.
   `__tests__/navigate-ask.test.js` (15). Dev 7781: the four orders answered in under 2 s with the
   action, "He took me to the market yesterday" stayed talk. Not tried on a device yet.
 
+- **The hub model stays warm too, and a cold model says so (hub Craft 222, Dec 4, board 1216;
+  `hub-llm.js` keepHubWarm, `cold-alert.js`, `llm.js` pinFor, `voice-reader.js`).** In the car his
+  first question after a quiet night waited 44 s: the hub model's voice server (:7788, Gemma) read his
+  prompt at 15 tokens a second instead of about 380, because the machine had put its memory on the
+  disk (page file 13.8 GB, peak 44 GB), and nothing told anyone. Ollama also held its own pinned copy
+  of moondream (4.7 GB) next to the photo reader's. (1) Keep warm, as the voice reader does: every 2
+  min with no voice turn and no turn running, the voice server reads its last voice prompt again and
+  writes one token. (2) Both keep warm timers time their step; a step of 5 s or more means the model
+  had gone cold, and `noteWarmStep` writes an alert (type `model_cold`) and a note in the ΠΑΝ thread,
+  at most once an hour per server, with free memory and the six processes holding the most. (3) An
+  Ollama call for the photo reader's model (setting `photo_reader`) keeps it 3 min, not for good, as
+  for the hub model. Tried and refused: `llama-server --load-mode mlock` fails on the hub
+  (VirtualLock "Invalid access to memory location"), as the owner and as SYSTEM. Tests:
+  `__tests__/cold-alert.test.js` (4).
+
 - **No cold first line, and a fast backup (hub Craft 117, Nov 27; `voice-reader.js` keepReaderWarm,
   `llm.js` callReaderStream, `router.js`).** In the car the first line after a quiet spell waited 10.6 s
   on the voice model, past its 4 s limit, and the backup took 20 and 36 s. (1) Keep warm: every 2 min

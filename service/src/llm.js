@@ -247,7 +247,15 @@ const PIN = process.env.PAN_DEV === '1' ? '5m' : -1;
 // is down or restarting, so Ollama keeps it a few minutes, not for good: pinned, every restart of
 // the server left a second 4.1 GB copy in Ollama next to it (seen three times on Nov 30, free
 // memory 2.2 GB of 29; the same second copy made the hub page out on Nov 30 morning).
-const pinFor = (model) => (model && model === hubLlmModel() ? '3m' : PIN);
+// The same for the photo reader's model (photo-reader.js, setting photo_reader): ΠAN's own server on
+// :7787 holds it, and an Ollama call that pinned it kept a second copy for good. Dec 4: Ollama's
+// moondream (4.7 GB, loaded Nov 25 with keep_alive -1) next to the photo reader's, while the hub
+// paged its voice models out (cold-alert.js).
+const photoReaderModel = () => {
+  try { return String(get("SELECT value FROM settings WHERE key = 'photo_reader'")?.value || '').replace(/^"|"$/g, '').trim(); } catch { return ''; }
+};
+const sameModel = (a, b) => !!a && !!b && (a === b || `${a}:latest` === b || a === `${b}:latest`);
+const pinFor = (model) => (model && (model === hubLlmModel() || sameModel(model, photoReaderModel())) ? '3m' : PIN);
 const VRAM_CHECK_EVERY_MS = 2 * 60 * 1000;
 const VRAM_REPAIR_COOLDOWN_MS = 10 * 60 * 1000;
 // The host PAN was configured to use on the previous call. When that changes

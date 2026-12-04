@@ -73,6 +73,7 @@ export function callHubLlmStream(prompt, maxTokens, signal, usageOut = null, tem
 }
 async function* callHubLlmStreamNow(prompt, maxTokens, signal, usageOut = null, temperature = null, slot = VOICE_SLOT) {
   if (slot === BACKGROUND_SLOT) await waitForQuietVoice(signal);
+  if (slot === VOICE_SLOT) { _lastPrompt = prompt; _lastUse = Date.now(); }
   let resp;
   try {
     resp = await fetch(`http://127.0.0.1:${portFor(slot)}/v1/chat/completions`, {
@@ -128,3 +129,35 @@ async function* callHubLlmStreamNow(prompt, maxTokens, signal, usageOut = null, 
     if (timings && slot === VOICE_SLOT) keepVoiceSlot(HUB_LLM_PORT, 'hub').catch(() => {});
   }
 }
+
+// Keep warm (Dec 4, board 1216), like the voice reader (voice-reader.js keepReaderWarm). In the car
+// his first question after a quiet night read at 15 tokens a second, 44 s, because the machine had
+// put this model's memory on the disk. Every 2 minutes with no voice turn, the voice server reads
+// its last prompt again (a cache hit) and writes one token: one step of the model, about 50 to 300
+// ms of CPU, and it touches all of the model so none of it is put away. A step that takes seconds
+// means it had gone cold: cold-alert.js says so with the memory picture.
+const WARM_EVERY_MS = 2 * 60_000;
+let _lastPrompt = '';
+let _lastUse = 0;
+let _warmTimer = null;
+export function keepHubWarm() {
+  if (_warmTimer) return;
+  _warmTimer = setInterval(async () => {
+    if (!hubLlmModel() || Date.now() - _lastUse < WARM_EVERY_MS - 5_000 || voiceBusy()) return;
+    const t0 = Date.now();
+    try {
+      const r = await fetch(`http://127.0.0.1:${HUB_LLM_PORT}/v1/chat/completions`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ messages: [{ role: 'user', content: _lastPrompt || 'Hello.' }], max_tokens: 1, cache_prompt: true, id_slot: 0,
+          temperature: 0, chat_template_kwargs: { enable_thinking: false } }),
+        signal: AbortSignal.timeout(90_000),
+      });
+      await r.text();
+      if (!r.ok) return;
+      const { noteWarmStep } = await import('./cold-alert.js');
+      noteWarmStep('hub model server (Gemma)', Date.now() - t0);
+    } catch {}
+  }, WARM_EVERY_MS);
+  _warmTimer.unref?.();
+}
+

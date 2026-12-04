@@ -70,10 +70,13 @@ import { warmForLanguage, languageNamed, languageName } from './hub-asr.js';
 import { translateLocal, translatorUp, pairInstalled } from './translate-local.js';
 import { studentChain } from './llm.js';
 import { warmReader, keepReaderWarm } from './voice-reader.js';
+import { keepHubWarm } from './hub-llm.js';
 import { navigationTurn } from './navigate-ask.js';
 
 // The voice model stays warm while ΠAN runs (voice-reader.js keepReaderWarm, Nov 27).
 try { keepReaderWarm(); } catch {}
+// The hub model's voice server too (hub-llm.js keepHubWarm, Dec 4).
+try { keepHubWarm(); } catch {}
 
 // Two reads the full prompt makes (buildMemoryFactsBlock, buildDismissalFeedbackBlock) had no index:
 // cold, after the hub sat quiet, they took 12.6 s and 4.3 s in one car turn (Nov 27, 16:01). Built

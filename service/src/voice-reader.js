@@ -60,6 +60,7 @@ export function keepReaderWarm() {
       await r.text();
       const ms = Date.now() - t0;
       if (ms > 1500) console.log(`[voice-reader] keep warm: ${ms} ms (it had gone cold)`);
+      if (r.ok) import('./cold-alert.js').then(({ noteWarmStep }) => noteWarmStep('voice reader (Syrinx)', ms)).catch(() => {});
     } catch {}
   }, WARM_EVERY_MS);
   _warmTimer.unref?.();
