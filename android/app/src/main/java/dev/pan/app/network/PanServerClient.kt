@@ -461,6 +461,22 @@ class PanServerClient @Inject constructor(
         })
     }
 
+    /**
+     * A car screen too slow to speak hands a line to the phone in the car (service/src/car-seat.js
+     * 'split'). [done] gets true when the hub took it, false when the screen must say it itself.
+     */
+    fun postCarSay(deviceId: String, text: String, done: (Boolean) -> Unit) {
+        val body = JSONObject().put("text", text).put("device_id", deviceId).toString().toRequestBody("application/json".toMediaType())
+        val request = Request.Builder()
+            .url("${Constants.PLACEHOLDER_BASE_URL}/api/v1/car/say?device_id=${java.net.URLEncoder.encode(deviceId, "UTF-8")}")
+            .post(body)
+            .build()
+        okHttpClient.newCall(request).enqueue(object : okhttp3.Callback {
+            override fun onFailure(call: okhttp3.Call, e: java.io.IOException) { done(false) }
+            override fun onResponse(call: okhttp3.Call, response: okhttp3.Response) { val ok = response.isSuccessful; response.close(); done(ok) }
+        })
+    }
+
     /** Tell the hub this device's listening mode (normal, listen, name, mute) when the button changes it. */
     fun postListenMode(mode: String) {
         val body = JSONObject().put("mode", mode).toString().toRequestBody("application/json".toMediaType())

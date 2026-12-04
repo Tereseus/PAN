@@ -25,7 +25,8 @@ import org.json.JSONObject
 
 /**
  * What may leave the home, on the Privacy page, owner's devices only: "Use the smart model more"
- * (service/src/smart-more.js) and, with Developer options on, "Anonymity" (scrub-level.js: full,
+ * (service/src/smart-more.js), "Send everything to my smart model" ('all': photos and private
+ * questions too, service/src/photo-smart.js) and, with Developer options on, "Anonymity" (scrub-level.js: full,
  * names or off). They were on the old Smart model section, not shown since the cards replaced it in
  * 0.5.74 (the owner, Dec 3: "where even is that?"). Keeping the smart model ready (smart-ready.js)
  * has no switch: it is always on (the owner, Dec 3).
@@ -36,11 +37,13 @@ internal fun SmartModelSwitches(viewModel: SettingsViewModel, snackbar: Snackbar
     var loaded by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var more by remember { mutableStateOf(false) }
+    var all by remember { mutableStateOf(false) }
     var scrub by remember { mutableStateOf("full") }
     val developer by rememberDeveloperMode()
 
     fun read(o: JSONObject) {
         more = o.optBoolean("more")
+        all = o.optBoolean("all")
         scrub = o.optString("scrub", "full")
         loaded = true
     }
@@ -60,7 +63,12 @@ internal fun SmartModelSwitches(viewModel: SettingsViewModel, snackbar: Snackbar
     Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
         SwitchRow("Use the smart model more",
             "Questions that need real thought or knowledge go to your smart model, not the small models on your computer. Better answers, a little slower to start.",
-            more, !busy) { on -> scope.launch { put("/api/v1/setup/smart-model/more", JSONObject().put("on", on)) { more = it.optBoolean("more", on) } } }
+            more, !busy) { on -> scope.launch { put("/api/v1/setup/smart-model/more", JSONObject().put("on", on)) { more = it.optBoolean("more", on); if (!more) all = false } } }
+        // "Send everything to my smart model" (the owner, Dec 4): smart-more.js 'all'. Short talk,
+        // timers and the time still answer at home: that is faster.
+        SwitchRow("Send everything to my smart model",
+            "Everything that needs thought goes to your smart model, your photos and private questions too, not only hard questions. Short replies, timers and the time still answer at home, because that is faster. Photos go as they are.",
+            all, !busy) { on -> scope.launch { put("/api/v1/setup/smart-model/all", JSONObject().put("on", on)) { all = it.optBoolean("all", on); if (all) more = true } } }
         if (developer) {
             Text("Anonymity", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(top = 8.dp))
             Text("What is taken out of a question before it goes to a model outside your home. Developer option.",

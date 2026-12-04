@@ -3870,6 +3870,34 @@ below are before / after on the same day.
   `__tests__/navigate-ask.test.js` (15). Dev 7781: the four orders answered in under 2 s with the
   action, "He took me to the market yesterday" stayed talk. Not tried on a device yet.
 
+- **The car listens, the phone speaks (app 0.5.99, hub Craft 225, Dec 4, board 1217;
+  `car-seat.js` setting `car_seat_mode`, `routes/api.js` POST /api/v1/car/say).** The owner: "it
+  shouldn't be using the phone microphone. It should be using the car microphone." Default 'split':
+  when the car screen cannot keep up with its own voice and one of his phones is in a car (its
+  Bluetooth) and asking, the poll answers the screen `car_speaker` (that phone's key). The screen
+  keeps its mic and, at `panSpeak`, sends each line to POST /api/v1/car/say instead of building it; the
+  hub queues it as a `car_say` note for that phone (kept 15 s), tells the phone `speaks_for_car` (so
+  it asks every second, not every 5) and the phone says it through the car's speakers, even with its
+  own mic muted (it is the car's voice). While it speaks for the car the phone sends no turns of its
+  own (the car's mic hears him; two hearings would be answered twice). A line the hub will not take
+  (409: no phone now) is said by the screen. 'phone': the earlier hand over below (the screen's mic
+  off, the phone listens too). 'off': the screen does everything. Tests: `__tests__/car-seat.test.js`
+  (9). Dev 7781: a made-up slow screen got the phone as its speaker, its line reached the phone as a
+  note with fast on, and a device no phone speaks for got 409.
+
+- **Photos go to the smart model with "Send everything to my smart model" (app 0.5.99, hub Craft
+  225, Dec 4, board 1215; `photo-smart.js`, `routes/api.js` /vision, `smart-ready.js` userLine,
+  `smart-more.js` setSmartAll, `routes/smart-model.js` PUT /all, app `SmartModelSwitches.kt`).** A
+  switch on the Privacy page beside "Use the smart model more": on is `smart_model_more` = 'all'
+  (private questions too, scrubbed per Anonymity) and now photos too; off is 'on'. It replaces the
+  hub only 'all' the owner had. With it on, his photo (never a bench photo or another person's) goes
+  as it is, with his question, to the kept open Claude program as an image block, waiting up to 4 s
+  for it to be ready; the local reader answers when it is off, not a Claude model, not ready or
+  fails. His 7 photos (docs/SPEEDS.md): Claude Sonnet 5.5 15 of 15, first word 1.1 s, whole 2.2 s;
+  Haiku 5.5 15 of 15, 1.3 s and 2.0 s; moondream 10 of 15 in 9.7 s. Dev 7781: "what is on top of the
+  shelf" answered in 1.5 s ("a white Sky-Watcher telescope ... Betrayal"), where the local reader had
+  said it could not see. Tests: `__tests__/photo-smart.test.js` (3).
+
 - **A slow car screen hands its voice to the phone (app 0.5.97 and 0.5.98, hub Craft 224, Dec 4, board 1217;
   `service/src/car-seat.js`, `routes/api.js` /slack/pending, app `PanForegroundService.carSeat`).**
   The owner, in the car: "make it come from the phone". His head unit builds ΠAN's voice at 2.3 to 3.4

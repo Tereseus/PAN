@@ -181,6 +181,10 @@ class PanForegroundService : Service() {
     @Volatile private var micOpenedByCall = false
     // This car screen turned its own mic off because the phone in the car talks instead (car-seat.js).
     @Volatile private var micClosedByPhone = false
+    // This car screen keeps listening and the phone in the car says its lines (car-seat.js 'split').
+    @Volatile private var carSpeakerPhone: String? = null
+    // This phone says the car screen's lines; the car's mic listens, so this phone sends no turns.
+    @Volatile private var speaksForCar = false
     private val isCarScreen by lazy { dev.pan.app.sensor.SensorContext.isCarUnit(this) }
     /** When the hub first failed to answer during a call (elapsed time), 0 while it answers. */
     private var callPollFailedAt = 0L
@@ -1365,7 +1369,15 @@ class PanForegroundService : Service() {
      * and says why on screen; when the phone leaves or is muted it turns its mic back on. Only a mic
      * this turned off is turned back on: a mute by hand stays.
      */
-    private fun carSeat(yieldNow: Boolean, why: String?) {
+    private fun carSeat(yieldNow: Boolean, why: String?, speaker: String?) {
+        // 'split' (the default): this screen keeps its mic, the phone says the lines (panSpeak).
+        if (speaker != carSpeakerPhone) {
+            carSpeakerPhone = speaker
+            if (speaker != null) {
+                panLog("Car: this screen listens, the phone speaks (${why ?: "this screen is slow to speak"})")
+                mainHandler.post { android.widget.Toast.makeText(this, "ΠAN speaks from your phone: this screen is too slow to speak", android.widget.Toast.LENGTH_LONG).show() }
+            } else panLog("Car: no phone speaks for this screen, it speaks itself")
+        }
         if (yieldNow && micEnabled.value && !micClosedByPhone) {
             micClosedByPhone = true
             panLog("Car: the phone talks instead (${why ?: "this screen is slow to speak"})")
@@ -1407,7 +1419,10 @@ class PanForegroundService : Service() {
                         unit = if (isCarScreen) "1" else null,
                         speechRatio = if (isCarScreen) dev.pan.app.tts.VoiceTiming.stats(this@PanForegroundService).ratio.takeIf { it > 0 } else null,
                         seatName = android.os.Build.MODEL)
-                    if (isCarScreen) carSeat(resp.body()?.yieldToPhone == true, resp.body()?.yieldWhy)
+                    if (isCarScreen) carSeat(resp.body()?.yieldToPhone == true, resp.body()?.yieldWhy, resp.body()?.carSpeaker)
+                    else (resp.body()?.speaksForCar == true).let { now ->
+                        if (now != speaksForCar) { speaksForCar = now; panLog(if (now) "Car: this phone says the car's lines; the car's mic listens" else "Car: this phone listens for itself again") }
+                    }
                     if (resp.body()?.stopRinging == true) dev.pan.app.audio.Ringing.stop(this@PanForegroundService) { panLog(it) }
                     callPollFailedAt = 0L
                     val nowFast = resp.body()?.fast == true
@@ -1446,6 +1461,10 @@ class PanForegroundService : Service() {
                         // other type renders as a plain alert (no reply box).
                         if (note.type == "slack" || note.channelId != null) {
                             showSlackNotification(note)
+                        } else if (note.type == "car_say") {
+                            // A line of the car screen's, said here through the car's speakers (car-seat.js).
+                            val say = note.body?.trim().orEmpty()
+                            if (say.isNotEmpty()) mainHandler.post { panSpeak(say, forCar = true) }
                         } else if (note.type == "speak") {
                             // A Claude thread answered after the voice turn
                             // closed (thread relay). Say it, and leave it on
@@ -1924,13 +1943,15 @@ class PanForegroundService : Service() {
         serviceScope.launch { runCatching { serverClient.hubJson("POST", "/api/v1/voice/speech-timing", body) } }
     }
 
-    private fun panSpeak(text: String) {
+    private fun panSpeak(text: String, forCar: Boolean = false) {
         // The last gate before anything is spoken, and the only one that can
         // work. Cancelling the query does not un-post the mainHandler.post{} calls
         // its chunk callbacks already queued, so muting mid-answer still let a
         // sentence through 5ms after 'query cancelled'. Everything that speaks
         // comes through here, so this is where muted has to mean silent.
-        if (isMuted) {
+        // A car screen's line (car-seat.js) is the car's voice played through this phone: it is said
+        // even with this phone's mic muted, the way the car would have said it.
+        if (isMuted && !forCar) {
             panLog("Suppressed while muted: ${text.take(40)}")
             return
         }
@@ -1942,6 +1963,16 @@ class PanForegroundService : Service() {
         }
         VoiceEvents.emit("speak", "text" to text)
         sttEngine.registerTtsOutput(text)
+        // A car screen too slow to speak: the phone in the car says the line (car-seat.js 'split'),
+        // and this screen keeps listening. When the hub does not take it, the screen says it itself.
+        carSpeakerPhone?.let { _ ->
+            if (isCarScreen) {
+                serverClient.postCarSay(getPanDeviceId(), text) { ok ->
+                    if (!ok) mainHandler.post { panLog("Car: the phone could not take a line, saying it here"); tts.speak(text) }
+                }
+                return
+            }
+        }
         // A turn-based recogniser has to be stopped here or it transcribes PAN
         // and fights it for audio focus. A continuous one is built to stay open
         // through TTS - that is what lets an interruption arrive as words rather
@@ -2022,6 +2053,9 @@ class PanForegroundService : Service() {
     private var pendingHold: Runnable? = null
 
     private fun onSpeech(heard: String) {
+        // The car's own mic listens while this phone says its lines (car-seat.js 'split'): the same
+        // words heard here too would be answered twice.
+        if (speaksForCar && !isCarScreen) { VoiceEvents.emit("drop", "reason" to "car_listens", "text" to heard); return }
         // Both can grow below, when this turn carries on from the last one (CARRY_ON_MS).
         var text = heard
         var lower = text.lowercase().trim()

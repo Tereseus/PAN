@@ -9,7 +9,7 @@ import { Router } from 'express';
 import { checkSmartModel } from '../smart-model.js';
 import { smartModel, smartModelChoices, setSmartModel } from '../smart-model-pick.js';
 import { startTest, testState } from '../smart-model-test.js';
-import { smartMoreOn, setSmartMore } from '../smart-more.js';
+import { smartMoreOn, setSmartMore, smartMoreAll, setSmartAll } from '../smart-more.js';
 import { keepReadyState, setKeepReady, keep as keepSmartReady } from '../smart-ready.js';
 
 const router = Router();
@@ -27,6 +27,8 @@ router.get('/choices', async (req, res) => {
     res.json({ ok: true, current: smartModel(), choices: await smartModelChoices(), test: testState(),
       // "Use the smart model more" (smart-more.js): on for every device or not.
       more: smartMoreOn(''),
+      // "Send everything to my smart model" (smart-more.js 'all'): photos and private lines too.
+      all: smartMoreAll(''),
       // "Keep the smart model ready" (smart-ready.js): { on, claude, running, ready }.
       keepReady: keepReadyState(),
       // How much is taken out before a prompt leaves (scrub-level.js): full, names or off.
@@ -83,6 +85,15 @@ router.put('/more', (req, res) => {
     const on = setSmartMore(req.body?.on === true);
     console.log(`[PAN Settings] smart_model_more -> ${on ? 'on' : 'off'} (from ${req.headers['x-device-name'] || req.ip})`);
     res.json({ ok: true, more: on });
+  } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
+});
+// "Send everything to my smart model" (smart-more.js setSmartAll): { on: true | false }.
+router.put('/all', (req, res) => {
+  if (req.user?.role !== 'owner') return res.status(403).json({ error: 'owner only' });
+  try {
+    const on = setSmartAll(req.body?.on === true);
+    console.log(`[PAN Settings] smart_model_more -> ${on ? 'all' : 'on'} (from ${req.headers['x-device-name'] || req.ip})`);
+    res.json({ ok: true, all: on, more: true });
   } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
 });
 // The scrub level (scrub-level.js), in the app's developer options.

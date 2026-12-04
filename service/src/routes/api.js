@@ -1,5 +1,5 @@
 import { ringing } from '../ringing.js';
-import { noteSeat } from '../car-seat.js';
+import { noteSeat, speakerFor } from '../car-seat.js';
 import { answererOf } from '../answered-by.js';
 import { recentSwaps } from '../mask.js';
 import express, { Router } from 'express';
@@ -853,7 +853,15 @@ router.post('/vision', async (req, res) => {
     console.log(`[PAN Vision] Analyzing image (${image.length} chars) from ${pick.source}${pick.source === 'pendant' ? ` (frame ${Math.round(pick.frameAgeMs / 1000)} s old)` : ''}${bench ? ' [bench]' : ''}, question: "${asked.slice(0, 80)}"${asked !== question ? ` (phone heard "${String(question || '').slice(0, 60)}")` : ''}`);
 
     const t0 = Date.now();
-    const answer = spokenVision(await lookAndAnswer(image, asked, !bench));
+    // "Send everything to my smart model" on (photo-smart.js): the photo goes to his own smart model
+    // first; the local reader answers when it is off, not ready or fails. Never a bench or someone else's photo.
+    let smartSaid = '';
+    if (!bench) {
+      const { photoToSmart } = await import('../photo-smart.js');
+      smartSaid = await photoToSmart(image, asked);
+      if (smartSaid) _lastLook = { look: smartSaid, at: Date.now() };
+    }
+    const answer = spokenVision(smartSaid || await lookAndAnswer(image, asked, !bench));
     // Said with its source (looks.js): on 2026-11-08 he could not tell which camera, if any, was used.
     // Not on a bench run: the bench scores the answer itself.
     const description = req.body.bench ? answer : withSource(answer, pick.source, pick.frameAgeMs);
@@ -1094,8 +1102,24 @@ router.get('/slack/pending', (req, res) => {
   // Who talks in the car (car-seat.js): a slow car screen hands its voice to the phone.
   let seat = { yield: false };
   try { seat = noteSeat(person ? Number(person.id) : 1, key || dev.linkDevice, { ...req.query, name: req.query.seat_name || req.headers['x-device-name'] }); } catch {}
-  res.json({ ok: true, notifications, fast, voice, ...(stop_ringing ? { stop_ringing } : {}),
-    ...(seat.yield ? { yield_to_phone: true, yield_why: seat.why } : {}) });
+  res.json({ ok: true, notifications, fast: fast || !!seat.speaks_for_car, voice, ...(stop_ringing ? { stop_ringing } : {}),
+    ...(seat.yield ? { yield_to_phone: true, yield_why: seat.why } : {}),
+    ...(seat.speaker ? { car_speaker: seat.speaker, yield_why: seat.why } : {}) });
+});
+
+// A car screen too slow to speak sends each line here instead of building it (car-seat.js 'split'):
+// the phone in the car says it, through the car's speakers. 409 when no phone speaks for it now:
+// the screen then says the line itself.
+router.post('/car/say', (req, res) => {
+  const person = req.user?.person ? req.user : null;
+  const key = person ? '' : String(req.headers['x-device-id'] || req.query.device_id || req.body?.device_id || '');
+  const device = key || req.panLinkDevice?.id || '';
+  const text = String(req.body?.text || '').trim().slice(0, 2000);
+  if (!text) return res.status(400).json({ ok: false, error: 'no text' });
+  const phone = speakerFor(person ? Number(person.id) : 1, device);
+  if (!phone) return res.status(409).json({ ok: false, error: 'no phone speaks for this car now' });
+  addNote({ type: 'car_say', body: text }, { toUser: person ? Number(person.id) : 1, toDevice: phone, keepMs: 15_000 });
+  res.json({ ok: true, phone });
 });
 
 // The People tab (person-messages.js): the other people on this hub with the newest message

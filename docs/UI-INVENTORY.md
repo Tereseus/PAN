@@ -165,6 +165,7 @@ All of it comes from the hub (`docs/PEOPLE-PLAN.md`); the app only shows it.
 | 6 | Locked sensor with the reason | A sensor the organization locked | ui/main/MainScreen.kt:119 to 125 | Everyone | yes | **regular**: honest about who decided |
 | 7 | Tap a sensor: "When X captures, also attach" checkboxes | Which other sensors' data go with a capture | ui/main/MainScreen.kt:142 to 180 | Everyone | not sure: no reader checked | **developer**: wiring that nobody outside can judge |
 | 8 | Data Dividend switch | `PUT /api/v1/dividend {on}`; off by default. When the hub does not answer it shows "Can't reach your hub" with Try again instead of vanishing (Nov 28) | ui/settings/DividendSwitch.kt:29, :46 | Owner | yes (the unreachable row not run, Nov 28) | **regular**: opt in is the person's call |
+| 9 | Smart model switches (owner's devices): "Use the smart model more", "Send everything to my smart model" (0.5.99), and with Developer options on, Anonymity (full, names, off) | `PUT /api/v1/setup/smart-model/more {on}`, `/all {on}` (smart-more.js 'all': private questions and photos too, photo-smart.js), `/scrub {level}` | ui/settings/SmartModelSwitches.kt | Owner's devices | yes | **regular**: what leaves the home is the person's call |
 
 ## App: Settings > Diagnostics (0.5.71)
 

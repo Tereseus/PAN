@@ -1,46 +1,58 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import { shouldYield, noteSeat, _resetSeats, FRESH_MS } from '../car-seat.js';
+import { shouldYield, noteSeat, speakerFor, _resetSeats, FRESH_MS } from '../car-seat.js';
 
 const now = 1_000_000;
 const unit = (ratio) => ({ unit: true, ratio, at: now });
-const phone = (o = {}) => ({ unit: false, car: 'Joying', listening: true, name: 'Pixel 10 Pro', at: now, ...o });
+const phone = (o = {}) => ['pixel', { unit: false, car: 'Joying', listening: true, name: 'Pixel 10 Pro', at: now, ...o }];
 
-describe('car-seat shouldYield', () => {
-  it('a slow car screen hands over to a phone in the car with its mic on', () => {
+describe('car-seat shouldYield, split (the default)', () => {
+  it('a slow screen keeps its mic and the phone in the car says its lines', () => {
     const r = shouldYield(unit(2347), [phone()], now);
-    expect(r.yield).toBe(true);
+    expect(r.yield).toBe(false);
+    expect(r.speaker).toBe('pixel');
     expect(r.why).toContain('2.3 s');
   });
-  it('a screen that keeps up talks itself', () => {
-    expect(shouldYield(unit(600), [phone()], now).yield).toBe(false);
+  it('the phone speaks even with its own mic off: the car listens', () => {
+    expect(shouldYield(unit(2347), [phone({ listening: false })], now).speaker).toBe('pixel');
   });
-  it('no speed measured yet: talks itself', () => {
-    expect(shouldYield(unit(0), [phone()], now).yield).toBe(false);
+  it('a screen that keeps up, or no speed yet: talks itself', () => {
+    expect(shouldYield(unit(600), [phone()], now).speaker).toBeUndefined();
+    expect(shouldYield(unit(0), [phone()], now).speaker).toBeUndefined();
   });
-  it('the phone muted, not in a car, or gone quiet: the screen talks', () => {
-    expect(shouldYield(unit(2347), [phone({ listening: false })], now).yield).toBe(false);
-    expect(shouldYield(unit(2347), [phone({ car: '' })], now).yield).toBe(false);
-    expect(shouldYield(unit(2347), [phone({ at: now - FRESH_MS - 1 })], now).yield).toBe(false);
+  it('no phone in a car, or gone quiet: the screen talks', () => {
+    expect(shouldYield(unit(2347), [phone({ car: '' })], now).speaker).toBeUndefined();
+    expect(shouldYield(unit(2347), [phone({ at: now - FRESH_MS - 1 })], now).speaker).toBeUndefined();
   });
-  it('another car unit is not a phone', () => {
-    expect(shouldYield(unit(2347), [{ ...phone(), unit: true }], now).yield).toBe(false);
+  it('another car unit is not a phone; a phone never yields', () => {
+    expect(shouldYield(unit(2347), [['car2', { ...phone()[1], unit: true }]], now).speaker).toBeUndefined();
+    expect(shouldYield(phone()[1], [['car', unit(2347)]], now).yield).toBe(false);
   });
-  it('a phone never yields', () => {
-    expect(shouldYield(phone(), [unit(2347)], now).yield).toBe(false);
+  it('off: the screen does everything', () => {
+    expect(shouldYield(unit(2347), [phone()], now, 'off')).toEqual({ yield: false });
+  });
+});
+
+describe('car-seat shouldYield, phone mode', () => {
+  it('the screen turns its mic off only when the phone mic is on', () => {
+    expect(shouldYield(unit(2347), [phone()], now, 'phone').yield).toBe(true);
+    expect(shouldYield(unit(2347), [phone({ listening: false })], now, 'phone').yield).toBe(false);
   });
 });
 
 describe('car-seat noteSeat', () => {
   beforeEach(() => _resetSeats());
-  it('pairs the reports of one person, not of two', () => {
-    noteSeat(1, 'pixel', { car: 'Joying', listening: '1', name: 'Pixel' }, now);
-    expect(noteSeat(1, 'car', { unit: '1', speech_ratio: '2347' }, now + 1000).yield).toBe(true);
-    expect(noteSeat(2, 'car2', { unit: '1', speech_ratio: '2347' }, now + 1000).yield).toBe(false);
+  it('pairs the reports of one person, not of two; the phone is told it speaks for the car', () => {
+    noteSeat(1, 'pixel', { car: 'Joying', listening: '0', name: 'Pixel' }, now, 'split');
+    expect(noteSeat(1, 'car', { unit: '1', speech_ratio: '2347' }, now + 1000, 'split').speaker).toBe('pixel');
+    expect(noteSeat(2, 'car2', { unit: '1', speech_ratio: '2347' }, now + 1000, 'split').speaker).toBeUndefined();
+    expect(noteSeat(1, 'pixel', { car: 'Joying' }, now + 2000, 'split').speaks_for_car).toBe(true);
+    expect(speakerFor(1, 'car', now + 2000)).toBe('pixel');
   });
-  it('takes back over when the phone mutes', () => {
-    noteSeat(1, 'pixel', { car: 'Joying', listening: '1' }, now);
-    expect(noteSeat(1, 'car', { unit: '1', speech_ratio: '2347' }, now).yield).toBe(true);
-    noteSeat(1, 'pixel', { car: 'Joying', listening: '0' }, now + 5000);
-    expect(noteSeat(1, 'car', { unit: '1', speech_ratio: '2347' }, now + 5000).yield).toBe(false);
+  it('takes back over when the phone leaves the car', () => {
+    noteSeat(1, 'pixel', { car: 'Joying' }, now, 'split');
+    expect(noteSeat(1, 'car', { unit: '1', speech_ratio: '2347' }, now, 'split').speaker).toBe('pixel');
+    noteSeat(1, 'pixel', { car: '' }, now + 5000, 'split');
+    expect(noteSeat(1, 'car', { unit: '1', speech_ratio: '2347' }, now + 5000, 'split').speaker).toBeUndefined();
+    expect(speakerFor(1, 'car', now + 5000)).toBe(null);
   });
 });

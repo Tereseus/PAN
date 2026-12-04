@@ -59,7 +59,8 @@ export function readyArgs(modelName, system = SYSTEM) {
 
 /** One line of stdin: a user message in the stream-json input format. */
 export function userLine(text) {
-  return JSON.stringify({ type: 'user', message: { role: 'user', content: String(text ?? '') } }) + '\n';
+  // An array is Claude content blocks as they are (photo-smart.js: an image and its question).
+  return JSON.stringify({ type: 'user', message: { role: 'user', content: Array.isArray(text) ? text : String(text ?? '') } }) + '\n';
 }
 
 /**

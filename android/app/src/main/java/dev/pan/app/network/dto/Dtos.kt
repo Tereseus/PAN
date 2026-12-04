@@ -202,7 +202,11 @@ data class SlackPendingResponse(
     // This is a car's own screen and it is too slow to speak: the phone in the car talks instead
     // (service/src/car-seat.js). [yieldWhy] says why, for the log and the screen.
     @com.google.gson.annotations.SerializedName("yield_to_phone") val yieldToPhone: Boolean = false,
-    @com.google.gson.annotations.SerializedName("yield_why") val yieldWhy: String? = null
+    @com.google.gson.annotations.SerializedName("yield_why") val yieldWhy: String? = null,
+    // This car screen keeps its mic, and the phone with this device key says its lines (car-seat.js 'split').
+    @com.google.gson.annotations.SerializedName("car_speaker") val carSpeaker: String? = null,
+    // This phone says a car screen's lines: the car's mic listens, so this phone sends no turns.
+    @com.google.gson.annotations.SerializedName("speaks_for_car") val speaksForCar: Boolean = false
 )
 
 // Tolerant of BOTH queue shapes. Slack items fill channelId/sender/text/…;

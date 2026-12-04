@@ -59,6 +59,16 @@ export function smartMoreAll(deviceId) {
   return smartMoreOn(deviceId) && moreSetting() === 'all';
 }
 
+/**
+ * "Send everything to my smart model" (the owner, Dec 4: "just send it all to the cloud if you want
+ * the smart stuff"): the app's switch for 'all'. On: 'all' (the smart model more, private lines and
+ * photos too). Off: back to 'on', the smart model more for what holds nothing private.
+ */
+export function setSmartAll(on) {
+  run("INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES ('smart_model_more', :v, datetime('now','localtime'))", { ':v': on ? 'all' : 'on' });
+  return !!on;
+}
+
 /** Turn the switch on or off for every device (the phone's Smart model settings). */
 export function setSmartMore(on) {
   // Turning it on keeps 'all' when that was set (the owner's hub); off is off.
