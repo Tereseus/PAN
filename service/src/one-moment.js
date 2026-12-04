@@ -10,7 +10,17 @@
 // of 0.95 and up): said to room talk that then gets no answer, it would be worse than silence.
 // Not while interpreting, not in a call, not on a line in another language.
 
+// Off by default since Dec 4 2026 (the owner, in the car, found it annoying).
+// By then his Claude answered in 2 to 4 s, and on a slow voice (the car's, 2.3 times
+// slower than it plays) the line held the real answer back. Setting voice_one_moment 'on' brings it back.
+
 import { callsPan } from './quiet-gate.js';
+import { get } from './db.js';
+
+/** Whether the line is on (setting voice_one_moment 'on'; off otherwise). */
+export function momentOn() {
+  try { return String(get("SELECT value FROM settings WHERE key = 'voice_one_moment'")?.value || '').replace(/^"|"$/g, '').trim().toLowerCase() === 'on'; } catch { return false; }
+}
 
 // The roads that take seconds (router.js voiceStream notePath).
 export const SLOW_PATHS = new Set(['world', 'think', 'self', 'kind', 'told_rule', 'tool', 'search', 'cloud_fallback', 'full', 'stakes']);

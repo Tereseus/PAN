@@ -49,7 +49,7 @@ import dividendRouter from './dividend.js';
 import { projectNotes, writeProjectNotes, setProjectNotes } from '../projects.js';
 import { quietGate } from '../quiet-gate.js';
 import { receiptGate } from '../action-receipt.js';
-import { momentLine } from '../one-moment.js';
+import { momentLine, momentOn } from '../one-moment.js';
 
 const execFilePromise = promisify(execFile);
 warmHubAsr();
@@ -2825,7 +2825,7 @@ router.post('/query/stream', async (req, res) => {
         // for ΠAN, before anything of the answer (one-moment.js, board 1151). Not in a call or
         // while interpreting; marked filler, so the phone and the benches can tell it apart.
         on_path: person || interp ? undefined : (p) => {
-          const line = momentLine(p, { text, panName: req.body.pan_name, addressedNow: !!req.body.addressed_now, pPan: readerProbe.pPan, lang: heardLang, said: firstChunkSent || momentSaid, n: turnStart });
+          const line = momentOn() && momentLine(p, { text, panName: req.body.pan_name, addressedNow: !!req.body.addressed_now, pPan: readerProbe.pPan, lang: heardLang, said: firstChunkSent || momentSaid, n: turnStart });
           if (!line) return;
           momentSaid = true;
           console.log(`[one-moment] ${p}: "${line}"`);

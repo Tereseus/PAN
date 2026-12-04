@@ -3414,6 +3414,9 @@ below are before / after on the same day.
   interpreting, in a call, or on a line heard in another language. A reply that then comes only in
   the done event is sent as words too, because the phone speaks the done text only when nothing
   streamed. Test: `__tests__/one-moment.test.js`.
+  **Off by default since Dec 4** (the owner found it annoying, in the car): his Claude now
+  answers in 2 to 4 s, and on the car's voice (building sound 2.3 times slower than it plays) the
+  line held the answer back. Setting `voice_one_moment` = `on` brings it back (`momentOn`).
 - **Serious lines go to his own smart model** (`service/src/stakes.js`, `router.js` voiceStream,
   path `stakes`; board 1152). Only clear cases by form: a loss or bad news about someone close
   (`grief`), hurting himself (`crisis`, told to ask if he is safe and point to the emergency number
