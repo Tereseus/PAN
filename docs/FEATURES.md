@@ -3592,7 +3592,7 @@ below are before / after on the same day.
   hand-off turns 2.64 and 2.25 s to the first words before, 1.40 and 1.39 s after; other lines
   unchanged. Test: `__tests__/smart-early.test.js`.
 - **Reply length by the kind of talk (board 1219, Dec 4, the owner; `service/src/reply-size.js`, `smart-more.js smartMorePrompt`, `talk-sheet/brief.js`, `router.js` world road).**
-  His first day with every line going to his Claude: fast and informative, but too much. Every
+  His first day with every line going to his Claude: quick, but the replies ran too long. Every
   smart model prompt said "one to three short sentences" for every line, and the replies ran 34 to
   79 words. Now the prompt tells the model to size the reply by what kind of talk it is: a fact or
   quick answer in one short sentence; an instruction in a few words (done, or why it cannot be); an

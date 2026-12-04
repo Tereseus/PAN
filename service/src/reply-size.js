@@ -1,5 +1,5 @@
 // How long a spoken reply should be, by the kind of talk (board 1219). The owner, Dec 4 2026, his
-// first day with every line going to his Claude: fast and informative, but too much. The prompt said
+// first day with every line going to his Claude: quick, but the replies ran too long. The prompt said
 // "one to three short sentences" for every line, and the replies ran 34 to 79 words in three long
 // sentences: a three word instruction got 61 words back.
 //

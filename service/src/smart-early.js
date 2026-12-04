@@ -1,5 +1,5 @@
-// Start the smart model beside the voice model (board 1220, the owner Dec 4 2026: "If I can make my
-// average be 2, that would be really good, or even less than 2, like 1.5").
+// Start the smart model beside the voice model (board 1220, the owner Dec 4 2026: his turns should
+// average 2 s to the first words, or 1.5 s).
 //
 // With "Send everything" on (smart_model_more 'all') the voice model reads every line first and
 // hands most of them to his smart model ([THINK], or reader-alone.js). The smart model only started
