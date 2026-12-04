@@ -3870,6 +3870,14 @@ below are before / after on the same day.
   `__tests__/navigate-ask.test.js` (15). Dev 7781: the four orders answered in under 2 s with the
   action, "He took me to the market yesterday" stayed talk. Not tried on a device yet.
 
+- **Pick Claude Sonnet, Haiku or Opus (hub Craft 226, Dec 4; `smart-model-pick.js` CLAUDE_CHOICES,
+  `bench-reference.json`).** The owner: "I can pick between Sonnet, Haiku, or Opus, right?" One Claude
+  sign in, three choices, each kept open the same way (smart-ready.js). Their bench lines are now
+  measured kept open, the way voice lines use them (the twin bench, 20 made-up project questions, the
+  hub, Dec 4): Sonnet 5.5 20 of 20, first word 0.8 s, whole 1.2 s; Haiku 5.5 18 of 20, 0.8 s and 1.1 s;
+  Opus 5.5 20 of 20, 0.9 s and 1.4 s. Opus needed Claude Code 2.1.280 or newer; the hub's was updated
+  from 2.1.251 to 2.1.336 that day.
+
 - **The car listens, the phone speaks (app 0.5.99, hub Craft 225, Dec 4, board 1217;
   `car-seat.js` setting `car_seat_mode`, `routes/api.js` POST /api/v1/car/say).** The owner: "it
   shouldn't be using the phone microphone. It should be using the car microphone." Default 'split':

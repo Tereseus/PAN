@@ -71,6 +71,12 @@ const TERMINAL_CHOICES = {
   ],
 };
 
+const CLAUDE_CHOICES = [
+  { id: DEFAULT_SMART_MODEL, name: 'Claude Sonnet', note: 'Your Claude sign in. The best all round.' },
+  { id: 'anthropic:claude-haiku-5-5', name: 'Claude Haiku', note: 'Your Claude sign in. The quickest Claude, a little less careful. Uses your plan the least.' },
+  { id: 'anthropic:claude-opus-5-5', name: 'Claude Opus', note: 'Your Claude sign in. The most careful, a little slower to start. Uses up your plan the fastest.' },
+];
+
 // Only a big model counts: ΠAN's own small ones (the hub's primary model, the background and
 // vision models) are already busy with their own work and are not smart models. Embedding, speech
 // and vision models are not talkers. 12 GB is about a 20B model at 4 bits; on the hub (Nov 27) that
@@ -99,7 +105,9 @@ async function localModels() {
 
 /** Every smart model this hub can use, the person's own logins first, then local models. */
 export async function smartModelChoices() {
-  const out = [{ id: DEFAULT_SMART_MODEL, name: 'Claude', kind: 'terminal', note: 'Your Claude Code sign in. About 3 to 7 seconds.' }];
+  // The owner, Dec 4: pick Sonnet, Haiku or Opus. One Claude sign in gives all three; each is kept
+  // open the same way (smart-ready.js). Speeds and scores: bench-reference.json, kept open.
+  const out = CLAUDE_CHOICES.map((c) => ({ ...c, kind: 'terminal' }));
   for (const t of terminalsHere()) {
     for (const c of TERMINAL_CHOICES[t.id] || [{ suffix: '', note: 'Your own sign in.' }]) {
       out.push({ id: `cli:${t.id}${c.suffix}`, name: c.label || t.name.replace(/\s*\(.*\)$/, ''), kind: 'terminal', note: c.note });

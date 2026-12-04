@@ -1,13 +1,13 @@
 {
-  "as_of": "2026-11-28",
+  "as_of": "2026-12-04",
   "bench": "the standard project bench (service/src/bench-twin.json): made-up projects of a made-up person written by an open model, 20 questions, whole answer timed",
   "bench_short": "project questions",
   "models": {
     "anthropic:claude-sonnet-5-5": {
       "right": 20,
       "of": 20,
-      "first_s": null,
-      "whole_s": 5.4
+      "first_s": 0.8,
+      "whole_s": 1.2
     },
     "cli:codex": {
       "right": 18,
@@ -26,6 +26,19 @@
       "of": 20,
       "first_s": null,
       "whole_s": 5.6
+    },
+    "anthropic:claude-haiku-5-5": {
+      "right": 18,
+      "of": 20,
+      "first_s": 0.8,
+      "whole_s": 1.1
+    },
+    "anthropic:claude-opus-5-5": {
+      "right": 20,
+      "of": 20,
+      "first_s": 0.9,
+      "whole_s": 1.4
     }
-  }
+  },
+  "notes_claude": "Claude choices measured kept open (smart-ready.js), the way voice lines use them: hub, Dec 4 2026, his own sign in. The others: Nov 28, one program started per question."
 }
