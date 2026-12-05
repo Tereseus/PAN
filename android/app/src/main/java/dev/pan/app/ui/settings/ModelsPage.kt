@@ -46,15 +46,16 @@ import kotlinx.coroutines.launch
 @Composable
 internal fun ModelsPage(viewModel: SettingsViewModel, snackbar: SnackbarHostState) {
     val developer by rememberDeveloperMode()
-    SmartModelSection(viewModel, snackbar)
-    // The hub's own models, and adding one (board 1238): the lists are what is on the hub, not fixed.
-    Text("Hub models", style = MaterialTheme.typography.titleMedium)
-    Text("The models running on your hub. The choices are the models it has; add one to see it here.",
-        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    HubModelsPart(hubOnly = !developer)
+    // One place for the models (the owner Dec 5: the smart model was shown three times). The How ΠAN
+    // works cards are the models: each says what runs there, how right and how fast, and a tap picks.
+    TierCards(viewModel, snackbar)
+    // Adding a smart model is on its card (each kind it could add, with what to do); adding a model to
+    // the hub is here.
     AddHubModel(viewModel)
     if (developer) {
         HorizontalDivider()
+        Text("Developer: every hub model and this phone's voice", style = MaterialTheme.typography.titleMedium)
+        HubModelsPart(hubOnly = false)
         PhoneVoicePicker()
     }
 }

@@ -169,9 +169,11 @@ internal fun TierCards(viewModel: SettingsViewModel, snackbar: SnackbarHostState
         val meta = listOf(o.optString("note"), o.optString("bench"), o.optString("own")).filter { it.isNotBlank() }.joinToString(" · ")
         smartOpts += TierOpt(o.optString("name"), meta, o.optString("id") == current, id = o.optString("id"))
     }
-    val ids = smartOpts.mapNotNull { it.id }
-    if (ids.none { it.startsWith("cli:codex") }) smartOpts += TierOpt("ChatGPT", "Sign in on your hub", false, signIn = true)
-    if (ids.none { it.startsWith("cli:agy") }) smartOpts += TierOpt("Google", "Sign in on your hub", false, signIn = true)
+    // What this hub could still add, from the hub itself (smart-model-pick.js smartModelAdds, board 1238):
+    // each with what to do. It was a fixed ChatGPT and Google here, and a second list below the cards.
+    ch?.optJSONArray("add")?.let { a ->
+        for (i in 0 until a.length()) { val o = a.getJSONObject(i); smartOpts += TierOpt(o.optString("name"), o.optString("how"), false, signIn = true) }
+    }
     val pickedName = smartOpts.firstOrNull { it.on }?.name ?: "none"
     val smartSpeed = speedOf("smart")
     val pickedChoice = arr?.let { a -> (0 until a.length()).map { a.getJSONObject(it) }.firstOrNull { it.optString("id") == current } }
@@ -372,10 +374,10 @@ private fun LineRow(l: TierLine, color: Color, isOpen: Boolean, onToggle: () -> 
                             Text(o.name + if (o.on) " ✓" else "", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
                             if (o.signIn) {
                                 Spacer(Modifier.weight(1f))
-                                Text("Sign in on your hub", fontSize = 11.sp, color = color)
+                                Text("Add", fontSize = 11.sp, color = color)
                             }
                         }
-                        if (o.meta.isNotBlank() && !o.signIn) Text(o.meta, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (o.meta.isNotBlank()) Text(o.meta, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }

@@ -211,6 +211,9 @@ fun SettingsScreen(
                 )
             }
 
+            // The HTTPS link: a switch here, one line in the China edition (LinkModeSwitch.kt, board 1247).
+            LinkModeSwitch(link, snackbarHostState)
+
             // ΠAN Link's own state, Forget and Pair this phone (it needs Tailscale): Developer options only.
             if (developerMode) {
                 Text("ΠAN Link", style = MaterialTheme.typography.titleSmall)
@@ -446,8 +449,6 @@ fun SettingsScreen(
             // (TierCards.kt, task 1131), then how the hub is doing (Diagnostics.kt, app 0.5.71, for everyone).
             MachinesCard(viewModel)
             RunningNowCard(viewModel)
-            TierCards(viewModel, snackbarHostState)
-            DiagnosticsSection(viewModel)
             }
             if (page == "about") {
             // The guide (it was its own card): what ΠAN does and how to use it, with pictures.
@@ -506,6 +507,9 @@ fun SettingsScreen(
             SendReportSection(viewModel)
             }
             if (page == "developer") {
+            // How the hub is doing (speeds, errors): a developer's page, the cards on ΠAN say the speeds.
+            DiagnosticsSection(viewModel)
+            HorizontalDivider()
             if (developerMode) {
                 SettingToggle(
                     title = "Developer options",

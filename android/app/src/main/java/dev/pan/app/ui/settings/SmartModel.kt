@@ -43,7 +43,7 @@ private data class SmartTest(val id: String, val done: Int, val of: Int, val wai
  * has no switch, it is always on (smart-ready.js, the owner Dec 3).
  */
 @Composable
-internal fun SmartModelSection(viewModel: SettingsViewModel, snackbar: SnackbarHostState) {
+internal fun SmartModelSection(viewModel: SettingsViewModel, snackbar: SnackbarHostState, pickList: Boolean = true) {
     val scope = rememberCoroutineScope()
     val ctx = LocalContext.current
     var choices by remember { mutableStateOf<List<SmartChoice>>(emptyList()) }
@@ -104,8 +104,11 @@ internal fun SmartModelSection(viewModel: SettingsViewModel, snackbar: SnackbarH
             if (now == null) { testing = null; load() } else testing = now
         }
     }
-    if (choices.isEmpty()) return
+    if (choices.isEmpty() && pickList) return
 
+    // pickList false (Settings > ΠAN, the owner Dec 5): the pick is made on the How ΠAN works card,
+    // so only the Add part shows here; the list was the same smart model a second time.
+    if (pickList) {
     Text("Smart model", style = MaterialTheme.typography.titleMedium)
     Text("The big model ΠAN hands hard problems to, with your own sign in. ΠAN pays nobody for it.",
         style = MaterialTheme.typography.bodySmall,
@@ -136,9 +139,10 @@ internal fun SmartModelSection(viewModel: SettingsViewModel, snackbar: SnackbarH
             }
         }
     }
+    }
     // Add another (board 1238, the owner Dec 5: the list gave no way to add one).
     if (adds.isNotEmpty()) {
-        TextButton(onClick = { showAdds = !showAdds }) { Text(if (showAdds) "Hide" else "Add another smart model") }
+        TextButton(onClick = { showAdds = !showAdds }) { Text(if (showAdds) "Hide" else "Add a smart model") }
         if (showAdds) adds.forEach { (name, how) ->
             Column(Modifier.padding(start = 12.dp, bottom = 6.dp)) {
                 Text(name, style = MaterialTheme.typography.bodyLarge)
