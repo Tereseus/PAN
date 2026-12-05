@@ -3502,6 +3502,43 @@ below are before / after on the same day.
   ends with "Answer in the language of his line." (hub-model-tiers bench: without it hub models
   answered Greek and Japanese corrections in English). Replay bench: `service/src/evals/smart-context/`
   (gitignored; runs on the hub against dev, judged blind by his own Claude).
+- **Every model in one place, and one smart model dropdown (app 0.5.101, Dec 5, board 1222; app
+  `ui/settings/ModelsPage.kt`, `SmartModelSwitches.kt`, `SmartModel.kt`, `ui/hub/HubModels.kt`;
+  hub `smart-more.js` smartSendMode/setSmartSend, `routes/smart-model.js` PUT /send).** The owner, Dec 4:
+  the two switches should be one dropdown at the top of Privacy, and models were picked all over the
+  place. Now:
+  - **Privacy, at the top: "Send to my smart model"**, one dropdown: Off / Hard questions, nothing
+    private / Everything. The same setting as the two old switches, `smart_model_more` ('' / 'on' /
+    'all'); a hand-set 'bench' shows as "Test devices only" and stays until he picks. `GET
+    /api/v1/setup/smart-model/choices` carries `send`; `PUT /api/v1/setup/smart-model/send {mode}`
+    sets it (owner only, 400 for anything else). An older hub without /send gets the two old routes.
+    Anonymity (developer) stays under it.
+  - **Settings > Models, a new card (owner's devices only):** the smart model picker with its bench
+    lines and "Test it on this computer" (SmartModel.kt, its old switches taken out); with Developer
+    options on, also this phone's voice, the hub's answer model and voice reader, the machines ΠAN may
+    run models on, this phone's hearing and voice pace and the turn times (was the Hub screen's
+    Models tab, now a plain column). The card's line names the picked smart model.
+  - **Moved, not copied:** the Smart model card in Diagnostics > How ΠAN works only shows what runs
+    where and tests it (nothing picked there); the Hub screen keeps Services and Intuition; Voice and
+    sounds no longer holds the voice picker.
+  Where every model setting lives now:
+
+  | What | Where in the app | Hub setting or store |
+  |---|---|---|
+  | What goes to the smart model | Privacy, top dropdown | `smart_model_more` |
+  | Anonymity before it leaves | Privacy, under it (developer) | `cloud_scrub` |
+  | Which smart model | Models | `smart_model` (smart-model-pick.js) |
+  | Smart model kept ready | none, always on | `smart_model_keep_ready` |
+  | Hub answer model | Models (developer) | `voice_world_model` |
+  | Voice reader | Models (developer) | `voice_student_model` |
+  | Machines ΠAN may use | Models (developer) | `compute_allowed`, `model_hosts` |
+  | This phone's voice | Models (developer) | phone `pan_tts_prefs` voice_quality |
+  | This phone's voice pace | Models (developer) | phone (VoicePace) |
+  | What runs where, speed and right | Diagnostics, How ΠAN works | read only |
+
+  Not in the app (hub settings only): `wiki_lookup`, `web_lookup_again`, `smart_model_early`,
+  `voice_reader_alone`; the hub's web pages (/pan-models.html, dashboard v2) still show models.
+  Tests: `__tests__/smart-send.test.js`; dev 7781: choices carries `send`, PUT /send on, back to all.
 - **Take out before it leaves: the scrub level (Dec 3, the owner: "there should be scrubness, like settings... on by default... part of the developer options"; `service/src/scrub-level.js`, `llm.js`, `routes/smart-model.js`, app `ui/settings/SmartModel.kt`).**
   Setting `cloud_scrub` for prompts to cloud-tier models: `full` (default: the pattern scrub, anonymize.js,
   plus his people and towns swapped, mask.js), `names` (only the swap) or `off` (nothing taken out).

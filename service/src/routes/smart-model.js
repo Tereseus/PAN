@@ -9,7 +9,7 @@ import { Router } from 'express';
 import { checkSmartModel } from '../smart-model.js';
 import { smartModel, smartModelChoices, setSmartModel } from '../smart-model-pick.js';
 import { startTest, testState } from '../smart-model-test.js';
-import { smartMoreOn, setSmartMore, smartMoreAll, setSmartAll } from '../smart-more.js';
+import { smartMoreOn, setSmartMore, smartMoreAll, setSmartAll, smartSendMode, setSmartSend } from '../smart-more.js';
 import { keepReadyState, setKeepReady, keep as keepSmartReady } from '../smart-ready.js';
 
 const router = Router();
@@ -29,6 +29,8 @@ router.get('/choices', async (req, res) => {
       more: smartMoreOn(''),
       // "Send everything to my smart model" (smart-more.js 'all'): photos and private lines too.
       all: smartMoreAll(''),
+      // The one dropdown at the top of Privacy (board 1222): 'off', 'on', 'all' or 'bench'.
+      send: smartSendMode(),
       // "Keep the smart model ready" (smart-ready.js): { on, claude, running, ready }.
       keepReady: keepReadyState(),
       // How much is taken out before a prompt leaves (scrub-level.js): full, names or off.
@@ -94,6 +96,16 @@ router.put('/all', (req, res) => {
     const on = setSmartAll(req.body?.on === true);
     console.log(`[PAN Settings] smart_model_more -> ${on ? 'all' : 'on'} (from ${req.headers['x-device-name'] || req.ip})`);
     res.json({ ok: true, all: on, more: true });
+  } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
+});
+// The one dropdown at the top of Privacy (board 1222): { mode: 'off' | 'on' | 'all' }.
+router.put('/send', (req, res) => {
+  if (req.user?.role !== 'owner') return res.status(403).json({ error: 'owner only' });
+  try {
+    const mode = setSmartSend(req.body?.mode);
+    if (!mode) return res.status(400).json({ ok: false, error: 'mode must be off, on or all' });
+    console.log(`[PAN Settings] smart_model_more -> ${mode} (from ${req.headers['x-device-name'] || req.ip})`);
+    res.json({ ok: true, send: mode, more: mode !== 'off', all: mode === 'all' });
   } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
 });
 // The scrub level (scrub-level.js), in the app's developer options.

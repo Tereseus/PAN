@@ -108,8 +108,10 @@ class HubViewModel @Inject constructor(
         }
         if (s != null && s.first == 200) _services.value = services(s.second.optJSONArray("services"))
         if (i != null && i.first == 200) i.second.optJSONObject("snapshot")?.let { _intuition.value = intuition(it).copy(mind = mind(i.second)) }
-        loadPicks()
     }
+
+    /** The models, machines and voice for Settings > Models (board 1222); the Hub screen no longer shows them. */
+    suspend fun loadModels() = loadPicks()
 
     private suspend fun loadPicks() {
         _device.value = deviceVoice()

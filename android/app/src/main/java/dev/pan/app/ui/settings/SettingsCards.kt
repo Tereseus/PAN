@@ -93,6 +93,13 @@ internal fun rememberPageLines(
             connected.size == 1 -> "${connected[0].name} connected"
             else -> "${connected.size} connected: ${connected.take(2).joinToString(", ") { it.name }}"
         },
+        // The smart model picked on the Models page, from the last copy of the hub's choices.
+        "models" to (SettingsCache.get(ctx, "choices")?.let { c ->
+            val cur = c.optString("current")
+            val a = c.optJSONArray("choices")
+            val name = a?.let { arr -> (0 until arr.length()).map { arr.getJSONObject(it) }.firstOrNull { it.optString("id") == cur }?.optString("name") }
+            name?.let { "Smart model: $it" }
+        } ?: "Pick your smart model"),
         "privacy" to listOf(if (memoryLocked) "Memory locked" else "Memory not locked", if (incognitoOn) "Incognito on" else "Incognito off").joinToString(" · "),
         "diagnostics" to (hubMs?.let { "Your hub: first word in ${secsWords(it)} on average" } ?: "How your hub is doing: speed, models, errors"),
         "about" to "Version ${dev.pan.app.BuildConfig.VERSION_NAME}",

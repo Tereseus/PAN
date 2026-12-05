@@ -10,8 +10,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -23,6 +21,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -39,7 +38,8 @@ import java.util.Locale
  * each; the machines ΠAN can run models on (the owner 2026-11-22: every computer, its chips, its
  * measured speed, what runs there, a switch each); what this device hears and speaks with; how fast
  * it builds the voice; and how long his turns took on each device. The hub's part comes from
- * `GET /api/v1/voice/picks` and `GET /api/v1/compute`.
+ * `GET /api/v1/voice/picks` and `GET /api/v1/compute`. Shown on Settings > Models with Developer
+ * options on (board 1222: every model is picked in one place); it was the Hub screen's Models tab.
  */
 @Composable
 internal fun ModelsPart(
@@ -55,45 +55,46 @@ internal fun ModelsPart(
 ) {
     // A hub model change waits here for a yes.
     var asked by remember { mutableStateOf<Pair<String, String>?>(null) }
-    LazyColumn(modifier = Modifier.fillMaxSize()) {
-        item { Heading("On the hub") }
+    // A plain column, not a lazy list: it sits inside the Settings page's own scroll (board 1222).
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Heading("On the hub")
         when {
-            noPicks -> item { Note("The hub has no picks list yet.") }
-            picks == null -> item { Note("Asking the hub.") }
+            noPicks -> Note("The hub has no picks list yet.")
+            picks == null -> Note("Asking the hub.")
             else -> {
-                picks.hubModel?.let { p -> item { PickRow("Answer model (hub)", "The smart one. Answers every line the voice reader hands up: questions, opinions, facts, anything that needs thought.", p) { asked = p.key to it } } }
-                picks.readerModel?.let { p -> item { PickRow("Voice reader (hub)", "Reads each line first. Decides if you are talking to ΠAN, answers short things itself, hands the rest to the answer model.", p) { asked = p.key to it } } }
-                if (picks.hubAsr.isNotBlank()) item { Line("Speech to text (hub)", picks.hubAsr, "Transcribes your recording again on the hub, more accurately than the device. ΠAN answers from this text.") }
+                picks.hubModel?.let { p -> PickRow("Answer model (hub)", "The smart one. Answers every line the voice reader hands up: questions, opinions, facts, anything that needs thought.", p) { asked = p.key to it } }
+                picks.readerModel?.let { p -> PickRow("Voice reader (hub)", "Reads each line first. Decides if you are talking to ΠAN, answers short things itself, hands the rest to the answer model.", p) { asked = p.key to it } }
+                if (picks.hubAsr.isNotBlank()) Line("Speech to text (hub)", picks.hubAsr, "Transcribes your recording again on the hub, more accurately than the device. ΠAN answers from this text.")
             }
         }
 
-        item { Heading("Machines") }
+        Heading("Machines")
         when {
-            machines == null -> item { Note(if (picks == null) "" else "Asking the hub.") }
-            machines.isEmpty() -> item { Note("This hub has no machine list yet.") }
-            else -> items(machines, key = { "m-${it.id}" }) { m -> MachineRow(m, timing, onSetAllowed, onTestSpeed) }
+            machines == null -> Note(if (picks == null) "" else "Asking the hub.")
+            machines.isEmpty() -> Note("This hub has no machine list yet.")
+            else -> machines.forEach { m -> key("m-${m.id}") { MachineRow(m, timing, onSetAllowed, onTestSpeed) } }
         }
 
-        item { Heading("On this device") }
-        item { Line("Speech to text (this device)", device.ear, "Transcribes live on the device, so ΠAN knows the moment you stop talking.") }
-        item { VoicePart(device, onSetPace) }
-        item {
+        Heading("On this device")
+        Line("Speech to text (this device)", device.ear, "Transcribes live on the device, so ΠAN knows the moment you stop talking.")
+        VoicePart(device, onSetPace)
+        run {
             val t = device.timing
             Line("Voice timing", if (t.empty) "No lines measured yet."
                 else "${t.ratio} ms to build each second of speech, ${t.medianBuildMs} ms a line, over ${t.count} lines",
                 if (t.empty) "" else "Under 1000 ms a second, it builds faster than it talks.")
         }
 
-        item { Heading("Your times") }
+        Heading("Your times")
         val devices = picks?.devices.orEmpty()
-        if (devices.isEmpty()) item { Note(if (picks == null) "" else "No turns on record yet.") }
+        if (devices.isEmpty()) Note(if (picks == null) "" else "No turns on record yet.")
         else {
-            item { TimesRow("Device", "Average", "Middle", "Slowest", "Turns", header = true) }
-            items(devices, key = { "t-${it.device}" }) { d ->
-                TimesRow(d.device, secs(d.avgMs), secs(d.medianMs), secs(d.slowestMs), d.turns.toString())
+            TimesRow("Device", "Average", "Middle", "Slowest", "Turns", header = true)
+            devices.forEach { d ->
+                key("t-${d.device}") { TimesRow(d.device, secs(d.avgMs), secs(d.medianMs), secs(d.slowestMs), d.turns.toString()) }
             }
         }
-        item { Spacer(Modifier.size(24.dp)) }
+        Spacer(Modifier.size(24.dp))
     }
 
     asked?.let { (key, value) ->

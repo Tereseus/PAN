@@ -51,8 +51,8 @@ import org.json.JSONObject
  * the smart model on top, then the hub, then the phone. Front: what the step does, how often it is
  * right (the bench of what runs there now) and how fast for him (his own average from his real turns, else our test, said as such).
  * Tap to turn it over. Back: one line per part with one arrow; a line opens to show what runs
- * there with its ΠAN bench score. Regular people pick only the smart model; the phone and hub
- * lines are what runs there (switching them is developer work, task 1132). The hub reads the
+ * there with its ΠAN bench score. Nothing is picked here: every model is picked on Settings >
+ * Models (ModelsPage.kt, board 1222); these cards show what runs there and test it. The hub reads the
  * hub's lines live (GET /api/v1/setup/models/tiers, service/src/tiers.js). Owner's devices only.
  * The design is docs/setup-mockups/tiers.js (ladder layout).
  */
@@ -115,7 +115,6 @@ internal fun TierCards(viewModel: SettingsViewModel, snackbar: SnackbarHostState
     var choices by remember { mutableStateOf<JSONObject?>(SettingsCache.get(ctx, "choices")) }
     var hubTest by remember { mutableStateOf<JSONObject?>(null) }
     var smartTest by remember { mutableStateOf<JSONObject?>(null) }
-    var busy by remember { mutableStateOf(false) }
     var phoneTest by remember { mutableStateOf(dev.pan.app.service.PhoneSpeed.lastTest(ctx)) }
     var phoneTesting by remember { mutableStateOf(false) }
 
@@ -270,14 +269,9 @@ internal fun TierCards(viewModel: SettingsViewModel, snackbar: SnackbarHostState
                         }
                     }
                 },
-                onPick = if (c.key != "smart") null else { opt ->
-                    if (opt.id != null && !opt.on && !busy) scope.launch {
-                        busy = true
-                        val r = viewModel.hub("PUT", "/api/v1/setup/smart-model", JSONObject().put("id", opt.id))
-                        busy = false
-                        if (r == null || r.first != 200) snackbar.showSnackbar("ΠAN could not change that right now.") else load()
-                    }
-                })
+                // The smart model is picked on Settings > Models now (ModelsPage.kt, board 1222): these
+                // cards show what runs where and test it, nothing is picked here.
+                onPick = null)
         }
     }
     HorizontalDivider()

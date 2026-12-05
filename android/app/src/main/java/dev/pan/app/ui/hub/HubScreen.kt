@@ -63,11 +63,6 @@ fun HubScreen(onBack: () -> Unit, viewModel: HubViewModel = hiltViewModel()) {
     val intuition by viewModel.intuition.collectAsState()
     val trouble by viewModel.trouble.collectAsState()
     val loading by viewModel.loading.collectAsState()
-    val picks by viewModel.picks.collectAsState()
-    val noPicks by viewModel.noPicks.collectAsState()
-    val device by viewModel.device.collectAsState()
-    val machines by viewModel.machines.collectAsState()
-    val timing by viewModel.timing.collectAsState()
     var tab by rememberSaveable { mutableIntStateOf(0) }
 
     BackHandler { onBack() }
@@ -92,14 +87,13 @@ fun HubScreen(onBack: () -> Unit, viewModel: HubViewModel = hiltViewModel()) {
             TabRow(selectedTabIndex = tab) {
                 Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text("Services") })
                 Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("Intuition") })
-                Tab(selected = tab == 2, onClick = { tab = 2 }, text = { Text("Models") })
             }
             if (trouble.isNotEmpty()) Text(trouble, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp))
             when (tab) {
                 0 -> ServicesPart(services)
-                1 -> IntuitionPart(intuition, viewModel::feedback)
-                else -> ModelsPart(picks, noPicks, device, viewModel::setHubModel, viewModel::setPace, machines, timing, viewModel::setAllowed, viewModel::testSpeed)
+                // Models moved to Settings > Models (board 1222: every model is picked in one place).
+                else -> IntuitionPart(intuition, viewModel::feedback)
             }
         }
     }

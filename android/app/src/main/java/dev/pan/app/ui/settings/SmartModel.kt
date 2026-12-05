@@ -9,7 +9,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -21,6 +20,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -38,23 +38,18 @@ private data class SmartTest(val id: String, val done: Int, val of: Int, val wai
  * The smart model picker (task 1091): the big model ΠAN hands hard problems to. The hub lists
  * what it can use (the person's own Claude, Codex or Antigravity sign in, or a big model on their
  * own Ollama; service/src/smart-model-pick.js) and keeps the pick. Owner only: a person's device
- * shows nothing here.
+ * shows nothing here. On the Models page (board 1222, the one place every model is picked); what
+ * goes to it is the dropdown at the top of Privacy (SmartModelSwitches.kt), and keeping it ready
+ * has no switch, it is always on (smart-ready.js, the owner Dec 3).
  */
 @Composable
 internal fun SmartModelSection(viewModel: SettingsViewModel, snackbar: SnackbarHostState) {
     val scope = rememberCoroutineScope()
+    val ctx = LocalContext.current
     var choices by remember { mutableStateOf<List<SmartChoice>>(emptyList()) }
     var current by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var testing by remember { mutableStateOf<SmartTest?>(null) }
-    var more by remember { mutableStateOf(false) }
-    // "Keep the smart model ready" (service/src/smart-ready.js): shown when the smart model is a Claude model.
-    var keepReady by remember { mutableStateOf(true) }
-    var keepReadyShown by remember { mutableStateOf(false) }
-    // How much is taken out before a prompt leaves (service/src/scrub-level.js): full, names or off. Developer options only.
-    var scrub by remember { mutableStateOf("full") }
-    val developer by rememberDeveloperMode()
-
     fun readTest(o: JSONObject?): SmartTest? {
         if (o == null || o.optBoolean("finished", true)) return null
         return SmartTest(o.optString("id"), o.optInt("done"), o.optInt("of"), o.optBoolean("waiting"))
@@ -71,9 +66,7 @@ internal fun SmartModelSection(viewModel: SettingsViewModel, snackbar: SnackbarH
                 o.optString("own"), o.optInt("test_min", 2))
         }
         current = r.second.optString("current")
-        more = r.second.optBoolean("more")
-        r.second.optJSONObject("keepReady")?.let { keepReady = it.optBoolean("on", true); keepReadyShown = it.optBoolean("claude") }
-        scrub = r.second.optString("scrub", "full")
+        SettingsCache.put(ctx, "choices", r.second)
         testing = readTest(r.second.optJSONObject("test"))
     }
 
@@ -94,32 +87,6 @@ internal fun SmartModelSection(viewModel: SettingsViewModel, snackbar: SnackbarH
         busy = false
         if (r == null || r.first != 200) snackbar.showSnackbar("ΠAN could not change that right now.")
         else current = r.second.optString("current", id)
-    }
-
-    // "Use the smart model more" (service/src/smart-more.js): more turns go to the smart model, private ones stay home.
-    suspend fun setMore(on: Boolean) {
-        busy = true
-        val r = viewModel.hub("PUT", "/api/v1/setup/smart-model/more", JSONObject().put("on", on))
-        busy = false
-        if (r == null || r.first != 200) snackbar.showSnackbar("ΠAN could not change that right now.")
-        else more = r.second.optBoolean("more", on)
-    }
-
-    suspend fun setScrub(level: String) {
-        busy = true
-        val r = viewModel.hub("PUT", "/api/v1/setup/smart-model/scrub", JSONObject().put("level", level))
-        busy = false
-        if (r == null || r.first != 200) snackbar.showSnackbar("ΠAN could not change that right now.")
-        else scrub = r.second.optString("scrub", level)
-    }
-
-    // "Keep the smart model ready": the smart model's program stays running, so answers start in about a second.
-    suspend fun setKeepReady(on: Boolean) {
-        busy = true
-        val r = viewModel.hub("PUT", "/api/v1/setup/smart-model/keep-ready", JSONObject().put("on", on))
-        busy = false
-        if (r == null || r.first != 200) snackbar.showSnackbar("ΠAN could not change that right now.")
-        else keepReady = r.second.optJSONObject("keepReady")?.optBoolean("on", on) ?: on
     }
 
     LaunchedEffect(Unit) { load() }
@@ -162,44 +129,6 @@ internal fun SmartModelSection(viewModel: SettingsViewModel, snackbar: SnackbarH
                         Text("Test it on this computer")
                     }
                 }
-            }
-        }
-    }
-    Row(
-        Modifier.fillMaxWidth().clickable(enabled = !busy) { scope.launch { setMore(!more) } }.padding(vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f)) {
-            Text("Use the smart model more", style = MaterialTheme.typography.bodyLarge)
-            Text("Questions that need real thought or knowledge go to your smart model, not the small models on your computer. Slower to start, about 3 seconds, and better answers. Anything private stays on your computer, and names, numbers and addresses are taken out first.",
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        Switch(checked = more, enabled = !busy, onCheckedChange = { scope.launch { setMore(it) } })
-    }
-    if (keepReadyShown) {
-        Row(
-            Modifier.fillMaxWidth().clickable(enabled = !busy) { scope.launch { setKeepReady(!keepReady) } }.padding(vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(Modifier.weight(1f)) {
-                Text("Keep the smart model ready", style = MaterialTheme.typography.bodyLarge)
-                Text("Keeps your smart model's program running so answers start in about a second.",
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            Switch(checked = keepReady, enabled = !busy, onCheckedChange = { scope.launch { setKeepReady(it) } })
-        }
-    }
-    if (developer) {
-        Text("Take out before it leaves", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(top = 8.dp))
-        Text("What is removed from a question before it goes to a model outside your home. Developer option.",
-            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        for ((level, label) in SCRUB_CHOICES) {
-            Row(
-                Modifier.fillMaxWidth().clickable(enabled = !busy) { scope.launch { setScrub(level) } }.padding(vertical = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                RadioButton(selected = scrub == level, enabled = !busy, onClick = { scope.launch { setScrub(level) } })
-                Text(label, style = MaterialTheme.typography.bodyMedium)
             }
         }
     }

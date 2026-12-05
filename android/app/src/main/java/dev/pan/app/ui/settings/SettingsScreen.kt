@@ -13,6 +13,7 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -37,8 +38,10 @@ private val SETTINGS_PAGES = listOf(
     SettingsPage("guide", "How to use ΠAN", "What ΠAN does and how to use it, with pictures", Icons.Default.Info),
     SettingsPage("connection", "This device", "Its name, and how it reaches ΠAN", Icons.Default.Phone),
     SettingsPage("voice", "Voice and sounds", "How ΠAN talks, where it reads reminders out, tones and vibration", Icons.Default.Notifications),
+    // Every model is picked here (ModelsPage.kt, board 1222). Owner's devices only.
+    SettingsPage("models", "Models", "Your smart model, and with Developer options every model ΠAN runs", Icons.Default.Settings),
     SettingsPage("accessories", "Accessories", "Glasses, headphones, a watch", Icons.Default.Star),
-    SettingsPage("privacy", "Privacy", "Incognito, the lock on Memory, what each device may use, the Data Dividend", Icons.Default.Lock),
+    SettingsPage("privacy", "Privacy", "What goes to your smart model, Incognito, the lock on Memory, what each device may use, the Data Dividend", Icons.Default.Lock),
     SettingsPage("diagnostics", "Diagnostics", "What is running, how ΠAN works, how your hub is doing", Icons.Default.Build),
     SettingsPage("about", "Updates and about", "This version, new versions, credits, send a report", Icons.Default.Refresh),
 )
@@ -120,7 +123,10 @@ fun SettingsScreen(
                 // line. What is running and How ΠAN works live in Diagnostics (0.5.83): people rarely change
                 // them, and the first screen stays a short, calm list.
                 val lines = rememberPageLines(viewModel, deviceName, beepEnabled, vibrationEnabled, incognitoMode)
-                SETTINGS_PAGES.forEach { entry ->
+                // Models is the owner's page: a person's device has no model to pick.
+                var ownerList by remember { mutableStateOf(false) }
+                LaunchedEffect(Unit) { ownerList = runCatching { viewModel.ownersDevice() }.getOrDefault(false) }
+                SETTINGS_PAGES.filter { it.key != "models" || ownerList }.forEach { entry ->
                     SettingsPageCard(entry.title, lines[entry.key] ?: entry.about, entry.icon) { page = entry.key }
                 }
                 Text("ΠAN " + dev.pan.app.BuildConfig.VERSION_NAME, style = MaterialTheme.typography.bodySmall,
@@ -267,8 +273,7 @@ fun SettingsScreen(
             // This device's own name for ΠAN (util/PanName.kt, task 1082).
             PanNameField()
             HorizontalDivider()
-            // The smart model is picked on its card in How ΠAN works now (TierCards.kt, task 1131);
-            // SmartModel.kt's section is no longer shown here.
+            // The smart model is picked on the Models page (ModelsPage.kt, board 1222).
             // Personality (PAN voice/character — empty = default/off). One setting for the whole hub, so
             // only the owner's devices change it: a family member's edit changed it for everyone (Dec 1).
             var ownerHere by remember { mutableStateOf(false) }
@@ -323,71 +328,7 @@ fun SettingsScreen(
             // Sounds
             Text("Sounds", style = MaterialTheme.typography.titleMedium)
 
-            // Voice picker: developers only. Buyers get one voice.
-            if (developerMode) {
-            var voiceExpanded by remember { mutableStateOf(false) }
-            var currentVoice by remember { mutableStateOf(
-                context.getSharedPreferences("pan_tts_prefs", android.content.Context.MODE_PRIVATE)
-                    .getString("voice_quality", "android") ?: "android"
-            ) }
-            var voiceStatus by remember { mutableStateOf("") }
-            val voiceOptions = listOf(
-                "android" to "Default (Android)",
-                "supertonic" to "Supertonic Fast (81MB)",
-                "supertonic3" to "Supertonic 3 Clear (129MB)"
-            )
-            ExposedDropdownMenuBox(
-                expanded = voiceExpanded,
-                onExpandedChange = { voiceExpanded = it }
-            ) {
-                OutlinedTextField(
-                    value = voiceOptions.firstOrNull { it.first == currentVoice }?.second ?: "Default",
-                    onValueChange = {},
-                    readOnly = true,
-                    label = { Text("Voice Quality") },
-                    trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = voiceExpanded) },
-                    modifier = Modifier.menuAnchor().fillMaxWidth()
-                )
-                ExposedDropdownMenu(
-                    expanded = voiceExpanded,
-                    onDismissRequest = { voiceExpanded = false }
-                ) {
-                    voiceOptions.forEach { (id, label) ->
-                        DropdownMenuItem(
-                            text = { Text(label) },
-                            onClick = {
-                                currentVoice = id
-                                voiceExpanded = false
-                                // Saving it is what changes the voice: TtsManager hears the setting and
-                                // loads it before ΠAN's next line, no restart. A voice still to download
-                                // is saved once it is here, so the change never lands on missing files.
-                                fun save() = context.getSharedPreferences("pan_tts_prefs", android.content.Context.MODE_PRIVATE)
-                                    .edit().putString("voice_quality", id)
-                                    // Chosen here by hand: the service leaves an Android voice picked on purpose alone.
-                                    .putBoolean("voice_picked", true).apply()
-                                if (id != "android") {
-                                    voiceStatus = "Downloading..."
-                                    scope.launch {
-                                        val piper = dev.pan.app.tts.PiperTtsEngine(context)
-                                        val ok = piper.isFullyReady(id) || piper.downloadVoice(id)
-                                        if (ok) save()
-                                        voiceStatus = if (ok) "Ready. ΠAN speaks with it from the next line." else "Download failed"
-                                    }
-                                } else {
-                                    save()
-                                    voiceStatus = "ΠAN speaks with it from the next line."
-                                }
-                            }
-                        )
-                    }
-                }
-            }
-            if (voiceStatus.isNotEmpty()) {
-                Text(voiceStatus, style = MaterialTheme.typography.bodySmall,
-                    color = if (voiceStatus.contains("next line")) MaterialTheme.colorScheme.primary
-                           else MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            }
+            // The voice picker moved to the Models page (ModelsPage.kt, board 1222), Developer options.
 
             SettingToggle(
                 title = "Sound Effects",
@@ -403,10 +344,16 @@ fun SettingsScreen(
                 onToggle = { viewModel.setVibration(it) }
             )
             }
+            if (page == "models") {
+            ModelsPage(viewModel, snackbarHostState)
+            }
             if (page == "accessories") {
             AccessoriesSection(viewModel.accessoryHub)
             }
             if (page == "privacy") {
+            // What goes to the smart model, one dropdown at the top (SmartModelSwitches.kt, board 1222),
+            // and Anonymity with Developer options on. Owner's devices only.
+            SmartModelSwitches(viewModel, snackbarHostState)
             // Privacy
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -477,9 +424,6 @@ fun SettingsScreen(
             }
             // The data dividend switch (DividendSwitch.kt, task 1095, the owner Nov 27). Owner only.
             DividendSwitch(viewModel, snackbarHostState)
-            // What may leave the home (SmartModelSwitches.kt, the owner Dec 3): Use the smart model more,
-            // and Anonymity with Developer options on.
-            SmartModelSwitches(viewModel, snackbarHostState)
             }
             if (page == "diagnostics") {
             // What is running now (owner's devices, only while something runs), then How ΠAN works

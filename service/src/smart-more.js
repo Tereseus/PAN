@@ -70,6 +70,24 @@ export function setSmartAll(on) {
   return !!on;
 }
 
+/**
+ * The one dropdown at the top of Privacy (board 1222, the owner Dec 4: the two switches should be one):
+ * 'off', 'on' (the smart model for what holds nothing private), 'all' (everything, scrubbed) or
+ * 'bench' (benchmark devices only, set by hand). The same setting as the two switches below.
+ */
+export const SEND_MODES = ['off', 'on', 'all'];
+export function smartSendMode() {
+  const v = moreSetting();
+  return v === 'on' || v === 'all' || v === 'bench' ? v : 'off';
+}
+/** Set it from the dropdown. Anything not one of SEND_MODES is refused (null). */
+export function setSmartSend(mode) {
+  const m = String(mode || '').trim().toLowerCase();
+  if (!SEND_MODES.includes(m)) return null;
+  run("INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES ('smart_model_more', :v, datetime('now','localtime'))", { ':v': m === 'off' ? '' : m });
+  return m;
+}
+
 /** Turn the switch on or off for every device (the phone's Smart model settings). */
 export function setSmartMore(on) {
   // Turning it on keeps 'all' when that was set (the owner's hub); off is off.
