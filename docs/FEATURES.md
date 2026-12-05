@@ -2172,6 +2172,10 @@ children can have adult-sounding voices and vice versa).
   thread ..." at the start) is sent only if the hub model (`voice_world_model`) says Yes to
   `sendQuestion`: is he giving that instruction now, or only talking about sending to the
   thread? A describing line ("when I say send it to the pan thread, how would it know?") stays PAN's.
+  Since Dec 5 the question also carries the last four lines of talk: after PAN said it could not
+  send something, a line telling it to send that to the thread anyway was read alone as an
+  argument and got No. With the talk: 10 of 10 on a small set (3 sends from the talk, 7 lines
+  only about sending), Gemma r4 on the hub, 0.55 to 1.2 s.
 - **Three more ways of asking (Nov 23):** (1) "send a message to the X thread (that says) ..."
   anywhere in a line is the ask itself (`EMBEDDED`), with no model question: a long line with
   junk words first had the model say No and was lost. Not after i/we/they/I'll/never and the
@@ -2997,6 +3001,10 @@ children can have adult-sounding voices and vice versa).
       digits, and "1,200 yen" came back "1 to 00 yen", "στις 15" as "στις 5". On lines that are
       mostly numbers: English 24% to 11%, and what is left there is SenseVoice losing "euros", which
       Parakeet read fine from the same audio. Greek 8% to 1%. Japanese reads digits well, 0.8%.
+      Money (Dec 5, app 0.5.111): an amount with $, €, £ or ¥ is said with its currency word
+      ("$4.71" is "four dollars and seventy one cents", "$500k" "five hundred thousand dollars"), and
+      a dash between two amounts is "to". Before, the sign stayed in front of the words and cents
+      were read as a decimal. English lines only; Greek amounts unchanged.
     - **What it costs:** Supertonic builds the whole line before any sound, 0.5 to 1 s on the
       Pixel where the Android voice takes 0.1 s, about 0.7 s of the wait. Worked out from the
       parts, not yet measured end to end: 1.0 to 1.4 s from stop to sound, where the Android

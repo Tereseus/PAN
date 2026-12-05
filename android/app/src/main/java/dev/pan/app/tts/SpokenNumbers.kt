@@ -47,8 +47,44 @@ object SpokenNumbers {
     // Longer than this is a phone number or a code, read a digit at a time.
     private const val LONGEST = 9
 
+    // Money (the owner, Dec 5: the voice could never say "$500 to $1,500"). The sign was left in front
+    // of the words ("$five hundred") and cents were read as a decimal ("four point seven one").
+    // Each amount now ends with its own currency word: "five hundred dollars to one thousand five
+    // hundred dollars", "four dollars and seventy one cents".
+    private val CURRENCY = mapOf('$' to Triple("dollar", "dollars", "cents"), '€' to Triple("euro", "euros", "cents"),
+        '£' to Triple("pound", "pounds", "pence"), '¥' to Triple("yen", "yen", ""))
+    // "$50-$150", "$50 – $150" and "$50-150": the dash between two amounts is "to".
+    private val MONEY_RANGE = Regex("([$€£¥])(\\d[\\d,]*(?:\\.\\d+)?)\\s?[-–—]\\s?(?=[$€£¥]?\\d)([$€£¥]?)")
+    private val MONEY = Regex("([$€£¥])\\s?(\\d{1,3}(?:,\\d{3})+|\\d+)(?:\\.(\\d+))?(?:\\s?(thousand|million|billion|k|K|m|M|bn|B)\\b)?")
+    private val SCALE = mapOf("thousand" to "thousand", "k" to "thousand", "K" to "thousand", "million" to "million",
+        "m" to "million", "M" to "million", "billion" to "billion", "bn" to "billion", "B" to "billion")
+
+    private fun money(m: MatchResult): String {
+        val (one, many, small) = CURRENCY[m.groupValues[1][0]] ?: return m.value
+        val whole = m.groupValues[2].replace(",", "")
+        if (whole.length > LONGEST) return m.value
+        val n = whole.toLong()
+        val dec = m.groupValues[3]
+        val scale = SCALE[m.groupValues[4]]
+        if (scale != null) {
+            val num = cardinal(n) + if (dec.isNotEmpty()) " point " + digits(dec, ONES) else ""
+            return "$num $scale $many"
+        }
+        val main = "${cardinal(n)} ${if (n == 1L) one else many}"
+        if (dec.isEmpty()) return main
+        if (dec.length != 2 || small.isEmpty()) return cardinal(n) + " point " + digits(dec, ONES) + " " + many
+        val c = dec.toLong()
+        return when {
+            c == 0L -> main
+            n == 0L -> "${cardinal(c)} ${if (c == 1L && small == "cents") "cent" else small}"
+            else -> "$main and ${cardinal(c)} ${if (c == 1L && small == "cents") "cent" else small}"
+        }
+    }
+
     private fun english(text: String): String {
-        var s = EN_CLOCK.replace(text) { m ->
+        var s = MONEY_RANGE.replace(text) { m -> m.groupValues[1] + m.groupValues[2] + " to " + (m.groupValues[3].ifEmpty { m.groupValues[1] }) }
+        s = MONEY.replace(s, ::money)
+        s = EN_CLOCK.replace(s) { m ->
             val hour = cardinal(m.groupValues[1].toLong())
             val minute = m.groupValues[2].toLong()
             when {

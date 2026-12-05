@@ -3057,7 +3057,7 @@ async function* _threadRelayFastPath(text, context) {
       let ans = '';
       const t0 = Date.now();
       try {
-        for await (const c of askAIStreamWithFallback(tr.sendQuestion(cmd.thread.title, text), { callerClass: 'voice', caller: 'router', maxTokens: 4, _skipAnonymize: true, chain: [m], temperature: 0 })) ans += c;
+        for await (const c of askAIStreamWithFallback(tr.sendQuestion(cmd.thread.title, text, historyLines(context?.conversation_history).filter((l) => l.text && l.text.trim().toLowerCase() !== String(text).trim().toLowerCase())), { callerClass: 'voice', caller: 'router', maxTokens: 4, _skipAnonymize: true, chain: [m], temperature: 0 })) ans += c;
       } catch (e) { console.warn(`[PAN Router] thread send question failed: ${e.message}`); ans = 'yes'; }
       console.log(`[PAN Router] "${tr.shortTitle(cmd.thread.title)}" named in passing: send? ${JSON.stringify(ans.slice(0, 20))} in ${Date.now() - t0} ms`);
       if (!tr.wantsSend(ans)) return;

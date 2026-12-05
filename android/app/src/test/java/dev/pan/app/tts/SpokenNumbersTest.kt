@@ -17,6 +17,18 @@ class SpokenNumbersTest {
         assertEquals("one million two hundred thousand", en("1,200,000"))
     }
 
+    @Test fun englishMoney() {
+        assertEquals("About five hundred dollars to one thousand five hundred dollars for each body.",
+            en("About $500 to $1,500 for each body."))
+        assertEquals("fifty dollars to one hundred fifty dollars a piece", en("$50-$150 a piece"))
+        assertEquals("fifty dollars to one hundred fifty dollars", en("$50 – 150"))
+        assertEquals("only four dollars and seventy one cents", en("only $4.71"))
+        assertEquals("one dollar, one dollar and fifty cents, ninety nine cents, one cent", en("$1, $1.50, $0.99, $0.01"))
+        assertEquals("one point five million dollars and five hundred thousand dollars", en("$1.5 million and $500k"))
+        assertEquals("twenty pounds and five pence, ten euros, three hundred yen", en("£20.05, €10, ¥300"))
+        assertEquals("twenty three dollars and fifty three cents.", en("$23.53."))
+    }
+
     @Test fun englishTimesAndDates() {
         assertEquals("The train leaves at eight fifteen.", en("The train leaves at 8:15."))
         assertEquals("at eight oh five or nine o'clock", en("at 8:05 or 9:00"))

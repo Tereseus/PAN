@@ -586,15 +586,21 @@ export function sendOnce(args, now = Date.now()) {
 // "the PAN thread" anywhere in a line used to send the whole line. On Nov 22 he described the
 // idea of sending to the PAN thread, and his description went there. The owner, same day: a trigger
 // phrase is fine as long as it reads the whole thing to decide. One yes or no to the hub model.
-export function sendQuestion(title, heard) {
+// before: the talk just before the line, oldest first ({ his, text }, conversation.js historyLines).
+// Dec 5: after PAN had said it could not send anything, he said to send it to the PAN thread anyway.
+// Read alone, that line looked like an argument about sending, and the answer was No.
+export function sendQuestion(title, heard, before = []) {
   const name = shortTitle(title);
   const latin = /[Ͱ-Ͽ]/.test(name) ? ` (he says it "${name.replace(/[ΠΠπ]/g, 'P').replace(/[ΑΆα]/g, 'a').replace(/[Νν]/g, 'n')}", and the mic may mishear it)` : ' (the mic may mishear the name)';
+  const talk = (Array.isArray(before) ? before : []).slice(-4)
+    .map((l) => `${l.his ? 'He' : 'PAN'}: ${String(l.text || '').slice(0, 300)}`).join('\n');
   return [
     `He has an assistant thread called "${name}"${latin} that PAN can pass messages to.`,
+    ...(talk ? [`Just before, oldest first:\n${talk}`] : []),
     `Mic heard: "${String(heard || '').slice(0, 1200)}"`,
     // The first wording said Yes to a line quoting the phrase as an example (14 made up lines: 10
     // right). This one: 14 of 14, and 8 of 8 of his real relay lines that name the thread mid-line (Nov 22).
-    'Does he want PAN to send a message to that thread right now, as an instruction? Yes only if he is giving that instruction now. No if he is talking ABOUT sending to the thread: quoting the words as an example of what he says, describing how it works or should work, wondering or complaining about it, or asking whether it was sent. Reply with one word, Yes or No.',
+    'Does he want PAN to send a message to that thread right now, as an instruction? Yes only if he is giving that instruction now. No if he is talking ABOUT sending to the thread: quoting the words as an example of what he says, describing how it works or should work, wondering or complaining about it, or asking whether it was sent. When he tells PAN to send something from the talk just before ("send it there"), that is an instruction: Yes, even if he sounds annoyed. Reply with one word, Yes or No.',
   ].join('\n\n');
 }
 
