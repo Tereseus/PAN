@@ -58,8 +58,57 @@ leaf('unlocked', record({ challenge: CHALLENGE, locked: false, boot: 2 }));
 leaf('otherchallenge', record({ challenge: Buffer.from('some-other-challenge-for-tests-0') }));
 leaf('wrongca', record({ challenge: CHALLENGE }), ['other.pem', 'other.key']);
 
+// ---- Chains shaped like real ones, with set dates (the tests check them at Jan 1 2027) ----
+// openssl ca is the only openssl 3.2 tool that takes a start and an end date.
+writeFileSync('dated.cnf', '[ca]\ndefault_ca=c\n[c]\ndatabase=index.txt\nnew_certs_dir=.\nserial=serial.txt\ndefault_md=sha256\npolicy=p\nunique_subject=no\n[p]\n');
+function dated(csr, out, { ca, key, start, end, ext = null, self = false }) {
+  writeFileSync('index.txt', '');
+  writeFileSync('serial.txt', `${Date.now().toString(16)}${Math.floor(Math.random() * 1e6).toString(16)}`.padStart(16, '0').slice(-16) + '\n');
+  sh(`openssl ca -batch -config dated.cnf -preserveDN -notext ${self ? '-selfsign' : `-cert ${ca}`} -keyfile ${key} -in ${csr} -startdate ${start} -enddate ${end} ${ext ? `-extfile ${ext}` : ''} -out ${out}`);
+}
+const csr = (keyFile, subj, out) => { sh(`openssl ecparam -name prime256v1 -genkey -noout -out ${keyFile}`); sh(`openssl req -new -key ${keyFile} -subj "${subj}" -out ${out}`); };
+
+// The old copy of the root a phone made before 2022 still sends: the same key and name as the
+// trusted root, its own dates ending May 24 2026 (Google's RSA root did exactly this).
+sh('openssl req -new -key root.key -subj "/CN=Test Attestation Root" -out rootold.csr');
+dated('rootold.csr', 'rootold.pem', { key: 'root.key', start: '20160526162852Z', end: '20260524162852Z', ext: 'ca.ext', self: true });
+
+// Factory chain (written in at the factory, cannot be changed): leaf, attestation certificate,
+// the batch intermediate with a serial number in its name, the old root copy. The intermediate has
+// ended too, and the leaf carries made-up dates of its own; Google's verifier passes all of it.
+csr('fint.key', '/serialNumber=7c3f0a9e5d1b2486/title=TEE', 'fint.csr');
+dated('fint.csr', 'fint.pem', { ca: 'root.pem', key: 'root.key', start: '20160526170000Z', end: '20260524170000Z', ext: 'ca.ext' });
+csr('fatt.key', '/serialNumber=0e1d2c3b4a596877/title=StrongBox', 'fatt.csr');
+dated('fatt.csr', 'fatt.pem', { ca: 'fint.pem', key: 'fint.key', start: '20211015000000Z', end: '20311013000000Z', ext: 'ca.ext' });
+writeFileSync('fleaf.ext', `1.3.6.1.4.1.11129.2.1.17=DER:${record({ challenge: CHALLENGE })}\n`);
+dated('phone.csr', 'fleaf.pem', { ca: 'fatt.pem', key: 'fatt.key', start: '19700101000000Z', end: '20210101000000Z', ext: 'fleaf.ext' });
+// The same, with the attestation certificate not started yet: fails even in a factory chain.
+dated('fatt.csr', 'fattsoon.pem', { ca: 'fint.pem', key: 'fint.key', start: '20300101000000Z', end: '20401231000000Z', ext: 'ca.ext' });
+dated('phone.csr', 'fleafsoon.pem', { ca: 'fattsoon.pem', key: 'fatt.key', start: '20240101000000Z', end: '20480101000000Z', ext: 'fleaf.ext' });
+
+// Remotely provisioned chain (short lived on purpose): leaf, a one month attestation certificate
+// (it ended Dec 1 2026), Droid CA2 (no serial number in its name), the root.
+csr('rint.key', '/CN=Droid CA2/O=Google LLC', 'rint.csr');
+dated('rint.csr', 'rint.pem', { ca: 'root.pem', key: 'root.key', start: '20240101000000Z', end: '20340101000000Z', ext: 'ca.ext' });
+csr('ratt.key', '/CN=Test RKP Key/O=StrongBox', 'ratt.csr');
+dated('ratt.csr', 'ratt.pem', { ca: 'rint.pem', key: 'rint.key', start: '20261101000000Z', end: '20261201000000Z', ext: 'ca.ext' });
+dated('phone.csr', 'rleaf.pem', { ca: 'ratt.pem', key: 'ratt.key', start: '20261110000000Z', end: '20480101000000Z', ext: 'fleaf.ext' });
+
+// An intermediate with the right name but another key: the names chain, the signature does not.
+csr('impostor.key', '/CN=Test Attestation Intermediate', 'impostor.csr');
+sh('openssl x509 -req -in impostor.csr -CA root.pem -CAkey root.key -CAcreateserial -days 7300 -extfile ca.ext -out impostor.pem');
+// A whole chain of its own that is not Google's (three certificates, like a real one).
+csr('otherint.key', '/CN=Not Google Intermediate', 'otherint.csr');
+sh('openssl x509 -req -in otherint.csr -CA other.pem -CAkey other.key -CAcreateserial -days 7300 -extfile ca.ext -out otherint.pem');
+leaf('emuleaf', record({ challenge: CHALLENGE }), ['otherint.pem', 'otherint.key']);
+
 const der = (f) => readFileSync(f, 'utf8').replace(/-----[^-]+-----/g, '').replace(/\s+/g, '');
 const chains = {
+  factory: ['fleaf.pem', 'fatt.pem', 'fint.pem', 'rootold.pem'],
+  factorysoon: ['fleafsoon.pem', 'fattsoon.pem', 'fint.pem', 'rootold.pem'],
+  rkp: ['rleaf.pem', 'ratt.pem', 'rint.pem', 'root.pem'],
+  impostor: ['good.pem', 'impostor.pem', 'root.pem'],
+  emulator3: ['emuleaf.pem', 'otherint.pem', 'other.pem'],
   good: ['good.pem', 'inter.pem', 'root.pem'],
   tee: ['tee.pem', 'inter.pem', 'root.pem'],
   software: ['software.pem', 'inter.pem', 'root.pem'],

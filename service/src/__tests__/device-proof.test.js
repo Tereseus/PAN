@@ -4,10 +4,10 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import { readFileSync } from 'fs';
 import crypto, { X509Certificate } from 'crypto';
 import { DatabaseSync } from 'node:sqlite';
-import { verifyChain, googleRootKeys, parseKeyDescription, extensionValue, ATTESTATION_OID } from '../attestation.js';
+import { verifyChain, googleRootKeys, parseKeyDescription, extensionValue, ATTESTATION_OID, datesOk, factoryProvisioned } from '../attestation.js';
 import {
   itemHash, manifestHash, parseManifest, checkManifest, ensureSchema, _resetSchemaForTests,
-  newChallenge, registerKey, keyState, takeManifest, eventSigned, eventItemHash, proofStats,
+  newChallenge, registerKey, keyState, takeManifest, eventSigned, eventItemHash, proofStats, chainInfo, retryKey,
 } from '../device-proof.js';
 
 const F = JSON.parse(readFileSync(new URL('./fixtures/attestation/chains.json', import.meta.url), 'utf8'));
@@ -29,9 +29,13 @@ describe('attestation (layer 2)', () => {
   it('fails a software key (an emulator)', () => { expect(check('software')).toMatchObject({ ok: false, level: 'software' }); });
   it('fails an unlocked bootloader (a rooted phone)', () => { expect(check('unlocked').reason).toMatch(/unlocked/); });
   it('fails a key made with another challenge', () => { expect(check('otherchallenge').reason).toMatch(/challenge/); });
-  it('fails a chain whose links do not sign each other', () => { expect(check('broken').reason).toMatch(/not signed by the next/); });
+  it('fails a chain whose links do not sign each other', () => { expect(check('broken').reason).toMatch(/does not name the next/);
+    // The right name on another key: the names chain, the signature does not.
+    expect(check('impostor').reason).toMatch(/not signed by the next/);
+  });
   it('fails a chain that does not end in the trusted root', () => {
-    expect(check('emulator').reason).toMatch(/Google/);
+    expect(check('emulator3').reason).toMatch(/Google/);
+    expect(check('emulator').reason).toMatch(/wrong number/);   // two certificates: Google's verifier wants three or more
     expect(check('good', { roots: googleRootKeys() }).reason).toMatch(/Google/);
   });
   it('fails a revoked certificate', () => {
@@ -42,6 +46,40 @@ describe('attestation (layer 2)', () => {
     expect(check('good', { now: Date.parse('2100-01-01') }).reason).toMatch(/out of date/);
     expect(verifyChain(['nope', 'nope'], { roots: [ROOT] }).ok).toBe(false);
     expect(verifyChain([], { roots: [ROOT] }).ok).toBe(false);
+  });
+  // Shaped like the test Pixel 6 Pro's real chain (Dec 5 2026): four certificates written in at the
+  // factory (StrongBox, serial numbers in the names), ending in the old copy of Google's root, which
+  // ended May 24 2026. Here the batch intermediate has ended too, which Google also lets pass.
+  it('passes a factory chain whose root copy and intermediate have ended, as Google does', () => {
+    const r = check('factory');
+    expect(r).toMatchObject({ ok: true, level: 'strongbox', locked: true, bootState: 'verified' });
+    const certs = F.chains.factory.map((b) => new X509Certificate(Buffer.from(b, 'base64')));
+    expect(factoryProvisioned(certs)).toBe(true);
+    expect(Date.parse(certs[3].validTo)).toBeLessThan(NOW);   // the root copy has ended
+    expect(Date.parse(certs[2].validTo)).toBeLessThan(NOW);   // so has the intermediate
+    expect(Date.parse(certs[0].validTo)).toBeLessThan(NOW);   // the leaf's own dates are never read
+  });
+  it('still fails a factory chain with a certificate not started yet, and every other check on it', () => {
+    expect(check('factorysoon').reason).toMatch(/certificate 2 is not valid yet/);
+    expect(check('factory', { challenge: Buffer.from('some-other-challenge-for-tests-0') }).reason).toMatch(/challenge/);
+    expect(check('factory', { roots: googleRootKeys() }).reason).toMatch(/Google/);
+    const serial = new X509Certificate(Buffer.from(F.chains.factory[2], 'base64')).serialNumber.toLowerCase().replace(/^0+/, '');
+    expect(check('factory', { revoked: new Set([serial]) }).reason).toMatch(/revoked/);
+  });
+  it('fails a remotely provisioned chain past its end date, and passes it inside it', () => {
+    const certs = F.chains.rkp.map((b) => new X509Certificate(Buffer.from(b, 'base64')));
+    expect(factoryProvisioned(certs)).toBe(false);
+    expect(check('rkp').reason).toMatch(/certificate 2 is out of date/);
+    expect(check('rkp', { now: Date.parse('2026-11-20T00:00:00Z') })).toMatchObject({ ok: true });
+  });
+  it('reads dates the way Google\'s verifier does', () => {
+    const c = { validFrom: 'Jan  1 00:00:00 2020 GMT', validTo: 'Jan  1 00:00:00 2021 GMT' };
+    const soon = { validFrom: 'Jan  1 00:00:00 2030 GMT', validTo: 'Jan  1 00:00:00 2040 GMT' };
+    expect(datesOk(c, 0, 4, { now: NOW })).toBe('');                       // the leaf: never
+    expect(datesOk(soon, 3, 4, { now: NOW })).toBe('');                    // the root: never
+    expect(datesOk(c, 1, 4, { now: NOW })).toMatch(/out of date/);         // ended, not factory
+    expect(datesOk(c, 1, 4, { now: NOW, factory: true })).toBe('');        // ended, factory
+    expect(datesOk(soon, 2, 4, { now: NOW, factory: true })).toMatch(/not valid yet/);   // no allowance
   });
   it('ships Google\'s two roots', () => { expect(googleRootKeys().length).toBe(2); });
   it('reads the record from the certificate', () => {
@@ -136,6 +174,25 @@ describe('manifests (layer 1) and signed events (step 4)', () => {
     const m1 = manifest(DEV, 100, '-', [itemHash('turn', 'k1', 'hi')]);
     expect(takeManifest(DEV, { body: m1, sig: sign(m1) }, { db, now: NOW }).verified).toBe(true);
     expect(eventSigned({ data: JSON.stringify({ text: 'hi', context: { device_id: DEV, turn_key: 'k1' } }) }, { db })).toBe(false);
+  });
+
+  it('shows the owner a stored chain, and lets a failed key pair again', () => {
+    registerWith(db, DEV, 'rkp');   // ended Dec 1 2026: fails at NOW
+    const info = chainInfo(DEV, { db, now: NOW, revoked: new Set(), roots: [ROOT] });
+    expect(info).toMatchObject({ have: true, attest_ok: false, recheck: { ok: false, challenge_checked: false } });
+    expect(info.certs).toHaveLength(4);
+    expect(info.certs[1]).toMatchObject({ n: 2, subject: 'CN=Test RKP Key, O=StrongBox', expired: true });
+    expect(chainInfo('nobody', { db }).have).toBe(false);
+    // The failed key is set aside: the next manifest is told there is no key, so the phone pairs again.
+    expect(retryKey(DEV, { db })).toMatchObject({ ok: true });
+    expect(keyState(DEV, { db }).have).toBe(false);
+    const m = manifest(DEV, 100, '-', []);
+    expect(takeManifest(DEV, { body: m, sig: sign(m) }, { db, now: NOW }).code).toBe(409);
+    // A key that passed is never set aside.
+    registerWith(db, DEV, 'factory');
+    expect(keyState(DEV, { db })).toMatchObject({ have: true, attest_ok: true });
+    expect(retryKey(DEV, { db })).toMatchObject({ ok: false, code: 409 });
+    expect(keyState(DEV, { db }).have).toBe(true);
   });
 
   it('refuses a key with no challenge asked first, and a manifest before any key', () => {

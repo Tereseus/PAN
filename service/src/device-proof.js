@@ -224,3 +224,43 @@ export function proofStats(device = null, { db = { get, run } } = {}) {
 }
 
 
+
+// ---- For the owner: what a key's chain holds, and a fresh try (board 1245) ----
+
+/**
+ * The active key's stored chain, one line per certificate (subject, issuer, dates, serial), and the
+ * check run again on it now. The challenge was used up at pairing, so this second run cannot check
+ * it: it only shows what the rest of the check says today, and nothing is stored.
+ */
+export function chainInfo(device, { db = { get, run }, now = Date.now(), revoked, roots } = {}) {
+  ensureSchema(db);
+  const k = db.get(`SELECT id, chain, attest_ok, reason, created_at FROM device_keys WHERE device = :d AND active = 1 ORDER BY id DESC LIMIT 1`, { ':d': String(device || '') });
+  if (!k) return { have: false };
+  let chain = [];
+  try { chain = JSON.parse(k.chain || '[]'); } catch {}
+  const certs = chain.map((b, i) => {
+    try {
+      const c = new crypto.X509Certificate(Buffer.from(String(b), 'base64'));
+      return { n: i + 1, subject: c.subject.replace(/\n/g, ', '), issuer: c.issuer.replace(/\n/g, ', '), notBefore: c.validFrom, notAfter: c.validTo,
+        expired: Date.parse(c.validTo) < now, serial: c.serialNumber.toLowerCase() };
+    } catch { return { n: i + 1, error: 'could not be read' }; }
+  });
+  const again = verifyChain(chain, { challenge: null, revoked: revoked === undefined ? revokedSerials() : revoked, now, ...(roots ? { roots } : {}) });
+  return { have: true, key_id: k.id, created_at: k.created_at, attest_ok: !!k.attest_ok, reason: k.reason || '', certs,
+    recheck: { ok: again.ok, reason: again.reason || '', level: again.level || null, boot: again.bootState || null, challenge_checked: false } };
+}
+
+/**
+ * Lets a device whose key failed the check make a new one: the failed key stops being active, so the
+ * phone's next manifest is told the hub has no key (409) and it pairs again with a fresh challenge,
+ * which then gets the whole check. A key that passed is left alone.
+ */
+export function retryKey(device, { db = { get, run } } = {}) {
+  ensureSchema(db);
+  const k = db.get(`SELECT id, attest_ok FROM device_keys WHERE device = :d AND active = 1 ORDER BY id DESC LIMIT 1`, { ':d': String(device || '') });
+  if (!k) return { ok: false, code: 404, error: 'no key for this device' };
+  if (k.attest_ok) return { ok: false, code: 409, error: 'this key passed; nothing to retry' };
+  db.run(`UPDATE device_keys SET active = 0 WHERE id = :id`, { ':id': k.id });
+  console.log(`[device-proof] ${device}: failed key ${k.id} set aside; the device pairs again with a fresh challenge`);
+  return { ok: true, key_id: k.id };
+}

@@ -4,7 +4,8 @@
 // checks that chain; device-proof.js keeps the result.
 //
 // The checks, in order:
-//   1. every certificate is signed by the next one, and all are in date;
+//   1. every certificate is signed by the next one and names it as its issuer, the last one names
+//      itself, and the dates hold the way Google's own verifier reads them (datesOk below);
 //   2. the last one carries Google's attestation root key (attestation-roots.json, Google's own list
 //      from https://android.googleapis.com/attestation/root; matched by public key, so re-issued
 //      root certificates with the same key pass);
@@ -132,6 +133,34 @@ export function googleRootKeys() {
   return _roots;
 }
 
+// ---- Dates, as Google's verifier reads them ----
+//
+// Google's own verifier (github.com/android/keyattestation, KeyAttestationCertPathValidator
+// verifyValidity, and KeyAttestationCertPath provisioningMethod) does not hold every certificate to
+// its dates:
+//   - the key's own certificate (the first): never, since the phone writes its dates itself;
+//   - the root (the last): never, since it is trusted by its key, not by the copy the phone sends.
+//     Google re-issued its RSA root in 2022 with the same key and new dates, and phones made before
+//     then still send the old copy, which ended on May 24 2026;
+//   - every other one: it must have started (no allowance), and must not have ended, except in a
+//     chain written in at the factory: its keys cannot be changed later, so Google lets those end.
+//     A factory chain is one whose certificate under the root has a serial number in its name;
+//     a remotely provisioned (RKP) chain is short lived on purpose, and one past its end fails.
+
+/** Pure: whether the chain was written into the phone at the factory (Google's rule). */
+export function factoryProvisioned(certs) {
+  const under = certs[certs.length - 2];
+  return !!under && String(under.subject || '').split(/\r?\n/).some((rdn) => rdn.startsWith('serialNumber='));
+}
+
+/** Pure: '' when certificate i (of n) passes the date check, else the reason. */
+export function datesOk(c, i, n, { now = Date.now(), factory = false } = {}) {
+  if (i === 0 || i === n - 1) return '';
+  if (Date.parse(c.validFrom) > now) return `certificate ${i + 1} is not valid yet (it starts ${c.validFrom})`;
+  if (Date.parse(c.validTo) < now && !factory) return `certificate ${i + 1} is out of date (it ended ${c.validTo})`;
+  return '';
+}
+
 const serialHex = (c) => String(c.serialNumber || '').toLowerCase().replace(/^0+/, '');
 
 /**
@@ -144,16 +173,19 @@ export function verifyChain(chainB64, { challenge, roots = googleRootKeys(), rev
   const fail = (reason, extra = {}) => ({ ok: false, reason, ...extra });
   let certs;
   try {
-    if (!Array.isArray(chainB64) || chainB64.length < 2 || chainB64.length > 10) return fail('the chain has the wrong number of certificates');
+    if (!Array.isArray(chainB64) || chainB64.length < 3 || chainB64.length > 10) return fail('the chain has the wrong number of certificates');
     certs = chainB64.map((b) => new X509Certificate(Buffer.from(String(b), 'base64')));
   } catch { return fail('a certificate in the chain could not be read'); }
-  // 1. Each is signed by the next, and in date.
+  // 1. Each is signed by the next and names it as its issuer; the root names itself; the dates.
+  const factory = factoryProvisioned(certs);
   for (let i = 0; i < certs.length; i++) {
     const c = certs[i];
-    if (Date.parse(c.validFrom) > now + 86_400_000 || Date.parse(c.validTo) < now) return fail(`certificate ${i + 1} is out of date`);
     const issuer = certs[i + 1] || c;
+    if (c.issuer !== issuer.subject) return fail(i === certs.length - 1 ? 'the chain does not end in a root certificate' : `certificate ${i + 1} does not name the next one as its issuer`);
     try { if (!c.verify(issuer.publicKey)) return fail(`certificate ${i + 1} is not signed by the next one`); }
     catch { return fail(`certificate ${i + 1} could not be checked`); }
+    const d = datesOk(c, i, certs.length, { now, factory });
+    if (d) return fail(d);
   }
   // 2. Google's root key.
   const rootKey = certs[certs.length - 1].publicKey.export({ type: 'spki', format: 'der' }).toString('base64');

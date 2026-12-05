@@ -6,9 +6,11 @@
 //   GET  /key        -> { have, attest_ok, ... } what the hub has for this device
 //   POST /manifest   { body, sig }               one signed minute
 //   GET  /stats      -> counts                   for Settings and the dividend page
+//   GET  /chain?device=   the owner only: the stored chain's certificates and the check run again
+//   POST /retry?device=   the owner only: a key that failed is set aside, the device pairs again
 
 import { Router } from 'express';
-import { newChallenge, registerKey, keyState, takeManifest, proofStats } from '../device-proof.js';
+import { newChallenge, registerKey, keyState, takeManifest, proofStats, chainInfo, retryKey } from '../device-proof.js';
 
 const router = Router();
 
@@ -48,6 +50,22 @@ router.get('/stats', (req, res) => {
     // The owner sees every device; a person their own.
     const mine = req.user?.person ? deviceOf(req) : (req.query.device ? String(req.query.device) : deviceOf(req));
     res.json({ ok: true, device: mine, ...proofStats(mine), all: req.user?.person ? undefined : proofStats(null) });
+  } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
+});
+
+// The owner's look at any device's key; a person's device is refused.
+const notOwner = (req) => !!req.user?.person || req.user?.role !== 'owner';
+router.get('/chain', (req, res) => {
+  if (notOwner(req)) return res.status(403).json({ ok: false, error: 'owner only' });
+  try { res.json({ ok: true, device: String(req.query.device || ''), ...chainInfo(String(req.query.device || '')) }); }
+  catch (e) { res.status(500).json({ ok: false, error: e.message }); }
+});
+
+router.post('/retry', (req, res) => {
+  if (notOwner(req)) return res.status(403).json({ ok: false, error: 'owner only' });
+  try {
+    const r = retryKey(String(req.query.device || req.body?.device || ''));
+    res.status(r.ok ? 200 : (r.code || 400)).json(r);
   } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
 });
 
