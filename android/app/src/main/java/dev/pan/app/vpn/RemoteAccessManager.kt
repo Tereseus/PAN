@@ -3,7 +3,6 @@ package dev.pan.app.vpn
 import android.util.Log
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import panvpn.Panvpn
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -132,7 +131,7 @@ class RemoteAccessManager @Inject constructor(
         }
         // Update proxy port — only say "Connected" when proxy is actually working
         try {
-            val port = Panvpn.getProxyPort().toInt()
+            val port = Edition.tunnels.tailscaleProxyPort()
             _proxyPort.value = port
             if (status.connected && port > 0) {
                 _status.value = "Connected"

@@ -41,6 +41,14 @@ type ClientState struct {
 	PSK      string   `json:"psk,omitempty"`
 	PSKAlts  []string `json:"psk_alts,omitempty"`
 	PSKAsked int64    `json:"psk_asked,omitempty"`
+
+	// The HTTPS link (tls.go): this device's own certificate and key (PEM), the hub's pin and
+	// port, and which link is in use ("" or "wireguard", or "https").
+	TLSCert   string `json:"tls_cert,omitempty"`
+	TLSKey    string `json:"tls_key,omitempty"`
+	HubTLSPin string `json:"hub_tls_pin,omitempty"`
+	TLSPort   int    `json:"tls_port,omitempty"`
+	Mode      string `json:"mode,omitempty"`
 }
 
 // KeepaliveSec keeps a phone's NAT mapping open so the hub can answer.

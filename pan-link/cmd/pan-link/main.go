@@ -30,6 +30,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -210,6 +211,7 @@ func runHub(args []string) error {
 	openPort := fs.Bool("open-router-port", false, "ask the home router to forward the UDP port (UPnP, NAT-PMP or PCP); only after the person agreed in PAN Setup")
 	record := fs.Bool("address-record", true, "publish this computer's addresses, encrypted and signed, on Pkarr's relays so paired devices find it after an address change")
 	meet := fs.Bool("meet", true, "meet in the middle: learn this computer's outside address from public STUN servers and punch toward devices that are away, so they get in with no open port and no relay")
+	tlsPort := fs.Int("tls-port", 0, "also answer the HTTPS link on this TCP port (board 1247; 41721 is the usual one, 0 = off). Needs its own firewall rule for TCP, which only the person adds")
 	var extra, stunServers multi
 	fs.Var(&extra, "endpoint", "extra address devices can use (repeatable)")
 	fs.Var(&stunServers, "stun", "address-check (STUN) server host:port instead of the built in list (repeatable)")
@@ -328,6 +330,22 @@ func runHub(args []string) error {
 		return err
 	}
 	go func() { log.Fatal(h.ServeAdmin(adminLn)) }()
+	if *tlsPort > 0 {
+		// The HTTPS link (tls.go): TLS 1.3 over TCP on the same addresses as the UDP port.
+		host := ""
+		if only.IsValid() {
+			host = only.String()
+		}
+		tlsLn, err := net.Listen("tcp", net.JoinHostPort(host, strconv.Itoa(*tlsPort)))
+		if err != nil {
+			return fmt.Errorf("https link: %w", err)
+		}
+		if err := h.EnableTLS(*tlsPort); err != nil {
+			return fmt.Errorf("https link: %w", err)
+		}
+		go func() { log.Fatal(h.ServeTLS(tlsLn)) }()
+		log.Printf("https link on tcp %d, hub pin %s", *tlsPort, h.TLSPin())
+	}
 	pub, _ := link.PublicKey(st.PrivateKey)
 	log.Printf("hub up: key %s, udp %d, tunnel %s, admin %s, %d devices, reach me on %v",
 		pub, listen, st.HubIP, *admin, len(h.Devices()), h.Endpoints())
@@ -508,6 +526,7 @@ func runPair(args []string) error {
 	code := fs.String("code", "", "the pan://pair?... text from the QR")
 	name := fs.String("name", "", "this device's name")
 	bindAddr := fs.String("bind", "", "use this local address only")
+	https := fs.Bool("https", false, "pair over the HTTPS link (board 1247) instead of WireGuard; the code must come from a hub with it on")
 	fs.Parse(args)
 	if *data == "" || *code == "" {
 		return fmt.Errorf("--data and --code are required")
@@ -516,7 +535,12 @@ func runPair(args []string) error {
 	if err != nil {
 		return err
 	}
-	st, err := link.Pair(context.Background(), *code, *name, binds)
+	var st *link.ClientState
+	if *https {
+		st, err = link.PairTLS(context.Background(), *code, *name)
+	} else {
+		st, err = link.Pair(context.Background(), *code, *name, binds)
+	}
 	if err != nil {
 		return err
 	}
@@ -545,6 +569,17 @@ func runClient(args []string) error {
 	ln, err := net.Listen("tcp", *listen)
 	if err != nil {
 		return err
+	}
+	if st.Mode == link.ModeHTTPS {
+		// The HTTPS link (tls.go): no WireGuard at all; each local connection goes to the hub
+		// inside TLS 1.3, to whichever of its addresses answers (IPv6 first).
+		cfg, err := link.ClientTLSConfig(st.TLSCert, st.TLSKey, st.HubTLSPin)
+		if err != nil {
+			return err
+		}
+		p := &link.TLSProxy{Addrs: func() []string { return link.TLSAddrs(st.Endpoints, st.TLSPort) }, Config: cfg, Log: func(s string) { log.Print(s) }}
+		log.Printf("https link: local port %s, hub %v", ln.Addr(), link.TLSAddrs(st.Endpoints, st.TLSPort))
+		return p.Serve(ln)
 	}
 	// One link for as long as the program runs, as on the phone: its handshakes go to every
 	// known hub address, so it moves by itself when the network changes, and away from home

@@ -9,6 +9,23 @@ plugins {
     alias(libs.plugins.ksp)
 }
 
+// The China edition (docs/FEATURES.md, "HTTPS link"): `gradlew -Pedition=china assembleDebug` builds it
+// into app/build-china, with no WireGuard or Tailscale in it: no panvpn.aar, no PanVpnService in the
+// manifest, src/china instead of src/full. The default build is the full edition, in app/build as always.
+val china = (findProperty("edition") as String?) == "china"
+if (china) layout.buildDirectory.set(layout.projectDirectory.dir("build-china"))
+
+/** The manifest without PanVpnService, for the China edition; fails the build if that ever changes. */
+fun chinaManifest(): File {
+    val src = file("src/main/AndroidManifest.xml").readText()
+    val out = src.replace(Regex("""<service\s+android:name="\.vpn\.PanVpnService"[^>]*/>"""), "")
+    check(out != src) { "China edition: PanVpnService not found in src/main/AndroidManifest.xml" }
+    return layout.buildDirectory.file("china-manifest/AndroidManifest.xml").get().asFile.apply {
+        parentFile.mkdirs()
+        writeText(out)
+    }
+}
+
 android {
     namespace = "dev.pan.app"
     compileSdk = 36
@@ -17,14 +34,18 @@ android {
         applicationId = "dev.pan.app"
         minSdk = 31
         targetSdk = 34
-        versionCode = 237
-        versionName = "0.5.108"
+        versionCode = 238
+        versionName = "0.5.109"
         ndk {
             // Phones are arm64 â€” ship only that ABI. Drops the x86/x86_64/armeabi-v7a
             // copies of sherpa-onnx (Piper), onnxruntime, and gojni (Tailscale): ~100 MB.
             abiFilters += "arm64-v8a"
         }
     }
+
+    if (china) defaultConfig.versionNameSuffix = "-china"
+    sourceSets["main"].java.srcDir(if (china) "src/china/java" else "src/full/java")
+    if (china) sourceSets["main"].manifest.srcFile(chinaManifest())
 
     buildTypes {
         release {
@@ -141,7 +162,7 @@ dependencies {
     testImplementation("com.microsoft.onnxruntime:onnxruntime:1.18.0")
 
     // PAN Remote Access â€” embedded Tailscale tsnet (gomobile AAR)
-    implementation(files("libs/panvpn.aar"))
+    if (!china) implementation(files("libs/panvpn.aar"))
 }
 
 // The Android onnxruntime's natives are arm64-only and cannot load on the desktop

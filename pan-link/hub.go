@@ -82,6 +82,11 @@ type Hub struct {
 	recAt    time.Time  // when it went out
 	recSeq   uint64     // its sequence number
 	recCount int        // how many addresses it held
+
+	// The HTTPS link (tls.go): its TCP port and the pin of the hub's certificate; 0 and ""
+	// while it is off. Set by EnableTLS.
+	TLSPort int
+	tlsPin  string
 }
 
 // NewHub wraps a running link and loads the paired devices into it. backend is PAN on
@@ -230,7 +235,8 @@ func (h *Hub) StartPairingLimited(name string, ttl time.Duration, allow []string
 	seed := newPSK()
 	h.pending[ip] = pendingPair{oneTimePub: pub, name: name, expires: exp, allow: append([]string(nil), allow...), pskSeed: seed}
 	return PairInfo{HubKey: h.hubPub, HubIP: h.state.HubIP, OneTime: priv, DeviceIP: ip,
-		Endpoints: h.Endpoints(), Expires: exp, HubName: h.state.Name, PSKSeed: seed}, nil
+		Endpoints: h.Endpoints(), Expires: exp, HubName: h.state.Name, PSKSeed: seed,
+		TLSPin: h.tlsPin, TLSPort: h.TLSPort}, nil
 }
 
 // ExpirePending drops pairing codes past their time. The program calls it every so often.
@@ -480,6 +486,8 @@ func (h *Hub) TunnelHandler() http.Handler {
 			h.servePSKOffer(w, dev)
 		case r.URL.Path == "/.pan-link/psk/switch" && r.Method == http.MethodPost && paired:
 			h.servePSKSwitch(w, r, dev)
+		case r.URL.Path == "/.pan-link/tls-key" && r.Method == http.MethodPost && paired:
+			h.serveTLSKey(w, r, dev) // the HTTPS link (tls.go)
 		case strings.HasPrefix(r.URL.Path, "/.pan-link/"):
 			http.Error(w, "not allowed", http.StatusForbidden)
 		case paired && !allows(dev.Allow, r):

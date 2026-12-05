@@ -334,7 +334,7 @@ add a feature, add its line here too.
 
 ### Devices and network
 
-- **PAN Link**: device identity, pairing codes, the phone, preshared keys, meets in the middle, bulk stall: "pan-link device identity", "PAN Link pairing codes", "PAN Link on the phone", "PAN Link preshared keys"; Syrinx: "PAN Link bulk stall fixed", "PAN Link meets in the middle"
+- **PAN Link**: device identity, pairing codes, the phone, preshared keys, the HTTPS link and the China edition, meets in the middle, bulk stall: "pan-link device identity", "PAN Link pairing codes", "PAN Link on the phone", "PAN Link preshared keys", "HTTPS link" (and the China edition); Syrinx: "PAN Link bulk stall fixed", "PAN Link meets in the middle"
 - **Tailscale keys for phones; nobody sees Tailscale** (`TailscaleRule`): "Tailscale keys for PAN Link phones"; Syrinx: "Nobody sees Tailscale"; "App 0.5.41" > "The app's own Tailscale starts only where it can do something"
 - **The app no longer guesses a hub** (`HubLocator`): Syrinx: "What a stranger's phone would have hit" > "The app no longer guesses a hub"
 - **Notes for a device** (which device gets a note): "Notes for a device"
@@ -1131,6 +1131,51 @@ asks for its notes every few seconds.
   switch needs the hash of the key offered to that device. Tests: `pan-link/psk_test.go` (8),
   `linkmode` `TestPhoneGetsAPresharedKey`; tried on the test Pixel 6 Pro (pan-link README,
   "Preshared keys on the test phone").
+
+---
+
+## HTTPS link (`pan-link/tls.go`, app `vpn/HttpsLink.kt`, `vpn/HttpsLinkCore.kt`; board 1247, Dec 5 2026)
+
+- **Calls:** the hub runs `pan-link hub --tls-port 41721` (0 = off, the default until the hub's
+  firewall lets TCP 41721 in). It makes a self-signed P-256 certificate once (`link.json`,
+  `tls_cert`, `tls_key`) and puts its pin (base64url SHA-256 of the public key) and the port in
+  every pairing code (`tc`, `tp`). A phone pairs over HTTPS with `POST /.pan-link/tls-finish`
+  (the code's one-time secret, its name; a WireGuard key only if it has one). A phone paired over
+  WireGuard adds its HTTPS key with `POST /.pan-link/tls-key` through the tunnel, which answers the
+  hub's pin, port, addresses and name. A paired device sends the same call over HTTPS to replace its
+  key. The app: Settings > This phone > HTTPS link (`LinkModeSwitch.kt`), pref `pan_link` /
+  `link_mode` = `wireguard` (default) or `https`; `LinkManager` runs one link or the other.
+- **Semantics:** TLS 1.3 over TCP, straight from the app to the person's own hub on a high port,
+  IPv6 first, inside the app (no Android VPN, no domain, no relay of ours, Tailscale not used for
+  it). The phone connects to the bare address, so no name goes out in the handshake (no SNI). The
+  phone trusts only the pinned hub certificate; the hub requires a client certificate and knows
+  the device by its pin, never by its address. Requests reach PAN with the same identity headers
+  as the tunnel's (`X-PAN-Device`, `X-PAN-Device-Name`, `X-PAN-Link-Secret`); headers a device
+  sends itself are dropped. The phone's key is made in the Android Keystore and never leaves it.
+  The app's local port pipes each connection into its own TLS connection; the address that last
+  worked is tried first; a ping every minute with no traffic keeps "connected" honest, and a
+  network change pings at once. Revoking a device is removing it on the hub (`DELETE /api/v1/link/devices/:id`, pan-link's
+  `DELETE /admin/devices/{id}`); its key stops working at once.
+- **China edition:** `gradlew -Pedition=china assembleDebug` builds into `android/app/build-china`
+  with no WireGuard or Tailscale: no `panvpn.aar` (no `libgojni.so`, no `panvpn`/`go.` classes),
+  no `PanVpnService` in the manifest, `src/china` (`Edition.tunnels = NoTunnels`) instead of
+  `src/full`. Everything that used panvpn goes through `vpn/Tunnels.kt`. The HTTPS link is its only
+  link; Settings shows one line saying so; version name ends in `-china`. Not published.
+- **Measured:** ProDesk 1, loopback, pan-link's own client: pairing 39 ms (WireGuard 757 ms); a
+  fresh connection per request p50 2.24 ms (WireGuard 1.26 ms); on a kept connection 0.50 ms
+  (WireGuard 0.64 ms). The app's own HTTPS code (`HttpsLinkCore`) against a real hub on the laptop, in desktop Java: pairing 0.2 to 0.6 s, a fresh connection per request p50 25 to 54 ms over two runs (desktop Java's TLS, the second during a build; the phone uses Conscrypt and is not measured yet).
+- **Preserves:** WireGuard stays the default and works as before; codes from a hub without the
+  HTTPS link carry no `tc`, and older apps ignore it. A hub without `--tls-port` answers
+  `/.pan-link/tls-key` with 404 and the app says so.
+- **Pre-gate:** only a device the hub paired gets past the hub (403 otherwise, and PAN is never
+  reached); a used code pairs nothing; a hub with another certificate gets no connection. Tests:
+  `pan-link/tls_test.go` (6), app `HttpsLinkCoreTest` (the hub test runs with `PAN_LINK_EXE` set
+  to a pan-link build).
+- **Next:** the hub's firewall rule for TCP 41721 and `--tls-port` on the live hub (the owner's
+  hands); QUIC later only with automatic fallback to TCP; the address record carrying the HTTPS
+  port, and the China phone finding a changed home IPv6 prefix on home Wi-Fi without a server of
+  ours; rotating the hub's own certificate (a new pin sent to paired devices over the old one);
+  a phone button to rotate its key (the hub side is done).
 
 ---
 

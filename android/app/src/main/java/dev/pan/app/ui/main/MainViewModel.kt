@@ -512,13 +512,13 @@ class MainViewModel @Inject constructor(
                 } else {
                     for (i in 0 until 15) {
                         remoteAccessManager.refreshFromVpn()
-                        val port = try { panvpn.Panvpn.getProxyPort().toInt() } catch (_: Exception) { 0 }
+                        val port = try { dev.pan.app.vpn.Edition.tunnels.tailscaleProxyPort() } catch (_: Exception) { 0 }
                         android.util.Log.d("PAN-VPN", "Poll $i: status=${remoteAccessManager.status.value} proxy=$port")
                         if (remoteAccessManager.status.value == "Connected" && port > 0) break
                         kotlinx.coroutines.delay(1000)
                     }
                     remoteAccessManager.refreshFromVpn()
-                    val finalPort = try { panvpn.Panvpn.getProxyPort().toInt() } catch (_: Exception) { 0 }
+                    val finalPort = try { dev.pan.app.vpn.Edition.tunnels.tailscaleProxyPort() } catch (_: Exception) { 0 }
                     android.util.Log.d("PAN-VPN", "Final: status=${remoteAccessManager.status.value} proxy=$finalPort shouldUse=${remoteAccessManager.shouldUseTailscale}")
                 }
             } catch (e: Exception) {

@@ -46,7 +46,7 @@ private val ON_THE_COMPUTER = listOf(
     Credit("SQLCipher, sqlite-vec", "storage", "Zetetic; Alex Garcia", "BSD style; MIT or Apache 2.0"),
 )
 
-private val ON_THIS_DEVICE = listOf(
+private val ON_THIS_DEVICE = listOfNotNull(
     Credit("Supertonic 3", "ΠAN's voice", "Supertone", "OpenRAIL-M (model), MIT (code)",
         "ΠAN's voice is machine made. It must not be used to pass as a real person without their consent."),
     Credit("Streaming zipformer", "live words as you speak", "k2-fsa (Next-gen Kaldi)", "Apache 2.0"),
@@ -60,7 +60,8 @@ private val ON_THIS_DEVICE = listOf(
     Credit("Whisper tiny", "tells which language was spoken", "OpenAI", "Apache 2.0"),
     Credit("CTranslate2, SentencePiece", "run the translators", "OpenNMT; Google", "MIT; Apache 2.0"),
     Credit("sherpa-onnx", "runs the ears and the voice", "k2-fsa", "Apache 2.0"),
-    Credit("Tailscale, wireguard-go", "the private link between your devices", "Tailscale; WireGuard", "BSD 3-Clause; MIT"),
+    // Not in the China edition, which is built without them (vpn/Tunnels.kt).
+    if (dev.pan.app.vpn.Edition.tunnels.present) Credit("Tailscale, wireguard-go", "the private link between your devices", "Tailscale; WireGuard", "BSD 3-Clause; MIT") else null,
     Credit("CameraX, ZXing", "camera and pairing codes", "Google; ZXing authors", "Apache 2.0"),
 )
 

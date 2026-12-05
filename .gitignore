@@ -17,6 +17,7 @@ service/bin/zrok2.exe
 android/.gradle/
 android/.idea/
 android/app/build/
+android/app/build-china/
 android/build/
 android/local.properties
 

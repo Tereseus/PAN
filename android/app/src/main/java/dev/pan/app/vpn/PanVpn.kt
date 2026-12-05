@@ -8,11 +8,11 @@ import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
-import panvpn.Panvpn
 
 /**
  * PAN Remote Access: the app's own Tailscale (tsnet, userspace), run by PanVpnService
  * as a foreground service. No Android VPN since 0.4.98, so nothing to consent to.
+ * Reached through [Edition.tunnels]: the China edition has none of it.
  */
 object PanVpn {
 
@@ -55,6 +55,8 @@ object PanVpn {
      */
     suspend fun connect(context: Context, byHand: Boolean = false): String? = withContext(Dispatchers.IO) {
         try {
+            // The China edition has no Tailscale.
+            if (!Edition.tunnels.present) return@withContext null
             // Not for everyone (TailscaleRule): only with a key from the hub, on a device that has
             // reached its hub this way before, or when turned on by hand.
             val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -66,10 +68,7 @@ object PanVpn {
             }
             Log.i(TAG, "Starting VPN service...")
 
-            val intent = Intent(context, PanVpnService::class.java).apply {
-                action = PanVpnService.ACTION_CONNECT
-            }
-            context.startForegroundService(intent)
+            Edition.tunnels.startService(context, connect = true)
 
             // Wait for the service to establish VPN and connect tsnet
             var attempts = 0
@@ -77,10 +76,10 @@ object PanVpn {
                 delay(500)
                 attempts++
 
-                val svc = PanVpnService.instance ?: continue
+                if (!Edition.tunnels.serviceRunning()) continue
 
                 // Check if login URL is available from the service
-                val url = svc.getLoginUrl()
+                val url = Edition.tunnels.serviceLoginUrl()
                 if (url != null) {
                     Log.i(TAG, "Login required: $url")
                     return@withContext url
@@ -91,7 +90,7 @@ object PanVpn {
                     val status = getStatus()
                     if (status.connected) {
                         // Also check if proxy is running
-                        val proxyPort = try { Panvpn.getProxyPort().toInt() } catch (_: Exception) { 0 }
+                        val proxyPort = try { Edition.tunnels.tailscaleProxyPort() } catch (_: Exception) { 0 }
                         Log.i(TAG, "Connected: ip=${status.ip}, proxy=$proxyPort")
                         // Remember that remote access is wanted, so it can come
                         // back by itself after a reboot. KEY_ENABLED was READ by
@@ -128,10 +127,7 @@ object PanVpn {
             // that an explicit disconnect is never resurrected by autoConnect on
             // the next boot even if stopping the service itself throws.
             setEnabledPref(context, false)
-            val intent = Intent(context, PanVpnService::class.java).apply {
-                action = PanVpnService.ACTION_DISCONNECT
-            }
-            context.startService(intent)
+            Edition.tunnels.startService(context, connect = false)
             Log.i(TAG, "Disconnected")
         } catch (e: Exception) {
             Log.e(TAG, "Disconnect failed", e)
@@ -154,21 +150,7 @@ object PanVpn {
      */
     fun getStatus(): VpnStatus {
         return try {
-            val status = Panvpn.getStatus()
-            // By reflection so an older panvpn.aar without these fields still runs.
-            fun field(getter: String) = try {
-                status.javaClass.getMethod(getter).invoke(status) as? String ?: ""
-            } catch (_: Throwable) { "" }
-            val org = field("getOrg")
-            VpnStatus(
-                connected = status.connected,
-                hostname = status.hostname,
-                ip = status.ip,
-                org = org,
-                error = status.error,
-                state = field("getState"),
-                authUrl = field("getAuthURL"),
-            )
+            Edition.tunnels.tailscaleStatus()
         } catch (e: Exception) {
             VpnStatus(connected = false, error = e.message ?: "Unknown error")
         }
@@ -179,7 +161,7 @@ object PanVpn {
      */
     fun isRunning(): Boolean {
         return try {
-            Panvpn.isRunning()
+            Edition.tunnels.tailscaleRunning()
         } catch (e: Exception) {
             false
         }
@@ -191,7 +173,7 @@ object PanVpn {
     suspend fun serverRequest(context: Context, path: String): String = withContext(Dispatchers.IO) {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val serverHostname = prefs.getString(KEY_SERVER_HOSTNAME, DEFAULT_SERVER_HOSTNAME) ?: DEFAULT_SERVER_HOSTNAME
-        Panvpn.dialHTTP(serverHostname, 7777, path)
+        Edition.tunnels.dialHTTP(serverHostname, 7777, path)
     }
 
     /**
@@ -199,7 +181,7 @@ object PanVpn {
      */
     suspend fun request(context: Context, peerHostname: String, port: Int, path: String): String =
         withContext(Dispatchers.IO) {
-            Panvpn.dialHTTP(peerHostname, port.toLong(), path)
+            Edition.tunnels.dialHTTP(peerHostname, port, path)
         }
 
     fun setAuthKey(context: Context, authKey: String) {
@@ -242,7 +224,7 @@ object PanVpn {
      */
     fun findServerIP(peerHostname: String = ""): String {
         return try {
-            Panvpn.findServerIP(peerHostname)
+            Edition.tunnels.findServerIP(peerHostname)
         } catch (e: Exception) {
             Log.w(TAG, "FindServerIP failed: ${e.message}")
             ""

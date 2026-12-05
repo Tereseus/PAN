@@ -26,6 +26,9 @@ type Device struct {
 	// Both are secret: Devices and the admin API never show them.
 	PSK     string `json:"psk,omitempty"`
 	NextPSK string `json:"next_psk,omitempty"`
+	// TLSPin is the pin of the device's own HTTPS key (tls.go), "" before it has one. A public
+	// value: it says which key the device shows, nothing that lets anyone be it.
+	TLSPin string `json:"tls_pin,omitempty"`
 }
 
 // public is the device without its secrets, for lists and the admin API.
@@ -47,6 +50,10 @@ type HubState struct {
 	// encrypts it, both base64. NewHub makes them when they are missing.
 	RecordSeed   string `json:"record_seed,omitempty"`
 	RecordSecret string `json:"record_secret,omitempty"`
+
+	// The HTTPS link (tls.go): the hub's own certificate and key, PEM. Made by EnableTLS.
+	TLSCert string `json:"tls_cert,omitempty"`
+	TLSKey  string `json:"tls_key,omitempty"`
 }
 
 // DefaultHubIP is the hub's address inside the tunnel. The tunnel lives inside the

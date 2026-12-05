@@ -29,6 +29,10 @@ type PairInfo struct {
 	// the QR, never over the network; the other half comes through the tunnel. Empty from
 	// a hub older than preshared keys.
 	PSKSeed string
+	// The HTTPS link (tls.go): the pin of the hub's certificate and its TLS port. Empty from a
+	// hub with the HTTPS link off; an older app ignores them.
+	TLSPin  string
+	TLSPort int
 }
 
 func b64std2url(s string) (string, error) {
@@ -74,6 +78,10 @@ func (p PairInfo) URI() (string, error) {
 			return "", fmt.Errorf("preshared key seed: %w", err)
 		}
 		q.Set("p", seed) // an older app ignores it and pairs without a preshared key
+	}
+	if p.TLSPin != "" && p.TLSPort > 0 {
+		q.Set("tc", p.TLSPin)
+		q.Set("tp", strconv.Itoa(p.TLSPort))
 	}
 	return "pan://pair?" + q.Encode(), nil
 }
@@ -121,6 +129,13 @@ func ParsePairURI(s string) (PairInfo, error) {
 	}
 	p.Expires = time.Unix(x, 0)
 	p.HubName = q.Get("n")
+	if tc, tp := q.Get("tc"), q.Get("tp"); tc != "" && tp != "" {
+		port, err := strconv.Atoi(tp)
+		if err != nil || port <= 0 || port > 65535 || !validPin(tc) {
+			return p, errors.New("bad https link in pairing code")
+		}
+		p.TLSPin, p.TLSPort = tc, port
+	}
 	if seed := q.Get("p"); seed != "" {
 		if p.PSKSeed, err = b64url2std(seed); err != nil {
 			return p, err

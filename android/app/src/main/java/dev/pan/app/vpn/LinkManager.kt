@@ -13,7 +13,6 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import org.json.JSONObject
-import panvpn.Panvpn
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -24,6 +23,10 @@ import javax.inject.Singleton
  * by PairActivity). After that the link gives the app a local port that forwards to PAN on
  * the hub, used exactly like the Tailscale proxy port, and PAN knows which device is
  * calling from the link's key instead of trusting addresses.
+ *
+ * The HTTPS link (HttpsLink.kt, docs/FEATURES.md) is the other way, chosen in Settings > This
+ * phone (link_mode "wireguard", the default, or "https"). The China edition has no WireGuard
+ * (Edition.tunnels is NoTunnels there), so it is always "https".
  *
  * It needs only internet access, not the VPN permission. Packets for the hub's Tailscale
  * address go through the app's own Tailscale (tsnet) when it runs, which on home Wi-Fi
@@ -39,7 +42,20 @@ class LinkManager @Inject constructor(
         private const val TAG = "PanLink"
         /** How long a status check is trusted, so per-request callers stay cheap. */
         private const val STATUS_TTL_MS = 2_000L
+        const val MODE_WIREGUARD = "wireguard"
+        const val MODE_HTTPS = "https"
     }
+
+    private val tunnels: Tunnels get() = Edition.tunnels
+    /** The HTTPS link: the China edition's only link, and the choice beside WireGuard here. */
+    private val https by lazy { HttpsLink(context) { note(it) } }
+    private val prefs get() = context.getSharedPreferences("pan_link", Context.MODE_PRIVATE)
+
+    /** [MODE_WIREGUARD] (the default) or [MODE_HTTPS]; always HTTPS in the China edition. */
+    val mode: String
+        get() = if (!tunnels.present) MODE_HTTPS
+                else prefs.getString("link_mode", MODE_WIREGUARD) ?: MODE_WIREGUARD
+    private val onHttps: Boolean get() = mode == MODE_HTTPS
 
     /** The pairing holds the phone's private key, so it stays in app-private storage. */
     private val dataDir: String get() = context.filesDir.absolutePath
@@ -64,14 +80,15 @@ class LinkManager @Inject constructor(
         runCatching { logShipper.get().info("pan-link", msg) }
     }
 
-    fun isPaired(): Boolean = runCatching { Panvpn.linkPaired(dataDir) }.getOrDefault(false)
+    fun isPaired(): Boolean =
+        if (onHttps) https.paired() else runCatching { tunnels.linkPaired(dataDir) }.getOrDefault(false)
 
     /** Starts the link if this phone is paired. Safe to call again; returns the port or 0. */
     @Synchronized
     fun startIfPaired(): Int {
         if (!isPaired()) return 0
         return try {
-            val p = Panvpn.linkStart(dataDir).toInt()
+            val p = if (onHttps) https.start() else tunnels.linkStart(dataDir)
             if (_port.value != p) {
                 note("link up, local port $p")
                 linkUpAt = SystemClock.elapsedRealtime()
@@ -90,12 +107,43 @@ class LinkManager @Inject constructor(
      * thread. Returns the device id the hub gave this phone.
      */
     fun pair(code: String): String {
-        waitForTailscale()
         val name = android.os.Build.MODEL
-        val id = Panvpn.linkPair(dataDir, code, name)
-        note("paired as $id ($name)")
+        val id = if (onHttps) {
+            https.pair(code, name).also { note("paired over HTTPS as $it ($name)") }
+        } else {
+            waitForTailscale()
+            tunnels.linkPair(dataDir, code, name).also { note("paired as $it ($name)") }
+        }
         startIfPaired()
         return id
+    }
+
+    /**
+     * Switches the link (Settings > This phone). From a WireGuard pairing to HTTPS, the phone
+     * first adds its HTTPS key through the WireGuard link, so no new code is needed. Blocking:
+     * call it off the main thread. Returns null, or in plain words why it could not.
+     */
+    @Synchronized
+    fun setMode(want: String): String? {
+        if (!tunnels.present || want == mode) return null
+        if (want == MODE_HTTPS && !https.paired() && runCatching { tunnels.linkPaired(dataDir) }.getOrDefault(false)) {
+            val base = baseUrlIfConnected()
+                ?: return "The link isn't reaching your computer right now, so it can't switch. Try again at home."
+            val s = runCatching { JSONObject(status()) }.getOrDefault(JSONObject())
+            val err = runCatching { https.addThrough(base, s.optString("device_id"), s.optString("hub_name")) }.exceptionOrNull()
+            if (err != null) return err.message ?: "It could not switch."
+        }
+        if (want == MODE_WIREGUARD && https.paired() && !runCatching { tunnels.linkPaired(dataDir) }.getOrDefault(false)) {
+            return "This phone was paired over HTTPS only. Scan a new pairing code to use the usual link."
+        }
+        if (want == MODE_HTTPS) runCatching { tunnels.linkStop() } else https.stop()
+        prefs.edit().putString("link_mode", want).apply()
+        note("link mode now $want")
+        _port.value = 0
+        lastCheck = 0L
+        lastConnected = false
+        startIfPaired()
+        return null
     }
 
     /**
@@ -139,7 +187,7 @@ class LinkManager @Inject constructor(
         if (!wanted) return
         val until = SystemClock.elapsedRealtime() + 20_000
         while (SystemClock.elapsedRealtime() < until) {
-            val up = runCatching { Panvpn.isRunning() && Panvpn.getStatus().connected }.getOrDefault(false)
+            val up = runCatching { tunnels.tailscaleRunning() && tunnels.tailscaleStatus().connected }.getOrDefault(false)
             if (up) return
             Thread.sleep(500)
         }
@@ -147,7 +195,8 @@ class LinkManager @Inject constructor(
     }
 
     /** JSON from the Go side: paired, running, device_id, port, via, since_handshake_s, connected. */
-    fun status(): String = runCatching { Panvpn.linkStatus(dataDir) }.getOrDefault("{}")
+    fun status(): String =
+        if (onHttps) https.status() else runCatching { tunnels.linkStatus(dataDir) }.getOrDefault("{}")
 
     /**
      * The local port's URL while the link has had a handshake with the hub in the last
@@ -217,14 +266,16 @@ class LinkManager @Inject constructor(
             "internet" -> " directly, from outside your home"
             else -> ""
         }
-        return "Connected to $hub$way. Last handshake ${ago(since)}."
+        return if (onHttps) "Connected to $hub$way, over HTTPS. Last contact ${ago(since)}."
+               else "Connected to $hub$way. Last handshake ${ago(since)}."
     }
 
     private fun ago(s: Long): String = if (s < 90) "$s s ago" else "${s / 60} min ago"
 
     /** Stops the link and deletes this phone's pairing. */
     fun forget() {
-        runCatching { Panvpn.linkForget(dataDir) }
+        runCatching { tunnels.linkForget(dataDir) }
+        runCatching { https.forget() }
         _port.value = 0
         lastConnected = false
         Log.i(TAG, "pairing forgotten")
@@ -236,7 +287,7 @@ class LinkManager @Inject constructor(
     }
 
     private val moveLink = Runnable {
-        runCatching { Panvpn.linkNetworkChanged() }
+        if (onHttps) https.networkChanged() else runCatching { tunnels.linkNetworkChanged() }
         lastCheck = 0L
     }
 
@@ -352,7 +403,7 @@ class LinkManager @Inject constructor(
                 restartedAt = now
                 note("link: restarting it on the new network")
                 synchronized(this@LinkManager) {
-                    runCatching { Panvpn.linkStop() }
+                    if (onHttps) https.stop() else runCatching { tunnels.linkStop() }
                     _port.value = 0
                     lastCheck = 0L
                 }
@@ -381,10 +432,10 @@ class LinkManager @Inject constructor(
      */
     private fun checkTailscale(hubTailnetIp: String, sinceChangeMs: Long) {
         val wanted = context.getSharedPreferences("pan_vpn", Context.MODE_PRIVATE).getBoolean("enabled", false)
-        if (!wanted || !tailscaleBusy.compareAndSet(false, true)) return
+        if (!tunnels.present || !wanted || !tailscaleBusy.compareAndSet(false, true)) return
         tailscaleThread.execute {
             try {
-                val h = runCatching { JSONObject(Panvpn.tailscaleHealth(hubTailnetIp)) }.getOrNull() ?: JSONObject()
+                val h = runCatching { JSONObject(tunnels.tailscaleHealth(hubTailnetIp)) }.getOrNull() ?: JSONObject()
                 val running = h.optBoolean("running")
                 val state = h.optString("state")
                 val ip = h.optString("ip")
@@ -402,24 +453,22 @@ class LinkManager @Inject constructor(
                 tailscaleRestartedAt = now
                 if (!running) {
                     // Never started in this run, or stopped: the connection service starts it.
-                    val svc = PanVpnService.instance
-                    if (svc != null) {
+                    if (tunnels.serviceRunning()) {
                         note("tailscale at ${clock()}: off while remote access is on, starting it")
-                        svc.reconnect()
+                        tunnels.serviceReconnect()
                     } else {
                         // The connection service is gone too (Android stopped it, say). It used to
                         // stay gone: start it, as the app does at its own start.
                         note("tailscale at ${clock()}: off while remote access is on, starting the connection service")
                         runCatching {
-                            context.startForegroundService(android.content.Intent(context, PanVpnService::class.java)
-                                .setAction(PanVpnService.ACTION_CONNECT))
+                            tunnels.startService(context, connect = true)
                         }.onFailure { note("tailscale at ${clock()}: could not start the connection service: ${it.message}") }
                     }
                     return@execute
                 }
                 note("tailscale at ${clock()}: restarting it (same node)")
                 val t0 = SystemClock.elapsedRealtime()
-                val err = runCatching { Panvpn.restartTailscale() }.exceptionOrNull()
+                val err = runCatching { tunnels.restartTailscale() }.exceptionOrNull()
                 note("tailscale at ${clock()}: ${if (err == null) "restarted" else "restart failed: " + err.message} in ${SystemClock.elapsedRealtime() - t0} ms")
                 // Move the link now, without counting this as a new network change, so the slower
                 // check schedule carries on.
