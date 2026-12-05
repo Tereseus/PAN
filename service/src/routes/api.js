@@ -485,7 +485,9 @@ function recordVoiceTurn(req, { text, result, deviceId, turnId, sensors, voice =
     if (deviceId && answered) {
       import('../intuition/index.js').then(({ upsertDevicePresence }) => upsertDevicePresence({
         device_id: deviceId, user_id: 'owner', activity: sensors?.car ? 'in the car' : 'talking to PAN',
-        screen_title: sensors?.phone?.gps?.address || null, confidence: 80, platform: 'android',
+        // No screen title: a phone has no window. Its GPS street address used to go here, and Intuition
+        // read it as an app in front, so the owner's address showed as "Using <address>" (Dec 5).
+        screen_title: null, confidence: 80, platform: 'android',
         // The app's car mode (a car's Bluetooth, or it is a car unit) and the GPS speed in km/h
         // (Android gives m/s): intuition/where.js tells the car from the desk with them (Nov 26).
         in_car: !!sensors?.car,

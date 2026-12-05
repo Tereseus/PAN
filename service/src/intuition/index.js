@@ -474,7 +474,8 @@ function buildSnapshot(trigger = 'heartbeat') {
   // so this stayed empty. A PC counts while it reported in the last 2 minutes and was touched in
   // the last 5; the app is the title's last part ("notes.md - Visual Studio Code").
   try {
-    const rows = db.prepare(`SELECT screen_title, idle_s FROM device_presence WHERE as_of > ? AND screen_title IS NOT NULL`).all(now - 120_000);
+    // Computers only: a phone's row once carried its street address here (Dec 5).
+    const rows = db.prepare(`SELECT screen_title, idle_s FROM device_presence WHERE as_of > ? AND screen_title IS NOT NULL AND COALESCE(platform, '') NOT IN ('android', 'ios')`).all(now - 120_000);
     for (const r of rows) {
       if (Number.isFinite(r.idle_s) && r.idle_s > 300) continue;
       const app = appOfTitle(r.screen_title);
