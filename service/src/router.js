@@ -40,7 +40,7 @@ import { SIZE, SHOW } from './reply-size.js';
 import { REPORT_MAX, reportFrom, startsWithShow, spokenFromReport, sendReport } from './screen-report.js';
 import { noteAnswerer } from './answered-by.js';
 import { scrubLevel } from './scrub-level.js';
-import { smartContext } from './smart-context.js';
+import { smartContext, memoryTurn } from './smart-context.js';
 import { talkSheetStart, talkSheetActs, talkSheetReply, talkSheetMode, talkSheetAfter } from './talk-sheet/index.js';
 import { projectTurn, projectAnswerModel, projectReply, projectListTurn } from './projects.js';
 import { recordTiming, step } from './voice-timing.js';
@@ -2935,7 +2935,7 @@ async function* holdTurn(text, context, withProsody) {
   const chain = [...new Set([smart ? smartModel() : '', worldModel(dev)].filter(Boolean))];
   if (!chain.length) { floorHold.release(dev); return all; }
   let extra = '';
-  if (smart) { try { extra = await smartContext({ device: dev }); } catch {} }
+  if (smart) { try { extra = await smartContext({ device: dev, line: all, owner: memoryTurn(context) }); } catch {} }
   const prompt = smartMorePrompt('HOLD', all, voiceHistoryBlock(context.conversation_history), undefined, extra);
   try { recordTiming({ turn: context.turn_id, device: dev, stage: 'path', path: 'floor_hold' }); } catch {}
   const opts = { callerClass: 'voice', caller: 'router-floor-hold', _skipAnonymize: false, source: context.source, device_id: dev, signal: context.signal || null,
@@ -4781,10 +4781,11 @@ answer an earlier question, and do not narrate what the context blocks mention.`
   const asksSituation = ASKS_SITUATION.test(String(text || ''));
   const situationLine = (asksSituation ? null : warmedSituation(context)) ?? stickySituation(situationFor(context), context, { renew: asksSituation });
   // What the smart model gets besides the talk (smart-context.js, the owner Dec 3): who he is, the talk
-  // sheet, his project notes, where he is, by the scrub level. No memory hits (replay Dec 3).
+  // sheet, his project notes, where he is, by the scrub level. No memory search hits (replay Dec 3);
+  // his own Claude's memory index and closest notes on his own turns (owner-memory.js, Dec 5).
   const smartExtra = async () => {
     try {
-      return smartContext({ device: context.device_id, project: projectContext, place: situationLine || '' });
+      return await smartContext({ device: context.device_id, project: projectContext, place: situationLine || '', line: text, owner: memoryTurn(context) });
     } catch { return ''; }
   };
   // Given it on every turn (hub bench, 2026-11-03), Syrinx used it well when asked ("You're in

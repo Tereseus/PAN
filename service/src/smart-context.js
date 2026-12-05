@@ -7,6 +7,9 @@
 //   sheet    the talk sheet (talk-sheet/: facts he gave, his corrections, the topic, his open question)
 //   project  the notes of the project his line is about (projects.js projectTurn, focused)
 //   place    the situation line the hub already builds (where his phone is, time of day)
+//   memory   his own Claude's memory (owner-memory.js, Dec 5): the index and the notes closest to
+//            his line, only on his own turns at level 'off'. The index tells his computers and his
+//            projects; without it the smart model guessed his game was "on the ProDesk".
 // By the scrub level (scrub-level.js): 'off' (his own Claude) sends them as they are; 'full' and
 // 'names' send only the sheet's outside blocks and the situation, through the scrub, never his
 // projects or who he is.
@@ -17,8 +20,9 @@
 import { get } from './db.js';
 import { scrubLevel } from './scrub-level.js';
 import { sheetFor, render } from './talk-sheet/sheet.js';
+import { ownerMemoryFor } from './owner-memory.js';
 
-export const CONTEXT_LIMITS = { who: 300, sheet: 1200, project: 3500, place: 300 };
+export const CONTEXT_LIMITS = { who: 300, memory: 16_500, sheet: 1200, project: 3500, place: 300 };
 
 const setting = (key) => {
   try { return String(get('SELECT value FROM settings WHERE key = :k', { ':k': key })?.value || '').replace(/^"|"$/g, '').trim(); } catch { return ''; }
@@ -38,21 +42,37 @@ export function sheetText(device, { open = false } = {}) {
 
 /**
  * Pure: the blocks as one text, in the fixed order, by the scrub level. Each part is already text.
- * { who, sheet, project, place, level }
+ * { who, memory, sheet, project, place, level }
  */
-export function assembleContext({ who = '', sheet = '', project = '', place = '', level = 'full' } = {}) {
+export function assembleContext({ who = '', memory = '', sheet = '', project = '', place = '', level = 'full' } = {}) {
   const open = level === 'off';
   const out = [];
   if (open && who) out.push(`About him: ${clip(who, CONTEXT_LIMITS.who)}`);
+  if (open && memory) out.push(clipKeepLines(memory, CONTEXT_LIMITS.memory));
   if (sheet) out.push(`This talk so far, kept by ΠAN:\n${clip(sheet, CONTEXT_LIMITS.sheet)}`);
   if (open && project) out.push(`His project notes (answer from these when he asks about the project):\n${clip(project, CONTEXT_LIMITS.project)}`);
   if (place) out.push(clip(place, CONTEXT_LIMITS.place));
   return out.join('\n\n');
 }
 
-/** The whole extra context for one turn, by the hub's scrub level. */
-export function smartContext({ device = '', project = '', place = '' } = {}) {
+// The memory keeps its lines (an index reads as a list); only cut at the end.
+const clipKeepLines = (s, n) => { const t = String(s || '').trim(); return t.length > n ? t.slice(0, n - 1).trimEnd() + '…' : t; };
+
+/**
+ * Pure: whether a turn may carry his memory: on his own devices (no person's) and not a voice the
+ * hub took for someone else. An unsure voice counts as his, like the rest of his own turns at level
+ * 'off' (who he is, his project notes): his phone sends no voice verdict on most typed and short lines.
+ */
+export const memoryTurn = (context = {}) => !context.person && context.voice_his !== false && context.wearer !== false;
+
+/**
+ * The whole extra context for one turn, by the hub's scrub level. line: what he said, for the memory
+ * notes closest to it; owner: the turn is his own (memoryTurn above). His memory goes only
+ * when both the level is 'off' and the turn is his.
+ */
+export async function smartContext({ device = '', project = '', place = '', line = '', owner = false } = {}) {
   const level = scrubLevel();
   const open = level === 'off';
-  return assembleContext({ who: open ? whoHeIs() : '', sheet: sheetText(device, { open }), project: open ? project : '', place, level });
+  const memory = open && owner ? await ownerMemoryFor(line) : '';
+  return assembleContext({ who: open ? whoHeIs() : '', memory, sheet: sheetText(device, { open }), project: open ? project : '', place, level });
 }
