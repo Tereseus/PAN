@@ -36,7 +36,8 @@ import { cleanName as cleanPanName, mapName as mapPanName, callsOwnName, nameLin
 // The smart model: the person's own terminal (task 1091), picked in Settings (smart-model-pick.js).
 import { smartModel, smartModelMissing, noSmartModelLine } from './smart-model-pick.js';
 import { smartMoreOn, smartMoreAll, lineKind, smartMorePrompt, SMART_FIRST_MS } from './smart-more.js';
-import { SIZE } from './reply-size.js';
+import { SIZE, SHOW } from './reply-size.js';
+import { REPORT_MAX, reportFrom, startsWithShow, spokenFromReport, sendReport } from './screen-report.js';
 import { noteAnswerer } from './answered-by.js';
 import { scrubLevel } from './scrub-level.js';
 import { smartContext } from './smart-context.js';
@@ -676,16 +677,22 @@ export async function* withTeachCheck(stream, line) {
   yield /\?\s*$/.test(String(line || '')) ? ' Got it?' : " Tell me when that's done.";
 }
 
-async function* plainAsReply(stream, maxSentences = 0) {
+export async function* plainAsReply(stream, maxSentences = 0, onReport = null) {
   const esc = (s) => JSON.stringify(String(s).replace(/[\u0000-\u0009\u000b-\u001f]/g, ' ')).slice(1, -1);
   let head = '', mode = '', said = '';
+  // What came after the spoken reply ended (at a bracket, or past its last sentence): with onReport,
+  // a [SHOW] block in it is the turn's screen report (screen-report.js, board 1230).
+  let after = '';
   // maxSentences: the reply stops at the end of that sentence. phi4-mini gave five where the prompt
   // asked for one to three (Nov 16), and on a hub with no graphics card every extra one is a second.
   const clip = (piece) => {
     const from = said.length; said += piece;
     if (!maxSentences) return null;
+    // Sentences after a bracket are not counted: the spoken reply ends there anyway (tidy).
+    const b = said.indexOf('[');
+    const upTo = b >= 0 ? said.slice(0, b) : said;
     const re = /[.!?]+["')\]]?\s/g; let m, n = 0;
-    while ((m = re.exec(said))) if (++n >= maxSentences) return said.slice(from, m.index + m[0].length).trimEnd();
+    while ((m = re.exec(upTo))) if (++n >= maxSentences) { after += said.slice(m.index + m[0].length); return said.slice(from, m.index + m[0].length).trimEnd(); }
     return null;
   };
   // A spoken reply has no square brackets: a tuned hub model sometimes adds the quiet tag AFTER an
@@ -697,23 +704,60 @@ async function* plainAsReply(stream, maxSentences = 0) {
     if (cut) return '';
     let p = held + piece; held = '';
     const b = p.indexOf('[');
-    if (b >= 0) { cut = true; p = p.slice(0, b).trimEnd(); }
+    if (b >= 0) { cut = true; after = p.slice(b) + after; p = p.slice(0, b).trimEnd(); }
     else { const q = p.match(/"\s*$/); if (q) { held = p.slice(q.index); p = p.slice(0, q.index); } }
     quotes += (p.match(/"/g) || []).length;
     return p;
   };
-  for await (const chunk of stream) {
+  // Read by hand, not for-await: when the spoken reply ends early, the rest of the model's output is
+  // handed to the background reader below instead of stopping the model (only with onReport).
+  const it = stream[Symbol.asyncIterator]();
+  let handed = false;
+  const handOff = () => {
+    handed = true;
+    (async () => {
+      let rest = after;
+      try {
+        while (rest.length < REPORT_MAX * 2) { const r = await it.next(); if (r.done) break; if (typeof r.value === 'string') rest += r.value; }
+      } catch {}
+      if (rest.length >= REPORT_MAX * 2) { try { await it.return?.(); } catch {} }
+      const md = reportFrom(rest);
+      if (md) { try { onReport(md); } catch {} }
+    })();
+  };
+  // The spoken reply is over: with onReport the rest is read for a report, else the model is stopped.
+  const ended = () => { if (onReport) handOff(); };
+  try {
+  while (true) {
+    const { value: chunk, done } = await it.next();
+    if (done) break;
     if (mode === 'json') { yield chunk; continue; }
     if (mode === 'plain') {
       const c = clip(chunk);
       yield esc(tidy(c !== null ? c : chunk));
-      if (c !== null || cut) break;
+      if (c !== null || cut) { ended(); break; }
       continue;
     }
     head += chunk;
     let t = head.replace(/^[\s"]+/, '');
     if (!t) continue;
     if (t[0] === '{' || t[0] === '`') { mode = 'json'; yield head; continue; }
+    // Everything went on the screen, nothing said first (the prompt asks for the spoken reply
+    // first): the report's first plain line is said, once the whole report is in.
+    if (t[0] === '[' && onReport) {
+      const show = startsWithShow(t);
+      if (show === null) continue;
+      if (show) {
+        let rest = head;
+        while (rest.length < REPORT_MAX * 2) { const r = await it.next(); if (r.done) break; if (typeof r.value === 'string') rest += r.value; }
+        const md = reportFrom(rest);
+        if (md) { try { onReport(md); } catch {} }
+        const line = spokenFromReport(md);
+        if (line) { yield '{"to":"pan","response":"' + esc(line) + '","intent":"query","addressed":0.9}'; return; }
+        yield JSON.stringify({ intent: 'ambient', addressed: 0.1, response: '[AMBIENT]' });
+        return;
+      }
+    }
     if (t[0] === '[') {
       // [WAIT]: he asked ΠAN not to answer yet (floor-hold.js, board 1226). Read the whole tag first.
       const w = floorHold.isWait(t);
@@ -734,12 +778,17 @@ async function* plainAsReply(stream, maxSentences = 0) {
     mode = 'plain';
     const c = clip(t);
     yield '{"to":"pan","response":"' + esc(tidy(c !== null ? c : t));
-    if (c !== null || cut) break;
+    if (c !== null || cut) { ended(); break; }
   }
   if (!mode && /^[\s"]*\[/.test(head)) { yield JSON.stringify({ intent: 'ambient', addressed: 0.1, response: '[AMBIENT]' }); return; }   // a tag cut short
-  if (!mode && head.trim()) { mode = 'plain'; yield '{"to":"pan","response":"' + esc(tidy(head.trim())); }
+  if (!mode && head.trim()) { mode = 'plain'; yield '{"to":"pan","response":"' + esc(tidy(head.trim())); if (cut && !handed) ended(); }
   if (mode === 'plain' && held && !cut && quotes % 2 === 1) yield esc(held.trimEnd());   // it closes a quote that was opened
   if (mode === 'plain') yield '","intent":"query","addressed":0.9}';
+  } finally {
+    // As a for-await loop would: a reply that stopped early stops the model too, unless its rest
+    // went to the report reader.
+    if (!handed) { try { await it.return?.(); } catch {} }
+  }
 }
 
 function nowLine(zone) {
@@ -3809,6 +3858,11 @@ async function* routeStreamTurn(text, context = {}) {
   }
   // Someone other than the owner: their own short path, and none of what follows.
   if (context.person) { yield* personTurn(text, context, withProsody); return; }
+  // The screen report (screen-report.js, board 1230): only for a device that says it can show one.
+  // The smart model's prompts get the SHOW rule, and a [SHOW] block after its spoken reply goes to
+  // that device's screen. Any other device gets the prompts it had.
+  const toScreen = context.can_report ? (md) => sendReport(context, md, { record: recordTiming }) : null;
+  const withShow = (prompt) => (toScreen ? `${prompt}\n\n${SHOW}` : prompt);
   {
     let handled = false;
     for await (const ev of _messageMode(text, context)) {
@@ -4982,6 +5036,8 @@ answer an earlier question, and do not narrate what the context blocks mention.`
         smartWorld ? 'Answer in the language of his question.' : '',
         notes.length ? 'Notes, looked up just now:\n' + wrapOutside(notes.map((n) => '- ' + n).join('\n'), 'web page') : '',
         followsWorld ? `Earlier question: "${followUp.asked}"\nThe question now: "${text}"` : `The question: "${text}"`,
+        // The screen report (board 1230): the smart model only.
+        smartWorld && toScreen ? SHOW : '',
       ].filter(Boolean).join('\n\n');
       let any = false;
       // The path is noted first: a consumer that stops after the last sentence ends this generator early.
@@ -4989,7 +5045,7 @@ answer an earlier question, and do not narrate what the context blocks mention.`
       try {
         // maxTokens leaves room for the model's own short thinking (excluded from the reply): at 220
         // DeepSeek V4.1 Flash came back empty on "when is the next full moon" (Nov 28).
-        for await (const c of plainAsReply(askAIStreamWithFallback(cloudPrompt, { ...streamOpts, caller: 'router-world-cloud', _skipAnonymize: false, chain: [cloud], firstTokenMs: smartWorld ? SMART_FIRST_MS : 2500, maxTokens: 1000, temperature: HUB_TEMPERATURE }), HUB_SENTENCES)) {
+        for await (const c of plainAsReply(askAIStreamWithFallback(cloudPrompt, { ...streamOpts, caller: 'router-world-cloud', _skipAnonymize: false, chain: [cloud], firstTokenMs: smartWorld ? SMART_FIRST_MS : 2500, maxTokens: smartWorld && toScreen ? 1600 : 1000, temperature: HUB_TEMPERATURE }), HUB_SENTENCES, smartWorld ? toScreen : null)) {
           if (!any) noteAnswerer(context.turn_id, smartWorld ? 'smart' : 'cloud', cloud, scrubLevel() !== 'off');
           any = true; yield c;
         }
@@ -5062,9 +5118,9 @@ answer an earlier question, and do not narrate what the context blocks mention.`
       console.log(`[routeStream] ${kind} line${smartMoreAll(context.device_id) ? (scrubLevel() === 'off' ? ', every line goes up as is' : ', every line goes up scrubbed') : ', nothing private'} - ${smartModel()} answers (smart model more)`);
       try { recordTiming({ turn: context.turn_id, device: context.device_id, stage: 'path', path: 'smart_more' }); } catch {}
       noteAnswerer(context.turn_id, 'smart', smartModel(), scrubLevel() !== 'off');
-      yield* plainAsReply(askAIStreamWithFallback(smartMorePrompt(kind, text, historyBlock, undefined, await smartExtra()), { ...streamOpts, caller: 'router-smart-more', _skipAnonymize: false,
-        maxTokens: 400, timeout: 60_000, chain: [smartModel(), hubBig || worldModel(context.device_id), ...cloudFirst()].filter(Boolean).slice(0, 3),
-        firstTokenMs: SMART_FIRST_MS, temperature: HUB_TEMPERATURE }), HUB_SENTENCES);
+      yield* plainAsReply(askAIStreamWithFallback(withShow(smartMorePrompt(kind, text, historyBlock, undefined, await smartExtra())), { ...streamOpts, caller: 'router-smart-more', _skipAnonymize: false,
+        maxTokens: toScreen ? 1200 : 400, timeout: 60_000, chain: [smartModel(), hubBig || worldModel(context.device_id), ...cloudFirst()].filter(Boolean).slice(0, 3),
+        firstTokenMs: SMART_FIRST_MS, temperature: HUB_TEMPERATURE }), HUB_SENTENCES, toScreen);
       return;
     }
     yield* bigAskHome(prompt, kind, extra);
@@ -5248,8 +5304,9 @@ answer an earlier question, and do not narrate what the context blocks mention.`
         `He laid out a problem out loud, over several pauses, then asked. His words, in order: "${safeText}"`,
         'Work it out carefully. Then answer the way you would say it out loud to him: the answer first, in one to three short sentences, with the numbers he needs. No markdown, no lists, no working shown.',
       ].join('\n\n');
-      yield* plainAsReply(askAIStreamWithFallback(problemPrompt, { ...streamOpts, _skipAnonymize: false, maxTokens: 400, timeout: 60_000,
-        chain: [smartModel(), ...cloudFirst()].slice(0, 3), firstTokenMs: 60_000 }), 4);
+      // On a device with a screen the working may go there (board 1230); the spoken answer stays short.
+      yield* plainAsReply(askAIStreamWithFallback(withShow(problemPrompt), { ...streamOpts, _skipAnonymize: false, maxTokens: toScreen ? 1200 : 400, timeout: 60_000,
+        chain: [smartModel(), ...cloudFirst()].slice(0, 3), firstTokenMs: 60_000 }), 4, toScreen);
       return;
     }
     // Where his projects stand (projects.js, task 1097): "who's waiting on me" is said from the notes
@@ -5396,8 +5453,8 @@ answer an earlier question, and do not narrate what the context blocks mention.`
         if (context.signal) { if (context.signal.aborted) ctl.abort(); else context.signal.addEventListener('abort', () => ctl.abort(), { once: true }); }
         // The same prompt and models as the hand-off below (bigAsk, THINK); the voice model is not held up.
         early = readAhead((async function* () {
-          yield* askAIStreamWithFallback(smartMorePrompt('THINK', text, historyBlock, undefined, await smartExtra()), { ...streamOpts, signal: ctl.signal, caller: 'router-smart-more', _skipAnonymize: false,
-            maxTokens: 400, timeout: 60_000, chain: [smartModel(), hubBig || worldModel(context.device_id), ...cloudFirst()].filter(Boolean).slice(0, 3),
+          yield* askAIStreamWithFallback(withShow(smartMorePrompt('THINK', text, historyBlock, undefined, await smartExtra())), { ...streamOpts, signal: ctl.signal, caller: 'router-smart-more', _skipAnonymize: false,
+            maxTokens: toScreen ? 1200 : 400, timeout: 60_000, chain: [smartModel(), hubBig || worldModel(context.device_id), ...cloudFirst()].filter(Boolean).slice(0, 3),
             firstTokenMs: SMART_FIRST_MS, temperature: HUB_TEMPERATURE });
         })(), ctl);
       }
@@ -5469,7 +5526,7 @@ answer an earlier question, and do not narrate what the context blocks mention.`
           if (held) { try { recordTiming({ turn: context.turn_id, device: context.device_id, stage: 'path', path: 'think' }); } catch {} } else notePath('think');
           try { recordTiming({ turn: context.turn_id, device: context.device_id, stage: 'path', path: 'smart_more' }); } catch {}
           noteAnswerer(context.turn_id, 'smart', smartModel(), scrubLevel() !== 'off');
-          yield* plainAsReply(early.take(), HUB_SENTENCES);
+          yield* plainAsReply(early.take(), HUB_SENTENCES, toScreen);
           return;
         }
         if (think) {

@@ -4237,6 +4237,30 @@ below are before / after on the same day.
   **His 30 turns of Dec 3 and 4:** 24.1 words a reply before, 24.0 after, none silent, no hold
   started, first words p50 2.35 s both.
 
+- **The screen report: say it short, show the rest (board 1230, Dec 5, the owner; `service/src/screen-report.js`,
+  `reply-size.js SHOW`, `router.js plainAsReply` and `toScreen`/`withShow`, `routes/api.js` `can_report`;
+  app 0.5.104 `network/ReportWatch.kt`, `ui/home/ReportCard.kt`, `DataRepository.addReport`; tests
+  `__tests__/screen-report.test.js`, `ReportMarkdownTest.kt`).** The voice says the short answer and the
+  phone or car screen shows the whole thing under that turn: a list, a table, steps. The smart model
+  decides: on a device that sends `can_report` (app 0.5.104+), its prompts (smart model more, the early
+  start, the smart world road, a laid-out problem) end with the SHOW rule, and after its spoken reply it
+  may write a line with only `[SHOW]` and the details in markdown. The spoken stream ends at the bracket
+  as before, so the voice never reads it; `plainAsReply` hands the rest of the model's output to a
+  background reader instead of stopping the model, and the report goes to that device as a note of type
+  `report` (kept 10 minutes; a bench device's is only logged and timed, stage `report` in
+  voice-timing). Sentences after a bracket no longer count toward the spoken sentence cap. If the model
+  writes only a report, its first plain line is said. The app asks for notes every second for 20 s
+  after each reply (else every 5 s), stores the report as a talk line with role `report` and shows it as
+  a card (headings, lists, tables, bold), never read out and never a notification. Any other device and
+  older apps get exactly the prompts they had. Not in a call's shared answers or while interpreting.
+  **Dev bench (Dec 5, Sonnet 5.5 kept open):** 8 made-up lines in English, Greek and Japanese: all 6
+  that call for a list, a plan or steps got a report (311 to 1,487 characters) and the spoken part
+  said the details are on the screen; the capital question and small talk got none. Spoken words 21.0
+  before, 20.6 after. His 30 real turns of Dec 3 and 4 with reports on: no report on any of them,
+  27.2 words a reply before, 26.9 after, none silent, first words p50 2.16 s before and 2.49 s after
+  (paired median +0.15 s, spread both ways), p90 5.1 and 6.1 s. Two made-up lines were slow once (8 s,
+  a cold Claude program); run again they took 0.9 to 1.4 s with reports on, 0.8 to 1.8 s off.
+
 - **How to use ΠAN guide, second version (Nov 26; task 1081; `service/public/guide/`,
   `docs/GUIDE-SOURCES.md`).** Rewritten to lead with memory, people and groups, translating and
   privacy; no small tricks, no "assistant", no Coming labels; a picture on every page; about a third

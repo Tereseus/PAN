@@ -2795,6 +2795,11 @@ router.post('/query/stream', async (req, res) => {
         org_id: req.org_id,
         // App 0.4.42+ with the camera on: a camera:true done event makes it take the photo.
         canCamera: !!can_camera,
+        // App 0.5.104+ on a device with a screen: the smart model may put a list, a table or steps
+        // on it (screen-report.js, board 1230); the report comes as a note of type 'report'.
+        can_report: req.body.can_report === true && !interp,
+        report_device: deviceName,
+        report_user: person ? Number(person.id) : 1,
         // App 0.4.55+: he stopped mid-sentence and the phone's wait for the rest ran out.
         unfinished: !!req.body.unfinished,
         // App 0.4.105+: the assistant button (car steering wheel) was pressed, this line is for PAN.

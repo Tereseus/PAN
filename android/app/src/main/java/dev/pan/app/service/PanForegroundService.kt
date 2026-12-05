@@ -1428,7 +1428,9 @@ class PanForegroundService : Service() {
             while (isActive) {
                 // A timer or alarm that starts or stops ringing here is told to the hub at once.
                 val ringSeen = dev.pan.app.audio.Ringing.changes
-                val waitUntil = android.os.SystemClock.elapsedRealtime() + (if (fast) 1000L else SLACK_POLL_INTERVAL_MS)
+                // Right after a reply, every second for a while: its screen report may be on the way (board 1230).
+                val pollNow = android.os.SystemClock.elapsedRealtime()
+                val waitUntil = pollNow + (if (fast) 1000L else dev.pan.app.network.ReportWatch.pollMs(pollNow, SLACK_POLL_INTERVAL_MS))
                 while (android.os.SystemClock.elapsedRealtime() < waitUntil && dev.pan.app.audio.Ringing.changes == ringSeen) delay(250)
                 try {
                     val ringingNow = dev.pan.app.audio.Ringing.now
@@ -1487,6 +1489,13 @@ class PanForegroundService : Service() {
                         // other type renders as a plain alert (no reply box).
                         if (note.type == "slack" || note.channelId != null) {
                             showSlackNotification(note)
+                        } else if (note.type == "report") {
+                            // A turn's full details for the screen (hub screen-report.js, board 1230):
+                            // a card under ΠAN's line, never read out and never a notification.
+                            val md = note.body?.trim().orEmpty()
+                            val turn = note.data?.get("turn") as? String
+                            dev.pan.app.network.ReportWatch.seen()
+                            if (md.isNotEmpty()) serviceScope.launch { runCatching { dataRepository.addReport(md, turn) } }
                         } else if (note.type == "car_say") {
                             // A line of the car screen's, said here through the car's speakers (car-seat.js).
                             val say = note.body?.trim().orEmpty()

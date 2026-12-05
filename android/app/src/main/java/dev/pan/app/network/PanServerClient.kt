@@ -557,6 +557,8 @@ class PanServerClient @Inject constructor(
                 if (conversationHistory.isNotEmpty()) put("context", conversationHistory)
                 if (sensorJson != null) put("sensors", sensorJson)
                 if (canCamera) put("can_camera", true)
+                // 0.5.104+: this screen can show a turn's full details (hub screen-report.js, board 1230).
+                put("can_report", true)
                 // The turn's audio: the hub transcribes it again with a bigger model and
                 // answers what that heard (hub-asr.js). 16kHz PCM16 little-endian.
                 // Sent as G.711 mu-law, half the bytes (Nov 14: on his 4G hotspot the upload was most
@@ -664,6 +666,8 @@ class PanServerClient @Inject constructor(
                             "done" -> {
                                 val result = json.optJSONObject("result")
                                 if (result != null) finalResult = doneResponse(result)
+                                // A report for the screen may follow a few seconds after (board 1230).
+                                ReportWatch.expect(android.os.SystemClock.elapsedRealtime())
                                 break
                             }
                         }

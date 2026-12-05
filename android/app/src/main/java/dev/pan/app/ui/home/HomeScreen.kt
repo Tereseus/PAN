@@ -331,6 +331,11 @@ private fun NeedsYouCard(title: String, body: String, yes: String?, no: String, 
 @Composable
 private fun TalkLine(line: ConversationEntity, developer: Boolean, topic: String? = null) {
     val context = LocalContext.current
+    // The full details of ΠAN's reply above, for the screen (board 1230): a card, not a bubble.
+    if (line.role == "report") {
+        Column(modifier = Modifier.fillMaxWidth(), horizontalAlignment = Alignment.Start) { ReportCard(line.text) }
+        return
+    }
     // Why PAN stayed out of the line above: small, slanted, on his side, no bubble.
     if (line.role == "note") {
         Text(line.text, modifier = Modifier.fillMaxWidth().padding(end = 6.dp, bottom = 2.dp),

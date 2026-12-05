@@ -96,6 +96,16 @@ class DataRepository @Inject constructor(
         conversationDao.dropUserLine(text)
     }
 
+    /**
+     * A turn's full details for the screen (hub screen-report.js, board 1230): shown as a card under
+     * ΠAN's spoken line. Kept like the talk, not in a "don't remember" stretch.
+     */
+    suspend fun addReport(md: String, turn: String?): Long {
+        if (md.isBlank() || TestAudio.active || dev.pan.app.audio.ListenMode.forgetting()) return -1
+        val detail = turn?.takeIf { it.isNotBlank() }?.let { org.json.JSONObject().put("turn", it).toString() }
+        return conversationDao.insert(ConversationEntity(role = "report", text = md, detail = detail))
+    }
+
     /** A small line on Home that nobody said: why PAN stayed out of the line above it. */
     suspend fun addNote(text: String) { conversationDao.insert(ConversationEntity(role = "note", text = text)) }
 

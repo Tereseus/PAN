@@ -26,5 +26,13 @@ export const SIZE = [
 // hold off. On Dec 4 he asked ΠAN to wait until he was done and it answered six pauses in a row.
 export const WAIT = 'If he asks you not to answer yet, to keep listening, or says he will tell you when he is done, reply with only [WAIT] and nothing else.';
 
+// The screen report (screen-report.js, board 1230): only on a device that can show one. The model
+// decides when a list, a table or steps help; the spoken part stays as sized above.
+export const SHOW = [
+  'His screen can show more than you say. Only when a list, a table, steps or numbers to look at would really help him, add after your spoken reply a line with only [SHOW], then the full details in markdown for his screen (lists, a table, short headings).',
+  'The spoken reply comes first, stays as short as above and makes sense on its own, since he may be driving; you may say in a few words that the details are on his screen.',
+  'For a plain answer or everyday talk, add nothing.',
+].join(' ');
+
 /** The tail of every spoken-reply prompt: how to say it and how long. */
 export const SAY_SIZED = `${SAY}\n\n${SIZE}\n\n${WAIT}`;
