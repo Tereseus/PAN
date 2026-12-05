@@ -3734,6 +3734,15 @@ class PanForegroundService : Service() {
         if (dev.pan.app.BuildConfig.DEBUG && intent?.action == "TEST_NET_CHANGE") {
             linkManager.testNetworkChange(intent.getBooleanExtra("dead", false))
         }
+        // TEST_LINK_MODE --es mode https|wireguard: the Settings > This phone switch from the cable,
+        // so the HTTPS link (board 1247) can be tried without touching the screen. Same setMode.
+        if (dev.pan.app.BuildConfig.DEBUG && intent?.action == "TEST_LINK_MODE") {
+            val want = intent.getStringExtra("mode") ?: dev.pan.app.vpn.LinkManager.MODE_HTTPS
+            serviceScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                val err = runCatching { linkManager.setMode(want) }.getOrElse { it.message ?: "failed" }
+                panLog("TEST_LINK_MODE $want: ${err ?: "now ${linkManager.mode}"}")
+            }
+        }
         // TEST_STOP_RINGING: what the hub's stop_ringing does, 3 s later so no start from adb is still
         // in effect: proves the app can stop a ringing timer from the background (audio/Ringing.kt).
         if (dev.pan.app.BuildConfig.DEBUG && intent?.action == "TEST_STOP_RINGING") {

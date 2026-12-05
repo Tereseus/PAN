@@ -94,6 +94,10 @@ export const PERSON_ALLOW = Object.freeze([
   'GET /api/v1/threads/jobs',
   'GET /api/v1/threads/jobs/*',
   'POST /api/v1/threads/jobs/*',
+  // Device signing for the data dividend (device-proof.js, board 1245): their own phone's key and
+  // signed lists. routes/device-proof.js keys every call to the calling device, never a body field.
+  'GET /api/v1/device-proof/*',
+  'POST /api/v1/device-proof/*',
 ]);
 
 /** The allow rules for a device of this person's: none for the owner (no limit). */
