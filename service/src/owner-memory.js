@@ -155,6 +155,7 @@ export async function ownerMemoryFor(line) {
     const parts = [];
     if (_state.index) parts.push(`His memory index (what his own Claude remembers about him, his computers and his projects):\n${_state.index}`);
     if (near.length) parts.push(`The memory notes closest to what he just said:\n${near.map(({ f }) => `## ${f.name}: ${f.description}\n${clip(f.body, OWNER_MEMORY_LIMITS.file)}`).join('\n\n')}`);
+    if (linked.length) parts.push(`Notes those notes link to:\n${linked.map(({ f }) => `## ${f.name}: ${f.description}\n${clip(f.body, OWNER_MEMORY_LIMITS.linkedFile)}`).join('\n\n')}`);
     const text = parts.join('\n\n');
     // Sizes and the notes' names only, never his line.
     console.log(`[owner-memory] ${text.length} chars for the smart model, closest notes: ${near.map(({ f, s }) => `${f.name} ${s.toFixed(2)}`).join(', ')}; linked: ${linked.map(({ f }) => f.name).join(', ') || 'none'}`);
