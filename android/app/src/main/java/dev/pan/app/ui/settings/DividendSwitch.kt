@@ -65,4 +65,26 @@ internal fun DividendSwitch(viewModel: SettingsViewModel, snackbar: SnackbarHost
             }
         }
     )
+    SignedLine(viewModel)
+}
+
+/**
+ * What this phone has signed for the dividend (board 1245, security/DeviceProof.kt): whether the hub
+ * found it a real, unmodified phone, and how many of its lines are signed. Only signed lines count.
+ */
+@Composable
+private fun SignedLine(viewModel: SettingsViewModel) {
+    var line by remember { mutableStateOf("") }
+    LaunchedEffect(Unit) {
+        val r = viewModel.hub("GET", "/api/v1/device-proof/stats") ?: return@LaunchedEffect
+        if (r.first != 200) return@LaunchedEffect
+        val k = r.second.optJSONObject("key")
+        val n = r.second.optInt("signed_items")
+        line = when {
+            k == null || !k.optBoolean("have") -> "This phone has not made its signing key yet. It does by itself within a few minutes."
+            !k.optBoolean("attest_ok") -> "This phone could not prove it is an unmodified phone (${k.optString("reason")}), so its lines count zero for the dividend. Everything else works."
+            else -> "This phone signs what it sends, with a key in its ${if (k.optString("level") == "strongbox") "StrongBox security chip" else "secure hardware"}. $n of its lines are signed. Only signed lines can answer a buyer."
+        }
+    }
+    if (line.isNotBlank()) Text(line, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }

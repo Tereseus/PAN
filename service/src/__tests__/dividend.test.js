@@ -28,10 +28,31 @@ const J = (v) => JSON.stringify(v);
 const set = (k, v) => run("INSERT OR REPLACE INTO settings (key, value) VALUES (:k, :v)", { ':k': k, ':v': v });
 
 // Made-up memory: his spoken turns, one bench turn, one off topic, one sensitive.
-const say = (text, extra = {}) => logEvent('s1', 'RouterCommand', { text, result: 'ok', device_id: 'phone-test', ...extra });
+// Each spoken line carries the phone's own turn key, as /query/stream keeps it (device-proof.js).
+let turnNo = 0;
+const say = (text, extra = {}) => logEvent('s1', 'RouterCommand', { text, result: 'ok', device_id: 'phone-test', context: { device_id: extra.device_id || 'phone-test', turn_key: `t${++turnNo}` }, ...extra });
 say('I keep thinking an electric car with a roof that comes off would be fun');
 say('my car is an old petrol hatchback and I want something with four wheel drive');
 say('the car I liked most could switch between an SUV and a small truck');
+// The phone signed the first two car lines (board 1245); the third it never signed. A buyer's
+// question reads only signed lines; his own test questions read all three.
+{
+  const { readFileSync } = await import('fs');
+  const crypto = await import('crypto');
+  const proof = await import('../device-proof.js');
+  const F = JSON.parse(readFileSync(new URL('./fixtures/attestation/chains.json', import.meta.url), 'utf8'));
+  const root = new crypto.X509Certificate(F.root).publicKey.export({ type: 'spki', format: 'der' }).toString('base64');
+  const NOW = Date.parse('2027-01-01T00:00:00Z');
+  proof._setChallengeForTests('phone-test', Buffer.from(F.challenge, 'base64'), NOW);
+  const k = proof.registerKey('phone-test', { chain: F.chains.good, strongbox: true }, { now: NOW, revoked: new Set(), roots: [root] });
+  if (!k.attest_ok) throw new Error('fixture key did not pass: ' + JSON.stringify(k));
+  const body = ['pan-manifest-1', 'device phone-test', `minute ${Math.floor(NOW / 60_000)}`, 'prev -',
+    `item turn ${proof.itemHash('turn', 't1', 'I keep thinking an electric car with a roof that comes off would be fun')}`,
+    `item turn ${proof.itemHash('turn', 't2', 'my car is an old petrol hatchback and I want something with four wheel drive')}`].join('\n');
+  const sig = crypto.sign('sha256', Buffer.from(body, 'utf8'), crypto.createPrivateKey(F.phoneKey)).toString('base64url');
+  const m = proof.takeManifest('phone-test', { body, sig }, { now: NOW });
+  if (!m.verified) throw new Error('fixture manifest did not verify: ' + JSON.stringify(m));
+}
 say('this is a bench line about a car', { device_id: 'phone-bench' });
 say('remind me to water the plants');
 logEvent('s1', 'RouterCommand', { text: 'a sensitive car line', device_id: 'phone-test' }, null, 'org_personal', { sensitivity: 2 });
@@ -66,6 +87,15 @@ await test('a test question from the owner is marked test and knows exactly whic
   ok(q.data_used_is === 'would_read' && q.data_used.length === 3, J(q.data_used));
   ok(!q.data_used.some((l) => /bench|plants|sensitive/.test(l.text)), 'read a bench, off topic or sensitive line');
   ok(q.his_share === 0.495 && q.project_share === 0.005, J(q));
+  ok(q.signed_lines === 2, `signed lines ${q.signed_lines}`);
+});
+
+await test('a buyer question reads only the lines his phone signed (board 1245)', async () => {
+  const r = d.addQuestion({ ...Q, expires_at: Date.now() + 86400000 }, { source: 'buyer', buyer_id: 'b1', name: 'Example Motors' });
+  ok(r.ok && r.test === false && r.lines === 2, J(r));
+  const q = d.dividendQuestion(r.id);
+  ok(!q.data_used.some((l) => /SUV/.test(l.text)), 'read the line the phone never signed');
+  ok(q.signed_lines === 2, `signed lines ${q.signed_lines}`);
 });
 
 await test('bad questions are refused', async () => {

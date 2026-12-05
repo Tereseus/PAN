@@ -527,6 +527,8 @@ class PanServerClient @Inject constructor(
             fun body(streamed: Boolean) = JSONObject().apply {
                 put("text", text)
                 put("turn_key", turnKey)
+                // What this phone sent, for the minute it signs (security/DeviceProof.kt, board 1245).
+                if (!bench) dev.pan.app.security.DeviceProof.noteTurn(turnKey, text)
                 // The device's ear wrote no words for this sound: the hub listens (stt/SttEngine.kt UNHEARD).
                 if (text == dev.pan.app.stt.UNHEARD) put("words_unheard", true)
                 // Conversation benchmark turn: the hub answers it the same way and

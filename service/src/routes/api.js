@@ -52,6 +52,7 @@ import { quietGate } from '../quiet-gate.js';
 import { receiptGate } from '../action-receipt.js';
 import { momentLine, momentOn } from '../one-moment.js';
 import { noteSound, noteTurnStart, noteTurnEnd, lateLines } from '../later-answer.js';
+import deviceProofRouter from './device-proof.js';
 
 const execFilePromise = promisify(execFile);
 warmHubAsr();
@@ -1167,6 +1168,8 @@ router.get('/people', (req, res) => {
       read_by: person && ownerMayRead(me) ? (owner?.first || 'the owner') : null },
     can_send: canSend, people, unread: people.reduce((n, p) => n + p.unread, 0) });
 });
+// Device signing for the data dividend (device-proof.js, board 1245).
+router.use('/device-proof', deviceProofRouter);
 router.get('/people/messages', (req, res) => {
   const person = req.user?.person ? req.user : null;
   if (person && !may(person, 'messages')) return res.status(403).json({ ok: false, error: refusal('messages') });
@@ -2835,6 +2838,9 @@ router.post('/query/stream', async (req, res) => {
         // The phone's own words when the hub heard the line again: the hub's hearing can turn "Pan"
         // into "Pen" (hearing bench, Nov 30), so a call by name counts if either heard it.
         phone_text: phoneText !== text ? String(phoneText || '') : '',
+        // The phone's own name for the turn: with the phone's words it is the item the phone signs
+        // (device-proof.js, board 1245), so the stored event can be checked against it later.
+        turn_key: turnKey || undefined,
         sensors: parsedSensors,
         signal: controller.signal,
         org_id: req.org_id,

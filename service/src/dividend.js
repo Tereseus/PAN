@@ -24,6 +24,7 @@
 
 import crypto from 'crypto';
 import { all, get, run, insert } from './db.js';
+import { eventSigned } from './device-proof.js';
 import { anonymize as anonymizeText } from './anonymize.js';
 import { anonymize as nameScrub } from './anonymizer.js';
 
@@ -182,7 +183,7 @@ function hisLine(e) {
  * The ids of his own spoken lines (RouterCommand, owner's memory, not sensitive) that hold one of
  * the topic words, in the last `days` days, newest first, at most MAX_LINES. Read through events_fts.
  */
-export function linesFor(reads, days) {
+export function linesFor(reads, days, { signedOnly = false, signed = eventSigned } = {}) {
   const words = cleanReads(reads);
   if (!words) return [];
   const match = words.map((w) => `"${w.replace(/"/g, '')}"`).join(' OR ');
@@ -196,7 +197,15 @@ export function linesFor(reads, days) {
                 ORDER BY e.id DESC LIMIT 120`, { ':m': match, ':since': `-${Math.round(days)} days` });
   } catch { return []; }
   const ids = [];
-  for (const r of rows) { if (hisLine(r)) ids.push(Number(r.id)); if (ids.length >= MAX_LINES) break; }
+  // A real buyer's question reads only lines his phone signed (device-proof.js, board 1245): a made
+  // up or edited line, or one from a device that cannot sign, counts zero. His own test questions
+  // read every line and say how many were signed.
+  for (const r of rows) {
+    if (!hisLine(r)) continue;
+    if (signedOnly) { let ok = false; try { ok = signed(r); } catch {} if (!ok) continue; }
+    ids.push(Number(r.id));
+    if (ids.length >= MAX_LINES) break;
+  }
   return ids;
 }
 
@@ -248,13 +257,14 @@ export function addQuestion(body = {}, from = {}, now = Date.now()) {
   const open = get(`SELECT COUNT(*) AS n FROM dividend_questions WHERE step IN (${OPEN_STEPS.map((s) => `'${s}'`).join(',')})`)?.n || 0;
   if (open >= MAX_OPEN) return { ok: false, code: 429, error: 'too many open questions' };
 
-  const ids = linesFor(reads, days);
+  const ids = linesFor(reads, days, { signedOnly: !test });
+  const signedLines = test ? ids.filter((i) => { try { return eventSigned(get('SELECT data FROM events WHERE id = :id', { ':id': i })); } catch { return false; } }).length : ids.length;
   const runSummary = `It reads only what you said about ${reads.join(', ')} in the last ${days} days: ` +
     `${ids.length} ${ids.length === 1 ? 'line' : 'lines'}. Nothing else in your memory. It runs on your hub, with your hub's own model.`;
   const id = insert(`INSERT INTO dividend_questions (asked_at, buyer, question, run_summary, run_json, step, source, buyer_id, buyer_ref,
                        pay_micros, currency, expires_at, test)
                      VALUES (:at, :buyer, :q, :rs, :rj, 'waiting_run', :src, :bid, :ref, :pay, :cur, :exp, :test)`, {
-    ':at': now, ':buyer': buyer, ':q': question, ':rs': runSummary, ':rj': JSON.stringify({ reads, days, ids }),
+    ':at': now, ':buyer': buyer, ':q': question, ':rs': runSummary, ':rj': JSON.stringify({ reads, days, ids, signed: signedLines }),
     ':src': test ? 'owner_test' : 'buyer', ':bid': test ? null : from.buyer_id, ':ref': ref || null,
     ':pay': toMicros(pay), ':cur': currency, ':exp': expires, ':test': test ? 1 : 0,
   });
@@ -287,6 +297,8 @@ function view(q) {
     id: q.id, asked_at: q.asked_at, buyer: q.buyer, question: q.question, step: q.step, test: !!q.test,
     pay: fromMicros(q.pay_micros), currency: q.currency, expires_at: q.expires_at,
     reads: rj.reads || [], days: rj.days || null,
+    // How many of the lines it reads were signed by his phone (device-proof.js, board 1245).
+    signed_lines: Number.isInteger(rj.signed) ? rj.signed : null,
     run_summary: q.run_summary, run_error: q.run_error || null,
     // What of his data it reads (before the run) or read (after): the exact lines.
     data_used: readLines(ran ? used : rj.ids || []), data_used_is: ran ? 'read' : 'would_read',

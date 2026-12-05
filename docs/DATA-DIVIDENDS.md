@@ -340,9 +340,9 @@ The pendant is not just hardware. It is the cryptographic trust anchor that make
 
 ### Why signature copying fails
 
-The ESP32S3 contains a hardware security module with eFuse-based key storage. The private key is burned into the chip at manufacture and cannot be extracted — not through software, not through physical access to the chip.
+**Corrected Dec 5 2026 (board 1245, docs/SIGNING-PLAN.md):** the ESP32-S3 has no hardware ECDSA. Its signing hardware is the RSA Digital Signature peripheral: the private key sits in flash, encrypted with a key only the chip's hardware can derive from an eFuse, and software never sees it. It signs RSA only (the plan uses RSA-3072). ECDSA on this chip would run in software with the key in RAM while it signs, which is weaker. Turning the RSA signer on burns eFuses, which cannot be undone, so each unit needs the owner's yes. Hardware ECDSA needs a secure element chip (such as Microchip's ATECC608) on a later board. What follows still holds for the signature itself, with RSA in place of ECDSA on the pendant.
 
-Every sensor event is signed using ECDSA-256. The signature is mathematically tied to BOTH the private key AND the exact content of that specific event. Change one byte of the event — timestamp, sensor value, anything — and the signature verification fails completely.
+Every sensor event is signed (ECDSA-256 on the phone; RSA-3072 on the pendant). The signature is mathematically tied to BOTH the private key AND the exact content of that specific event. Change one byte of the event — timestamp, sensor value, anything — and the signature verification fails completely.
 
 Copying a real signature onto a fake event does not work because:
 - The signature encodes the cryptographic hash of the original event content
@@ -433,12 +433,12 @@ Every PAN device — pendant, phone, and PC — has a hardware security chip tha
 
 | Device | Chip | Key storage |
 |--------|------|-------------|
-| PAN Pendant (ESP32S3) | eFuse HSM | Private key burned at manufacture, unextractable |
+| PAN Pendant (ESP32S3) | RSA Digital Signature peripheral (RSA only, no hardware ECDSA) | Key in flash, encrypted by an eFuse derived key; turning it on burns eFuses |
 | Android phone (Pixel) | Titan M2 | Android Keystore, hardware-backed |
 | Windows PC (HP ProDesk) | TPM 2.0 | Windows CNG, hardware-backed |
 | Mac | T2 / Apple Silicon | Secure Enclave |
 
-All four are equivalent in security. None can have their private key extracted through software or physical attack. Breaking a 256-bit ECDSA signature requires more computing power than exists on Earth.
+None can have their private key read out through software. The phones and PCs sign with ECDSA P-256; the pendant signs with RSA-3072, since its chip has no hardware ECDSA. As built (Dec 5 2026): the phone signs once a minute a manifest of what it sent, not each event; the hub checks it and the phone's attestation (service/src/device-proof.js, attestation.js). See docs/SIGNING-PLAN.md.
 
 ### Why Signature Copying Fails
 
@@ -469,7 +469,7 @@ The `trust_origin` column already exists. `signature` is the ECDSA-256 signature
 
 ### Implementation Per Platform
 
-**Pendant (ESP32S3 firmware):**
+**Pendant (ESP32S3 firmware):** (an early sketch; wrong for this chip, which signs RSA in its Digital Signature peripheral, see the correction above)
 ```c
 // Sign event payload using eFuse-stored key via mbedTLS
 mbedtls_pk_context key;
