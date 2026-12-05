@@ -3,6 +3,7 @@ package dev.pan.app.ui.settings
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -26,6 +27,7 @@ internal fun LinkModeSwitch(link: LinkManager, snackbar: SnackbarHostState) {
         Text("Link: HTTPS. This edition has no WireGuard.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant)
+        NewHttpsKey(link, snackbar)
         return
     }
     val scope = rememberCoroutineScope()
@@ -49,4 +51,25 @@ internal fun LinkModeSwitch(link: LinkManager, snackbar: SnackbarHostState) {
             }
         }
     )
+    NewHttpsKey(link, snackbar)
+}
+
+/**
+ * Settings > This phone: a new key for this phone's HTTPS link (board 1247). The new key's pin
+ * goes to the computer over the current link and the old key stops working, so a key that may
+ * have leaked (a backup, a repair shop) is retired with no new pairing code.
+ */
+@Composable
+private fun NewHttpsKey(link: LinkManager, snackbar: SnackbarHostState) {
+    if (!link.httpsPaired()) return
+    val scope = rememberCoroutineScope()
+    var busy by remember { mutableStateOf(false) }
+    TextButton(enabled = !busy, onClick = {
+        busy = true
+        scope.launch {
+            val why = withContext(Dispatchers.IO) { link.rotateHttpsKey() }
+            busy = false
+            snackbar.showSnackbar(why ?: "This phone has a new HTTPS key. The old one no longer works.")
+        }
+    }) { Text(if (busy) "Making a new key..." else "New HTTPS key for this phone") }
 }

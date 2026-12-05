@@ -3743,6 +3743,16 @@ class PanForegroundService : Service() {
                 panLog("TEST_LINK_MODE $want: ${err ?: "now ${linkManager.mode}"}")
             }
         }
+        // TEST_HTTPS --es do key|stale|info: the HTTPS link's upkeep from the cable (board 1247), no screen:
+        // key = the Settings "New HTTPS key" button; stale = forget the hub's addresses (as after a new
+        // home IPv6 prefix) so the link must find it through the address record; info = ask the hub now.
+        if (dev.pan.app.BuildConfig.DEBUG && intent?.action == "TEST_HTTPS") {
+            val what = intent.getStringExtra("do") ?: "info"
+            serviceScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                val r = runCatching { linkManager.testHttps(what) }.getOrElse { it.message ?: "failed" }
+                panLog("TEST_HTTPS $what: $r")
+            }
+        }
         // TEST_STOP_RINGING: what the hub's stop_ringing does, 3 s later so no start from adb is still
         // in effect: proves the app can stop a ringing timer from the background (audio/Ringing.kt).
         if (dev.pan.app.BuildConfig.DEBUG && intent?.action == "TEST_STOP_RINGING") {

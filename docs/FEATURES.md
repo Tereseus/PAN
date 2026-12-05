@@ -1172,13 +1172,46 @@ asks for its notes every few seconds.
   `/.pan-link/tls-key` with 404 and the app says so.
 - **Pre-gate:** only a device the hub paired gets past the hub (403 otherwise, and PAN is never
   reached); a used code pairs nothing; a hub with another certificate gets no connection. Tests:
-  `pan-link/tls_test.go` (6), app `HttpsLinkCoreTest` (the hub test runs with `PAN_LINK_EXE` set
-  to a pan-link build).
-- **Next:** the hub's firewall rule for TCP 41721 and `--tls-port` on the live hub (the owner's
-  hands); QUIC later only with automatic fallback to TCP; the address record carrying the HTTPS
-  port, and the China phone finding a changed home IPv6 prefix on home Wi-Fi without a server of
-  ours; rotating the hub's own certificate (a new pin sent to paired devices over the old one);
-  a phone button to rotate its key (the hub side is done).
+  `pan-link/tls_test.go` (6), `tlsrotate_test.go` (4: rotation, waiting then switching, the
+  record's HTTPS part, publishing it), app `HttpsLinkCoreTest` (the hub test runs with
+  `PAN_LINK_EXE` set to a pan-link build: also tls-info, a rotation through the CLI, a new phone
+  key, a dead address first) and `HubRecordTest` (a record Go made, RFC 8032 and draft XChaCha
+  vectors, Ed25519 against the JDK's, relays).
+**Live Dec 5 2:42 PM (app 0.5.110, published):** the hub's pan-link has the upkeep below (rollback `pan-link.pre-c244.exe`); it came back with all 9 devices and published its record with the HTTPS part. On the test Pixel 6 Pro over HTTPS, from the cable only (debug intent `TEST_HTTPS --es do stale|info|key`): with its saved addresses replaced by a dead one, it read the record from Pkarr's relays in 850 ms and was back on the HTTPS link 3.9 s after losing them. A live hub certificate rotation: the phone learned the next pin, said it held it, the hub switched at its next minute check, and the phone's next connection 6 s later was on the new certificate, with no new code. A new key for the phone took under a second and its next requests went through on it (kept connections are dropped, found on the phone: they still carried the old key and got 403).
+
+- **Keeping it working (Dec 5 2026, app 0.5.110):**
+  - *Address record:* the hub's record (`record.go`) carries a second TXT answer, `_pantls`
+    (`pantls=1`), sealed and signed like the addresses: the HTTPS port and the hub's pin (and the
+    next pin during a rotation). Devices from before it read `_pan` as always and never see it; the
+    part always goes in and addresses are cut to make room. The app reads the record itself
+    (`vpn/HubRecord.kt`: Pkarr relays, Ed25519 check, XChaCha20-Poly1305, the DNS packet), so the
+    China edition needs no Go. A phone that reaches no address looks it up (at once after a
+    network change, then at most every 2 minutes) and tries the record's addresses first.
+  - *Newest addresses first:* every time the phone reaches the hub (any network; at once after a
+    network change, then half hourly) it asks `GET /.pan-link/tls-info` (paired only, over HTTPS
+    or through the tunnel): the hub's current addresses, port, pins, name and record keys. Those
+    addresses are tried first and the earlier ones after (`endpoints_old`, 8 kept), so a new home
+    IPv6 prefix is used as soon as the phone has been home once, or from the record when away. A
+    phone on WireGuard with an HTTPS key keeps the same details current through the tunnel. The
+    dial races the addresses 250 ms apart, so a dead one costs a quarter second, not 3 s
+    (measured 264 to 338 ms with a dead address first).
+  - *Hub certificate rotation* (`tlsrotate.go`): `pan-link tls-rotate --data DIR` (admin
+    `POST /admin/tls/rotate`, `GET /admin/tls`, `--status`) makes the next certificate. The hub
+    keeps showing the current one and announces the next pin in tls-info, the tls-key answer and
+    the record. Phones trust both, say which they hold (`?have=`), and keep the new one when the
+    hub shows it. The hub switches (checked every minute, no restart: the certificate is read per
+    handshake) once every device with an HTTPS key holds the next pin, or after 7 days
+    (`TLSOverlap`); `--now` switches at once. A phone that missed it takes the pin from the record.
+  - *A new key for this phone:* Settings > This phone > "New HTTPS key for this phone" (both
+    editions): a new Keystore key in the other slot, its pin sent over the current link
+    (`POST /.pan-link/tls-key` over HTTPS, or through the tunnel); the old key stops working. If
+    the answer is lost, the phone asks which key the hub knows (`your_pin` in tls-info, or a ping
+    with the new key) before keeping either.
+  - *QUIC: not built.* It needs a QUIC library on both sides (none in Go's standard library or
+    Android's platform), a second firewall rule for UDP 41721 (the owner's hands), and TCP fallback
+    logic; the TCP link already works where WireGuard's UDP is blocked. Next step only if a network
+    is seen that throttles the TCP link.
+- **Next:** QUIC as above, only with automatic fallback to TCP.
 
 ---
 

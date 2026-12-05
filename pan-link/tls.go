@@ -119,11 +119,22 @@ func (h *Hub) EnableTLS(port int) error {
 		port = DefaultTLSPort
 	}
 	h.mu.Lock()
+	defer h.mu.Unlock()
 	made, err := h.state.ensureTLS()
 	if err == nil && made {
 		err = h.save()
 	}
-	h.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	h.TLSPort = port
+	return h.loadTLSLocked()
+}
+
+// loadTLSLocked reads the hub's certificate (and the next one, during a rotation) from the
+// state into the fields the handshake and the answers use. Caller holds h.mu.
+func (h *Hub) loadTLSLocked() error {
+	cert, err := tls.X509KeyPair([]byte(h.state.TLSCert), []byte(h.state.TLSKey))
 	if err != nil {
 		return err
 	}
@@ -131,21 +142,39 @@ func (h *Hub) EnableTLS(port int) error {
 	if err != nil {
 		return err
 	}
-	h.TLSPort, h.tlsPin = port, pin
+	next := ""
+	if h.state.TLSNextCert != "" {
+		if next, err = pinOfPEM(h.state.TLSNextCert); err != nil {
+			return err
+		}
+	}
+	h.tlsCert, h.tlsPin, h.tlsNextPin = &cert, pin, next
 	return nil
 }
 
 // TLSPin is the hub certificate's pin ("" while the HTTPS link is off).
-func (h *Hub) TLSPin() string { return h.tlsPin }
+func (h *Hub) TLSPin() string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.tlsPin
+}
 
 // TLSConfig is the hub's TLS: 1.3 only, and every client must show a certificate (which
-// the handler then looks up by pin; an unknown one may only pair).
+// the handler then looks up by pin; an unknown one may only pair). The certificate is read
+// at each handshake, so a rotation (tlsrotate.go) needs no restart.
 func (h *Hub) TLSConfig() (*tls.Config, error) {
-	cert, err := tls.X509KeyPair([]byte(h.state.TLSCert), []byte(h.state.TLSKey))
-	if err != nil {
-		return nil, err
+	h.mu.Lock()
+	ok := h.tlsCert != nil
+	h.mu.Unlock()
+	if !ok {
+		return nil, errors.New("the https link is off on this hub")
 	}
-	return &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS13, ClientAuth: tls.RequireAnyClientCert}, nil
+	return &tls.Config{MinVersion: tls.VersionTLS13, ClientAuth: tls.RequireAnyClientCert,
+		GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) {
+			h.mu.Lock()
+			defer h.mu.Unlock()
+			return h.tlsCert, nil
+		}}, nil
 }
 
 func (h *Hub) lookupPin(pin string) (Device, bool) {
@@ -281,6 +310,8 @@ func (h *Hub) TLSHandler() http.Handler {
 					h.OnError(fmt.Errorf("pairing %s over https: %w", d.ID, err))
 				}
 			}()
+		case r.URL.Path == "/.pan-link/tls-info" && r.Method == http.MethodGet && paired:
+			h.serveTLSInfo(w, r, dev) // addresses, pins, record keys (tlsrotate.go)
 		case r.URL.Path == "/.pan-link/tls-key" && r.Method == http.MethodPost && paired:
 			// A paired device replaces its own key (rotation); the old one stops working.
 			h.serveTLSKey(w, r, dev)
@@ -300,7 +331,7 @@ func (h *Hub) TLSHandler() http.Handler {
 // serveTLSKey is the tunnel's POST /.pan-link/tls-key: a device paired over WireGuard gives
 // the pin of its HTTPS key, and gets the hub's pin and port back, so it can switch later.
 func (h *Hub) serveTLSKey(w http.ResponseWriter, r *http.Request, dev Device) {
-	if h.tlsPin == "" {
+	if h.TLSPin() == "" {
 		writeJSON(w, 404, map[string]string{"error": "the https link is off on this hub"})
 		return
 	}
@@ -315,16 +346,11 @@ func (h *Hub) serveTLSKey(w http.ResponseWriter, r *http.Request, dev Device) {
 		writeJSON(w, 409, map[string]string{"error": err.Error()})
 		return
 	}
-	h.mu.Lock()
-	name := h.state.Name
-	h.mu.Unlock()
-	// The hub's addresses come along, so a device switching over needs nothing else.
-	var eps []string
-	if h.Endpoints != nil {
-		eps = h.Endpoints()
-	}
-	writeJSON(w, 200, map[string]any{"ok": true, "hub_pin": h.tlsPin, "port": h.TLSPort,
-		"endpoints": eps, "hub_name": name})
+	// The hub's addresses, pins and address record keys come along (tls-info's answer), so
+	// a device switching over needs nothing else.
+	info := h.tlsInfo()
+	info["ok"] = true
+	writeJSON(w, 200, info)
 }
 
 // ServeTLS answers the HTTPS link on ln (a TCP listener on the TLS port).
@@ -342,6 +368,12 @@ func (h *Hub) ServeTLS(ln net.Listener) error {
 // ClientTLSConfig is a device's TLS for its hub: its own certificate, and the hub's pin as
 // the only thing trusted.
 func ClientTLSConfig(certPEM, keyPEM, hubPin string) (*tls.Config, error) {
+	return ClientTLSConfigPins(certPEM, keyPEM, hubPin)
+}
+
+// ClientTLSConfigPins trusts any of the hub pins given: during a hub certificate rotation
+// (tlsrotate.go) a device holds the current one and the next.
+func ClientTLSConfigPins(certPEM, keyPEM string, hubPins ...string) (*tls.Config, error) {
 	cert, err := tls.X509KeyPair([]byte(certPEM), []byte(keyPEM))
 	if err != nil {
 		return nil, err
@@ -359,10 +391,13 @@ func ClientTLSConfig(certPEM, keyPEM, hubPin string) (*tls.Config, error) {
 			if err != nil {
 				return err
 			}
-			if PinOf(c) != hubPin {
-				return errors.New("this is not your hub (its certificate does not match the pairing)")
+			got := PinOf(c)
+			for _, p := range hubPins {
+				if p != "" && p == got {
+					return nil
+				}
 			}
-			return nil
+			return errors.New("this is not your hub (its certificate does not match the pairing)")
 		},
 	}, nil
 }

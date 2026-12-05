@@ -44,6 +44,11 @@ const (
 	maxSignedValue = 1000 // BEP44's limit on a record's value (the DNS packet)
 	recordLabel    = "_pan"
 	recordVersion  = "pan=1"
+	// The HTTPS link's part (board 1247): its port and the hub's certificate pins, sealed the
+	// same way in a TXT record of its own, so devices from before it read the addresses as
+	// they always did and never see it.
+	tlsLabel   = "_pantls"
+	tlsVersion = "pantls=1"
 	relayType      = "application/pkarr.org/relays#payload"
 )
 
@@ -126,7 +131,11 @@ func (h *Hub) PublishAddresses(ctx context.Context) (bool, error) {
 	}
 	h.mu.Lock()
 	priv, secret, err := h.state.recordKeys()
-	key := h.state.RecordSecret + "|" + strings.Join(addrs, ",")
+	tlsPart := ""
+	if h.tlsPin != "" && h.TLSPort > 0 {
+		tlsPart = strings.TrimSuffix(strconv.Itoa(h.TLSPort)+","+h.tlsPin+","+h.tlsNextPin, ",")
+	}
+	key := h.state.RecordSecret + "|" + strings.Join(addrs, ",") + "|" + tlsPart
 	h.mu.Unlock()
 	if err != nil {
 		return false, err
@@ -135,7 +144,7 @@ func (h *Hub) PublishAddresses(ctx context.Context) (bool, error) {
 	if key == h.recLast && now.Sub(h.recAt) < RecordRefresh {
 		return false, nil
 	}
-	pkt, n, err := sealAddresses(secret, addrs)
+	pkt, n, err := sealRecord(secret, addrs, tlsPart)
 	if err != nil {
 		return false, err
 	}
@@ -222,18 +231,35 @@ func (st *ClientState) setRecordInfo(info RecordInfo) (bool, error) {
 	return true, nil
 }
 
+// FoundHub is what the hub's address record says.
+type FoundHub struct {
+	Addrs   []string // best first
+	Seq     uint64
+	TLSPort int      // the HTTPS link's port, 0 when the hub has it off
+	TLSPins []string // the hub certificate's pin, then the next one during a rotation
+}
+
 // FindHub looks the hub's address record up on the relays and returns its addresses, best
 // first, with the record's sequence number. It asks every relay at once and takes the
 // newest record that checks out; one older than the newest this device has used
 // (st.RecordSeq) is refused. Give ctx a time limit: a relay may not answer at all.
 func FindHub(ctx context.Context, st *ClientState, relays []string, hc *http.Client) ([]string, uint64, error) {
+	f, err := FindHubFull(ctx, st, relays, hc)
+	if err != nil {
+		return nil, 0, err
+	}
+	return f.Addrs, f.Seq, nil
+}
+
+// FindHubFull is FindHub with the HTTPS link's part of the record.
+func FindHubFull(ctx context.Context, st *ClientState, relays []string, hc *http.Client) (FoundHub, error) {
 	pub, err := base64.StdEncoding.DecodeString(st.RecordKey)
 	if err != nil || len(pub) != ed25519.PublicKeySize {
-		return nil, 0, errors.New("this pairing has no address record key yet")
+		return FoundHub{}, errors.New("this pairing has no address record key yet")
 	}
 	secret, err := base64.StdEncoding.DecodeString(st.RecordSecret)
 	if err != nil || len(secret) != chacha20poly1305.KeySize {
-		return nil, 0, errors.New("this pairing has no address record secret yet")
+		return FoundHub{}, errors.New("this pairing has no address record secret yet")
 	}
 	if relays == nil {
 		relays = DefaultRelays
@@ -243,9 +269,8 @@ func FindHub(ctx context.Context, st *ClientState, relays []string, hc *http.Cli
 	}
 	z := zbase32(pub)
 	type result struct {
-		addrs []string
-		seq   uint64
-		err   error
+		f   FoundHub
+		err error
 	}
 	ch := make(chan result, len(relays))
 	for _, r := range relays {
@@ -261,7 +286,11 @@ func FindHub(ctx context.Context, st *ClientState, relays []string, hc *http.Cli
 				return
 			}
 			addrs, err := openAddresses(secret, v)
-			ch <- result{addrs: addrs, seq: seq, err: err}
+			f := FoundHub{Addrs: addrs, Seq: seq}
+			if err == nil {
+				f.TLSPort, f.TLSPins = openTLSPart(secret, v)
+			}
+			ch <- result{f: f, err: err}
 		}(r)
 	}
 	var best result
@@ -273,17 +302,17 @@ func FindHub(ctx context.Context, st *ClientState, relays []string, hc *http.Cli
 			if firstErr == nil || errors.Is(firstErr, ErrNoRecord) {
 				firstErr = r.err
 			}
-		case best.addrs == nil || r.seq > best.seq:
+		case best.f.Addrs == nil || r.f.Seq > best.f.Seq:
 			best = r
 		}
 	}
-	if best.addrs == nil {
-		return nil, 0, firstErr
+	if best.f.Addrs == nil {
+		return FoundHub{}, firstErr
 	}
-	if best.seq < st.RecordSeq {
-		return nil, 0, errors.New("the relays only have an older address record")
+	if best.f.Seq < st.RecordSeq {
+		return FoundHub{}, errors.New("the relays only have an older address record")
 	}
-	return best.addrs, best.seq, nil
+	return best.f, nil
 }
 
 // AddHubAddresses adds hub addresses the link didn't have (from the address record) to
@@ -305,19 +334,66 @@ func (l *Link) AddHubAddresses(ctx context.Context, hubKey string, addrs []strin
 // base64 pieces. Addresses that don't fit in BEP44's 1000 bytes are cut from the end (the
 // list is best first). It returns the packet and how many addresses are in it.
 func sealAddresses(secret []byte, addrs []string) ([]byte, int, error) {
+	return sealRecord(secret, addrs, "")
+}
+
+// sealRecord is sealAddresses with the HTTPS link's part ("port,pin[,next pin]") in a second
+// TXT answer at _pantls when tlsPart isn't empty. That part always goes in; addresses are
+// cut to make room.
+func sealRecord(secret []byte, addrs []string, tlsPart string) ([]byte, int, error) {
 	aead, err := chacha20poly1305.NewX(secret)
 	if err != nil {
 		return nil, 0, err
 	}
-	for n := len(addrs); n > 0; n-- {
+	seal := func(plain, version string) string {
 		nonce := randomBytes(aead.NonceSize())
-		sealed := aead.Seal(nonce, nonce, []byte(strings.Join(addrs[:n], ",")), []byte(recordVersion))
-		pkt := txtPacket(recordLabel, recordVersion, base64.RawURLEncoding.EncodeToString(sealed))
+		return base64.RawURLEncoding.EncodeToString(aead.Seal(nonce, nonce, []byte(plain), []byte(version)))
+	}
+	var extra [][3]string
+	if tlsPart != "" {
+		extra = append(extra, [3]string{tlsLabel, tlsVersion, seal(tlsPart, tlsVersion)})
+	}
+	for n := len(addrs); n > 0; n-- {
+		answers := append([][3]string{{recordLabel, recordVersion, seal(strings.Join(addrs[:n], ","), recordVersion)}}, extra...)
+		pkt := txtPacketMulti(answers)
 		if len(pkt) <= maxSignedValue {
 			return pkt, n, nil
 		}
 	}
 	return nil, 0, errors.New("no address fits in a record")
+}
+
+// openTLSPart reads the HTTPS link's part of a record: port and pins. 0 and nil when the
+// record has none (a hub with the link off, or from before it) or it doesn't check out.
+func openTLSPart(secret, pkt []byte) (int, []string) {
+	strs, err := txtStrings(pkt, tlsLabel)
+	if err != nil || len(strs) < 2 || strs[0] != tlsVersion {
+		return 0, nil
+	}
+	sealed, err := base64.RawURLEncoding.DecodeString(strings.Join(strs[1:], ""))
+	aead, err2 := chacha20poly1305.NewX(secret)
+	if err != nil || err2 != nil || len(sealed) < aead.NonceSize()+aead.Overhead() {
+		return 0, nil
+	}
+	plain, err := aead.Open(nil, sealed[:aead.NonceSize()], sealed[aead.NonceSize():], []byte(tlsVersion))
+	if err != nil {
+		return 0, nil
+	}
+	parts := strings.Split(string(plain), ",")
+	port, err := strconv.Atoi(parts[0])
+	if err != nil || port <= 0 || port > 65535 || len(parts) < 2 {
+		return 0, nil
+	}
+	var pins []string
+	for _, p := range parts[1:] {
+		if validPin(p) {
+			pins = append(pins, p)
+		}
+	}
+	if len(pins) == 0 {
+		return 0, nil
+	}
+	return port, pins
 }
 
 // openAddresses reads what sealAddresses wrote.
@@ -442,23 +518,32 @@ func zbase32(b []byte) string {
 // txtPacket is a DNS answer packet with one TXT record at name: first, then data split
 // into 255 byte strings.
 func txtPacket(name, first, data string) []byte {
-	var rdata []byte
-	rdata = append(rdata, byte(len(first)))
-	rdata = append(rdata, first...)
-	for len(data) > 0 {
-		n := min(len(data), 255)
-		rdata = append(rdata, byte(n))
-		rdata = append(rdata, data[:n]...)
-		data = data[n:]
+	return txtPacketMulti([][3]string{{name, first, data}})
+}
+
+// txtPacketMulti is a DNS answer packet with one TXT record per answer (name, first, data).
+func txtPacketMulti(answers [][3]string) []byte {
+	p := []byte{0, 0, 0x84, 0, 0, 0, 0, byte(len(answers)), 0, 0, 0, 0} // id 0, response + authoritative
+	for _, a := range answers {
+		name, first, data := a[0], a[1], a[2]
+		var rdata []byte
+		rdata = append(rdata, byte(len(first)))
+		rdata = append(rdata, first...)
+		for len(data) > 0 {
+			n := min(len(data), 255)
+			rdata = append(rdata, byte(n))
+			rdata = append(rdata, data[:n]...)
+			data = data[n:]
+		}
+		p = append(p, byte(len(name)))
+		p = append(p, name...)
+		p = append(p, 0)
+		p = append(p, 0, 16, 0, 1) // TXT, IN
+		p = binary.BigEndian.AppendUint32(p, 300)
+		p = binary.BigEndian.AppendUint16(p, uint16(len(rdata)))
+		p = append(p, rdata...)
 	}
-	p := []byte{0, 0, 0x84, 0, 0, 0, 0, 1, 0, 0, 0, 0} // id 0, response + authoritative, 1 answer
-	p = append(p, byte(len(name)))
-	p = append(p, name...)
-	p = append(p, 0)
-	p = append(p, 0, 16, 0, 1) // TXT, IN
-	p = binary.BigEndian.AppendUint32(p, 300)
-	p = binary.BigEndian.AppendUint16(p, uint16(len(rdata)))
-	return append(p, rdata...)
+	return p
 }
 
 // txtStrings finds the TXT record at name in a DNS packet and returns its strings.

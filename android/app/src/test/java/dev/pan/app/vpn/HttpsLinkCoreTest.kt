@@ -14,6 +14,7 @@ import java.nio.file.Files
 import java.security.KeyStore
 import java.security.PrivateKey
 import java.security.cert.X509Certificate
+import org.json.JSONObject
 
 /**
  * The app's HTTPS link (HttpsLinkCore) against a real hub (pan-link/tls.go). The parsing tests
@@ -119,6 +120,7 @@ class HttpsLinkCoreTest {
             val st = HttpsLinkCore.pair(c, HttpsLinkCore.context(key, arrayOf(cert), c.hubPin), "Phone")
             val pairMs = (System.nanoTime() - t0) / 1e6
             val id = st.getString("device_id")
+            assertTrue("pairing keeps the address record keys", st.optString("record_key").isNotEmpty())
 
             val proxy = HttpsLinkCore.Proxy(
                 ctx = { HttpsLinkCore.context(key, arrayOf(cert), c.hubPin) },
@@ -159,6 +161,74 @@ class HttpsLinkCoreTest {
                 HttpsLinkCore.dial(HttpsLinkCore.context(key, arrayOf(cert), "B".repeat(43)), HttpsLinkCore.addrs(c.endpoints, c.port))
                 fail("connected to a hub with the wrong pin")
             } catch (_: java.io.IOException) {}
+
+            val addrs = HttpsLinkCore.addrs(c.endpoints, c.port)
+            // A stale address first (a home IPv6 prefix that changed): the race costs about a quarter second.
+            val dead = InetSocketAddress("192.0.2.1", c.port)
+            val td = System.nanoTime()
+            val (s0, a0) = HttpsLinkCore.dial(HttpsLinkCore.context(key, arrayOf(cert), c.hubPin), listOf(dead) + addrs)
+            val deadMs = (System.nanoTime() - td) / 1e6
+            s0.close()
+            assertTrue(a0 != dead && deadMs < 2_000)
+
+            // tls-info: the hub's addresses, pins and record keys.
+            fun info(pins: List<String>, have: String = "", k: PrivateKey = key, c0: X509Certificate = cert): JSONObject {
+                val (s, _) = HttpsLinkCore.dial(HttpsLinkCore.context(k, arrayOf(c0), pins), addrs)
+                val (status, body) = HttpsLinkCore.request(s, "GET", "/.pan-link/tls-info" + if (have.isEmpty()) "" else "?have=$have")
+                assertEquals(body, 200, status)
+                return JSONObject(body)
+            }
+            val i1 = info(listOf(c.hubPin))
+            assertEquals(c.hubPin, i1.getString("hub_pin"))
+            assertTrue(i1.getJSONObject("record").getString("key").isNotEmpty() && i1.getJSONArray("endpoints").length() > 0)
+
+            // Hub certificate rotation, as the person starts it on the hub (pan-link tls-rotate).
+            fun cli(vararg a: String): String {
+                val p = ProcessBuilder(exe, *a, "--data", File(dir, "hub").path, "--admin", "127.0.0.1:$admin").redirectErrorStream(true).start()
+                val t = String(p.inputStream.readBytes()).trim()
+                assertEquals(t, 0, p.waitFor())
+                return t
+            }
+            val next = JSONObject(cli("tls-rotate")).getString("next")
+            assertEquals(next, info(listOf(c.hubPin)).getString("hub_pin_next")) // the old pin still works meanwhile
+            info(listOf(c.hubPin, next), have = "${c.hubPin},$next")
+            assertEquals(1, JSONObject(cli("tls-rotate", "--status")).getJSONArray("holding").length())
+            val tr = System.nanoTime()
+            cli("tls-rotate", "--now") // the hub does this itself within a minute once every phone holds the pin
+            try {
+                HttpsLinkCore.dial(HttpsLinkCore.context(key, arrayOf(cert), c.hubPin), addrs)
+                fail("the retired hub certificate is still shown")
+            } catch (_: java.io.IOException) {}
+            var seen = ""
+            val both = HttpsLinkCore.Proxy(
+                ctx = { HttpsLinkCore.context(key, arrayOf(cert), listOf(c.hubPin, next)) },
+                addrs = { addrs }, onPin = { seen = it })
+            both.start()
+            assertTrue(both.ping())
+            assertEquals(next, seen)
+            println("hub certificate switch to first request on the new pin: %.0f ms; dial with a dead address first: %.0f ms"
+                .format((System.nanoTime() - tr) / 1e6, deadMs))
+            both.stop()
+
+            // A new key for this phone, sent over the old one: the old key stops working.
+            val (k3, c3) = deviceKey(dir, "phone-new")
+            val (s3, _) = HttpsLinkCore.dial(HttpsLinkCore.context(key, arrayOf(cert), next), addrs)
+            val (st3, b3) = HttpsLinkCore.request(s3, "POST", "/.pan-link/tls-key", JSONObject().put("pin", HttpsLinkCore.pinOf(c3)).toString())
+            assertEquals(b3, 200, st3)
+            val oldKey = HttpsLinkCore.Proxy(ctx = { HttpsLinkCore.context(key, arrayOf(cert), next) }, addrs = { addrs })
+            val newKey = HttpsLinkCore.Proxy(ctx = { HttpsLinkCore.context(k3, arrayOf(c3), next) }, addrs = { addrs })
+            assertTrue(!oldKey.ping() && newKey.ping())
+            assertEquals(HttpsLinkCore.pinOf(c3), info(listOf(next), k = k3, c0 = c3).getString("your_pin"))
+            // A connection the app keeps open would carry the old key: the proxy drops them all.
+            val kept = HttpsLinkCore.Proxy(ctx = { HttpsLinkCore.context(k3, arrayOf(c3), next) }, addrs = { addrs })
+            val kp = kept.start()
+            java.net.Socket("127.0.0.1", kp).use { sock ->
+                sock.soTimeout = 5_000
+                for (i in 0 until 50) { if (kept.lastOkAt > 0) break; Thread.sleep(50) }
+                kept.dropConnections()
+                assertEquals(-1, runCatching { sock.getInputStream().read() }.getOrDefault(-1))
+            }
+            kept.stop()
             proxy.stop()
         } finally {
             hub.destroy()

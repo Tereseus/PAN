@@ -146,6 +146,25 @@ class LinkManager @Inject constructor(
         return null
     }
 
+    /** Whether this phone has an HTTPS key with its hub (Settings > This phone shows the renew button then). */
+    fun httpsPaired(): Boolean = https.paired()
+
+    /**
+     * A new HTTPS key for this phone (Settings > This phone), sent over the current link: the
+     * HTTPS link itself, or the WireGuard tunnel. Blocking. Returns null, or why it could not.
+     */
+    fun rotateHttpsKey(): String? {
+        val err = https.rotateKey(if (onHttps) null else baseUrlIfConnected())
+        note(if (err == null) "https link: new key for this phone" else "https link: new key failed: $err")
+        return err
+    }
+
+    private val httpsInfoBusy = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    /** Debug builds only (TEST_HTTPS): key, stale or info, as [HttpsLink.test] says. */
+    fun testHttps(what: String): String =
+        if (what == "key") rotateHttpsKey() ?: "new key in use" else https.test(what)
+
     /**
      * Pairs through the app's current way to PAN (the Tailscale proxy at [baseUrl]): PAN
      * asks pan-link on the hub for a code (POST /api/v1/link/pair, owner only) and this
@@ -230,6 +249,12 @@ class LinkManager @Inject constructor(
                 lastMeet = meet
                 note("meet: $meet")
             }
+        }
+        // On WireGuard, a phone that also has an HTTPS key keeps its details current through the
+        // tunnel (the hub's addresses, a rotated certificate), half hourly at most.
+        if (lastConnected && !onHttps && https.paired() && httpsInfoBusy.compareAndSet(false, true)) {
+            Thread({ try { https.refreshThrough("http://127.0.0.1:$p") } finally { httpsInfoBusy.set(false) } },
+                "PanHttpsInfo").apply { isDaemon = true }.start()
         }
         return if (lastConnected) "http://127.0.0.1:$p" else null
     }

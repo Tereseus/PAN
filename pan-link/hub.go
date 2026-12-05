@@ -2,6 +2,7 @@ package link
 
 import (
 	"crypto/subtle"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -85,8 +86,10 @@ type Hub struct {
 
 	// The HTTPS link (tls.go): its TCP port and the pin of the hub's certificate; 0 and ""
 	// while it is off. Set by EnableTLS.
-	TLSPort int
-	tlsPin  string
+	TLSPort    int
+	tlsPin     string
+	tlsNextPin string           // the next certificate's pin during a rotation (tlsrotate.go), else ""
+	tlsCert    *tls.Certificate // what the handshake shows; guarded by mu
 }
 
 // NewHub wraps a running link and loads the paired devices into it. backend is PAN on
@@ -488,6 +491,8 @@ func (h *Hub) TunnelHandler() http.Handler {
 			h.servePSKSwitch(w, r, dev)
 		case r.URL.Path == "/.pan-link/tls-key" && r.Method == http.MethodPost && paired:
 			h.serveTLSKey(w, r, dev) // the HTTPS link (tls.go)
+		case r.URL.Path == "/.pan-link/tls-info" && r.Method == http.MethodGet && paired:
+			h.serveTLSInfo(w, r, dev) // a phone on WireGuard keeps its HTTPS details current
 		case strings.HasPrefix(r.URL.Path, "/.pan-link/"):
 			http.Error(w, "not allowed", http.StatusForbidden)
 		case paired && !allows(dev.Allow, r):
@@ -567,6 +572,30 @@ func (h *Hub) AdminHandler() http.Handler {
 			return
 		}
 		writeJSON(w, 200, map[string]bool{"ok": true})
+	})
+	// Hub certificate rotation for the HTTPS link (tlsrotate.go).
+	mux.HandleFunc("GET /admin/tls", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, 200, h.TLSRotationStatus())
+	})
+	mux.HandleFunc("POST /admin/tls/rotate", func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Now bool `json:"now"` // switch at once, without waiting for devices (they then use the record)
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(&body); err != nil && !errors.Is(err, io.EOF) {
+			writeJSON(w, 400, map[string]string{"error": "bad request"})
+			return
+		}
+		if _, err := h.RotateTLS(); err != nil {
+			writeJSON(w, 409, map[string]string{"error": err.Error()})
+			return
+		}
+		if body.Now {
+			if _, err := h.FinishTLSRotation(true); err != nil {
+				writeJSON(w, 500, map[string]string{"error": err.Error()})
+				return
+			}
+		}
+		writeJSON(w, 200, h.TLSRotationStatus())
 	})
 	mux.HandleFunc("GET /admin/status", func(w http.ResponseWriter, r *http.Request) {
 		port, _ := h.link.ListenPort()

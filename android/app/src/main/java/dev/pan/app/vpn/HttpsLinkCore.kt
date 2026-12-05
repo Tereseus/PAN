@@ -89,6 +89,17 @@ object HttpsLinkCore {
             .map { InetSocketAddress(it, port) }
     }
 
+    /**
+     * [addrs] for the newest addresses first ([fresh], as the hub last gave them, or the
+     * address record), then older ones it has used before ([old]): after the home's IPv6
+     * prefix changes, the new addresses are tried before the stale ones.
+     */
+    fun addrsNewestFirst(fresh: List<String>, old: List<String>, port: Int): List<InetSocketAddress> =
+        (addrs(fresh, port) + addrs(old, port)).distinct()
+
+    /** The pin of the hub certificate a connection showed. */
+    fun peerPin(s: SSLSocket): String = pinOf(s.session.peerCertificates[0] as X509Certificate)
+
     /** "local" for a home address, "internet" otherwise, as pan-link's status says it. */
     fun pathOf(a: InetSocketAddress?): String {
         val ip = a?.address ?: return ""
@@ -97,7 +108,15 @@ object HttpsLinkCore {
     }
 
     /** TLS 1.3 with this device's key, trusting only the hub with [hubPin]. */
-    fun context(key: PrivateKey, chain: Array<X509Certificate>, hubPin: String): SSLContext {
+    fun context(key: PrivateKey, chain: Array<X509Certificate>, hubPin: String): SSLContext =
+        context(key, chain, listOf(hubPin))
+
+    /**
+     * TLS 1.3 with this device's key, trusting the hub with any of [hubPins]: during a hub
+     * certificate rotation (pan-link tlsrotate.go) the current pin and the next.
+     */
+    fun context(key: PrivateKey, chain: Array<X509Certificate>, hubPins: List<String>): SSLContext {
+        val pins = hubPins.filter { it.isNotEmpty() }.toSet()
         val km = object : X509ExtendedKeyManager() {
             override fun getClientAliases(keyType: String?, issuers: Array<out Principal>?) = arrayOf("pan")
             override fun chooseClientAlias(keyType: Array<out String>?, issuers: Array<out Principal>?, socket: Socket?) = "pan"
@@ -109,7 +128,7 @@ object HttpsLinkCore {
         }
         val tm = object : X509ExtendedTrustManager() {
             private fun check(chain: Array<out X509Certificate>?) {
-                if (chain.isNullOrEmpty() || pinOf(chain[0]) != hubPin) {
+                if (chain.isNullOrEmpty() || pinOf(chain[0]) !in pins) {
                     throw CertificateException("not the paired computer")
                 }
             }
@@ -124,29 +143,53 @@ object HttpsLinkCore {
         return SSLContext.getInstance("TLSv1.3").apply { init(arrayOf(km), arrayOf(tm), null) }
     }
 
+    /** How long each address waits after the one before it, in a dial (the way browsers race). */
+    const val STAGGER_MS = 250L
+
     /**
-     * Connects to the first address that answers, [first] before the rest. The handshake is
-     * done before it returns, so a wrong hub fails here.
+     * Connects to the first address that answers, [first] before the rest. Each address starts
+     * [STAGGER_MS] after the one before, so a dead address (a stale IPv6 prefix, say) costs a
+     * quarter of a second, not a whole time limit. The handshake is done before it returns, so
+     * a wrong hub fails here. The other attempts are closed.
      */
     fun dial(ctx: SSLContext, addrs: List<InetSocketAddress>, first: InetSocketAddress? = null, timeoutMs: Int = 3_000): Pair<SSLSocket, InetSocketAddress> {
         val order = (listOfNotNull(first) + addrs).distinct()
+        if (order.isEmpty()) throw java.io.IOException("could not reach the computer over HTTPS: no address for it")
+        class Try(val s: SSLSocket?, val a: InetSocketAddress, val e: Exception?)
+        val results = java.util.concurrent.LinkedBlockingQueue<Try>()
+        val won = java.util.concurrent.atomic.AtomicBoolean(false)
+        order.forEachIndexed { i, a ->
+            Thread({
+                if (i > 0) {
+                    try { Thread.sleep(i * STAGGER_MS) } catch (_: InterruptedException) {}
+                    if (won.get()) { results.add(Try(null, a, null)); return@Thread }
+                }
+                val raw = Socket()
+                try {
+                    raw.connect(a, timeoutMs)
+                    raw.soTimeout = timeoutMs * 3
+                    raw.tcpNoDelay = true
+                    // The bare address as the "host": no name is sent in the handshake.
+                    val s = ctx.socketFactory.createSocket(raw, a.address.hostAddress, a.port, true) as SSLSocket
+                    s.enabledProtocols = arrayOf("TLSv1.3")
+                    s.startHandshake()
+                    s.soTimeout = 0
+                    if (won.compareAndSet(false, true)) results.add(Try(s, a, null))
+                    else { runCatching { s.close() }; results.add(Try(null, a, null)) }
+                } catch (e: Exception) {
+                    runCatching { raw.close() }
+                    results.add(Try(null, a, e))
+                }
+            }, "PanHttpsDial").apply { isDaemon = true }.start()
+        }
+        val deadline = System.currentTimeMillis() + order.size * STAGGER_MS + timeoutMs * 4L
         var last: Exception? = null
-        for (a in order) {
-            val raw = Socket()
-            try {
-                raw.connect(a, timeoutMs)
-                raw.soTimeout = timeoutMs * 3
-                raw.tcpNoDelay = true
-                // The bare address as the "host": no name is sent in the handshake.
-                val s = ctx.socketFactory.createSocket(raw, a.address.hostAddress, a.port, true) as SSLSocket
-                s.enabledProtocols = arrayOf("TLSv1.3")
-                s.startHandshake()
-                s.soTimeout = 0
-                return s to a
-            } catch (e: Exception) {
-                runCatching { raw.close() }
-                last = e
-            }
+        repeat(order.size) {
+            val left = deadline - System.currentTimeMillis()
+            val r = (if (left > 0) results.poll(left, java.util.concurrent.TimeUnit.MILLISECONDS) else null)
+                ?: run { won.set(true); throw java.io.IOException("could not reach the computer over HTTPS: no answer in time", last) }
+            if (r.s != null) return r.s to r.a
+            if (r.e != null) last = r.e
         }
         throw java.io.IOException("could not reach the computer over HTTPS" + (last?.message?.let { ": $it" } ?: ""), last)
     }
@@ -213,13 +256,18 @@ object HttpsLinkCore {
         if (status != 200 || j.optString("device_id").isEmpty()) {
             throw IllegalStateException("The computer refused pairing: " + j.optString("error").ifEmpty { "answer $status" })
         }
-        return JSONObject()
+        val out = JSONObject()
             .put("device_id", j.getString("device_id"))
             .put("name", j.optString("name"))
             .put("hub_name", code.hubName)
             .put("hub_pin", code.hubPin)
             .put("port", code.port)
             .put("endpoints", org.json.JSONArray(code.endpoints))
+        // The address record's keys (pan-link record.go), for finding the hub after it moves.
+        j.optJSONObject("record")?.let { r ->
+            if (r.optString("key").isNotEmpty()) out.put("record_key", r.optString("key")).put("record_secret", r.optString("secret"))
+        }
+        return out
     }
 
     /**
@@ -230,6 +278,8 @@ object HttpsLinkCore {
         private val ctx: () -> SSLContext,
         private val addrs: () -> List<InetSocketAddress>,
         private val log: (String) -> Unit = {},
+        /** Hears the pin each connection's hub showed (a rotated certificate shows the next pin). */
+        private val onPin: (String) -> Unit = {},
     ) {
         @Volatile var last: InetSocketAddress? = null
             private set
@@ -267,6 +317,7 @@ object HttpsLinkCore {
             try {
                 val (s, a) = dial(ctx(), addrs(), last)
                 if (a != last) log("https link via ${a.address.hostAddress} (${pathOf(a)})")
+                runCatching { onPin(peerPin(s)) }
                 last = a
                 lastOkAt = System.currentTimeMillis()
                 lastError = ""
@@ -286,8 +337,23 @@ object HttpsLinkCore {
         /** The network changed: forget which address worked. */
         fun networkChanged() { last = null }
 
+        /** The connections piped now, local and hub side. */
+        private val open = java.util.concurrent.ConcurrentHashMap.newKeySet<Socket>()
+
+        /**
+         * Closes every piped connection: after this phone's key changed, a kept connection would
+         * still carry the old key, which the hub no longer knows. The app's next request connects
+         * again with the new one.
+         */
+        fun dropConnections() {
+            open.toList().forEach { runCatching { it.close() } }
+            open.clear()
+        }
+
         private fun pipe(c: Socket) {
             val hub = try { connect() } catch (_: Exception) { runCatching { c.close() }; return }
+            open.add(c)
+            open.add(hub)
             c.tcpNoDelay = true
             val up = Thread({
                 try { c.getInputStream().copyTo(hub.outputStream) } catch (_: Exception) {}
@@ -297,6 +363,8 @@ object HttpsLinkCore {
             try { hub.inputStream.copyTo(c.getOutputStream()) } catch (_: Exception) {}
             runCatching { c.close() }
             runCatching { hub.close() }
+            open.remove(c)
+            open.remove(hub)
             up.join(1_000)
         }
     }

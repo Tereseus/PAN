@@ -6,6 +6,8 @@
 //	pan-link pair   --data DIR --code "pan://pair?..." [--name NAME] [--bind ADDR]
 //	pan-link client --data DIR [--listen 127.0.0.1:7779] [--bind ADDR]
 //	pan-link probe  [--port 41720]                           (which port opening the router answers; opens nothing)
+//	pan-link tls-rotate --data DIR [--now] [--status]         (a new hub certificate for the HTTPS link; devices learn
+//	                its pin first, and the hub switches once they all hold it, or after a week; tlsrotate.go)
 //
 // The hub's first real run listens on a UDP port, so Windows asks about the firewall.
 // PAN Setup adds that rule; nobody else should click it on someone's behalf.
@@ -65,6 +67,8 @@ func main() {
 		err = runClient(args)
 	case "probe":
 		err = runProbe(args)
+	case "tls-rotate":
+		err = runTLSRotate(args)
 	default:
 		usage()
 	}
@@ -74,7 +78,7 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: pan-link hub|code|pair|client|probe [options]   (see the top of main.go)")
+	fmt.Fprintln(os.Stderr, "usage: pan-link hub|code|pair|client|probe|tls-rotate [options]   (see the top of main.go)")
 	os.Exit(2)
 }
 
@@ -345,6 +349,7 @@ func runHub(args []string) error {
 		}
 		go func() { log.Fatal(h.ServeTLS(tlsLn)) }()
 		log.Printf("https link on tcp %d, hub pin %s", *tlsPort, h.TLSPin())
+		go finishTLSRotations(h)
 	}
 	pub, _ := link.PublicKey(st.PrivateKey)
 	log.Printf("hub up: key %s, udp %d, tunnel %s, admin %s, %d devices, reach me on %v",
@@ -444,6 +449,54 @@ func publishAddresses(h *link.Hub) {
 		}
 		time.Sleep(time.Minute)
 	}
+}
+
+// finishTLSRotations switches to the next hub certificate once devices hold its pin (or the
+// overlap ran out), checking every minute (tlsrotate.go).
+func finishTLSRotations(h *link.Hub) {
+	for {
+		time.Sleep(time.Minute)
+		r := h.TLSRotationStatus()
+		switched, err := h.FinishTLSRotation(false)
+		switch {
+		case err != nil:
+			log.Printf("https link: rotation: %v", err)
+		case switched:
+			log.Printf("https link: hub certificate now %s (rotation done; %d devices held it, %d will take it from the record)",
+				h.TLSPin(), len(r.Holding), len(r.Waiting))
+		}
+	}
+}
+
+// runTLSRotate asks the running hub for a new HTTPS certificate (or how a rotation stands).
+func runTLSRotate(args []string) error {
+	fs := flag.NewFlagSet("tls-rotate", flag.ExitOnError)
+	data := fs.String("data", "", "PAN data folder")
+	admin := fs.String("admin", "127.0.0.1:7792", "admin API address")
+	now := fs.Bool("now", false, "switch at once (devices that missed the new pin take it from the address record)")
+	status := fs.Bool("status", false, "only say how a rotation stands")
+	fs.Parse(args)
+	st, err := link.LoadOrCreateHubState(filepath.Join(*data, "link.json"), 0)
+	if err != nil {
+		return err
+	}
+	method, path, body := "POST", "/admin/tls/rotate", []byte(fmt.Sprintf(`{"now":%v}`, *now))
+	if *status {
+		method, path, body = "GET", "/admin/tls", nil
+	}
+	req, _ := http.NewRequest(method, "http://"+*admin+path, bytes.NewReader(body))
+	req.Header.Set(link.HeaderSecret, st.Secret)
+	resp, err := (&http.Client{Timeout: 10 * time.Second}).Do(req)
+	if err != nil {
+		return fmt.Errorf("is the hub running? %w", err)
+	}
+	defer resp.Body.Close()
+	out, _ := io.ReadAll(io.LimitReader(resp.Body, 8192))
+	if resp.StatusCode != 200 {
+		return fmt.Errorf("hub said %d %s", resp.StatusCode, bytes.TrimSpace(out))
+	}
+	fmt.Println(string(bytes.TrimSpace(out)))
+	return nil
 }
 
 // quietLog passes on the port mapper's own messages but drops its [v1]/[v2] chatter.

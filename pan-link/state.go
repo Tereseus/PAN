@@ -29,6 +29,9 @@ type Device struct {
 	// TLSPin is the pin of the device's own HTTPS key (tls.go), "" before it has one. A public
 	// value: it says which key the device shows, nothing that lets anyone be it.
 	TLSPin string `json:"tls_pin,omitempty"`
+	// TLSHubPin is the newest hub certificate pin the device said it holds (tlsrotate.go):
+	// a rotation switches early once every device with an HTTPS key holds the next pin.
+	TLSHubPin string `json:"tls_hub_pin,omitempty"`
 }
 
 // public is the device without its secrets, for lists and the admin API.
@@ -54,6 +57,11 @@ type HubState struct {
 	// The HTTPS link (tls.go): the hub's own certificate and key, PEM. Made by EnableTLS.
 	TLSCert string `json:"tls_cert,omitempty"`
 	TLSKey  string `json:"tls_key,omitempty"`
+	// A rotation in progress (tlsrotate.go): the next certificate, announced to devices but
+	// not shown yet, and when it was made.
+	TLSNextCert string    `json:"tls_next_cert,omitempty"`
+	TLSNextKey  string    `json:"tls_next_key,omitempty"`
+	TLSNextAt   time.Time `json:"tls_next_at,omitzero"`
 }
 
 // DefaultHubIP is the hub's address inside the tunnel. The tunnel lives inside the
