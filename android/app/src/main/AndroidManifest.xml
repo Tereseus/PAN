@@ -138,6 +138,19 @@
             </intent-filter>
         </receiver>
 
+        <!-- The load widget: this device's CPU and RAM and the hub's (service/LoadWidget.kt, board 1231). -->
+        <receiver
+            android:name=".service.LoadWidget"
+            android:label="ΠAN load"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_load_info" />
+        </receiver>
+
         <!-- FileProvider for camera photo URIs -->
         <provider
             android:name="androidx.core.content.FileProvider"

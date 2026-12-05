@@ -789,6 +789,8 @@ class PanForegroundService : Service() {
 
         // Register screen off receiver for power button TTS stop
         registerReceiver(screenOffReceiver, android.content.IntentFilter(Intent.ACTION_SCREEN_OFF))
+        // The load widget's 5 s refresh while the screen is on and a widget is placed (board 1231).
+        LoadWidget.loop(this, serviceScope, serverClient)
 
         // Glasses, headphones, watch: route PAN's voice to the one chosen in Settings.
         runCatching { accessoryHub.start() }.onFailure { panLog("accessories: ${it.message}") }

@@ -87,6 +87,14 @@ fun SettingsScreen(
     val scroll = rememberScrollState()
     LaunchedEffect(page) { scroll.scrollTo(0) }
     BackHandler(enabled = page.isNotEmpty()) { page = "" }
+    // A page asked for from outside the app (the load widget opens Diagnostics, board 1231).
+    val askedPage by dev.pan.app.MainActivity.openPage.collectAsState()
+    LaunchedEffect(askedPage) {
+        askedPage?.let { want ->
+            if (SETTINGS_PAGES.any { it.key == want }) page = want
+            dev.pan.app.MainActivity.openPage.value = null
+        }
+    }
 
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },

@@ -2,4 +2,5 @@
 <resources>
     <string name="app_name">ΠAN</string>
     <string name="pan_accessibility_description">ΠΑΝ uses accessibility to read screen content and control apps by voice. This enables hands-free operation of any application on your phone.</string>
+    <string name="widget_load_description">CPU and memory of this device and of your hub</string>
 </resources>

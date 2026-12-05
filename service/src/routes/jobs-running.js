@@ -1,12 +1,15 @@
 // GET    /api/v1/jobs/running        -> { jobs: [{ id, title, where, detail, minutes, waiting, ... }] }
 // POST   /api/v1/jobs/running        { id, title, where?, detail?, waits_for_talk?, ttl_ms? } -> { ok, job }
 // DELETE /api/v1/jobs/running/:id    -> { ok }
+// GET    /api/v1/jobs/running/load   -> { cpu, ram_used_gb, ram_total_gb, cores, top: [{ name, cpu, mb }] }
+//                                        the hub's load now, for the home screen widget (hub-load.js, board 1231)
 // Owner only (jobs-running.js). The app's Settings "Running now" card reads the list.
 import { Router } from 'express';
 import { runningJobs, jobStarted, jobEnded } from '../jobs-running.js';
 import { voiceBusy } from '../hub-llm.js';
 import { hubTestNow } from './model-setup.js';
 import { testState } from '../smart-model-test.js';
+import { hubLoad } from '../hub-load.js';
 
 const router = Router();
 
@@ -31,6 +34,8 @@ router.get('/', ownerOnly, (req, res) => {
   }
   res.json({ jobs: list });
 });
+
+router.get('/load', ownerOnly, (req, res) => res.json(hubLoad()));
 
 router.post('/', ownerOnly, (req, res) => {
   const b = req.body || {};

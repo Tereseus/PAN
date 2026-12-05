@@ -55,6 +55,7 @@ class MainActivity : ComponentActivity() {
 
         permissionLauncher.launch(permissions.toTypedArray())
 
+        takeOpenPage(intent)
         setContent {
             PanTheme {
                 PanNavGraph()
@@ -138,7 +139,25 @@ class MainActivity : ComponentActivity() {
         try { unregisterReceiver(screenOffReceiver) } catch (_: IllegalArgumentException) {}
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        takeOpenPage(intent)
+    }
+
+    /** A Settings page asked for by whoever opened the app (the load widget opens Diagnostics). */
+    private fun takeOpenPage(intent: Intent?) {
+        intent?.getStringExtra(EXTRA_OPEN_PAGE)?.takeIf { it.isNotBlank() }?.let {
+            openPage.value = it
+            intent.removeExtra(EXTRA_OPEN_PAGE)
+        }
+    }
+
     companion object {
+        /** Extra naming a Settings page to open, e.g. "diagnostics" (service/LoadWidget.kt). */
+        const val EXTRA_OPEN_PAGE = "pan_open_page"
+        /** The Settings page waiting to be opened; the nav graph goes to Settings, Settings opens it. */
+        val openPage = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
+
         /** True while ΠAN's own screen is on view: Android lets the service open another app only then
          *  (or with "Display over other apps"), so navigation knows when it needs a notification instead. */
         @Volatile var visible = false
