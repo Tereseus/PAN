@@ -177,6 +177,11 @@ private fun IntuitionPart(view: IntuitionView?, onFeedback: (Int, String) -> Uni
                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 14.dp))
         }
+        // In plain words what this tab is (board 1241, the owner Dec 5: it read as noise with no explanation).
+        item {
+            Text("ΠAN's guess about you right now, from your recent talk and your devices: your mood, how urgent things are, what you need. It uses the guess to decide whether to speak up on its own. It stays on your hub.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 20.dp, vertical = 2.dp))
+        }
         item { Heading("What ΠAN reads about you now") }
         items(v.now, key = { "n-${it.label}" }) { ReadRow(it) }
         v.mind?.let { m -> mindItems(m, onFeedback) }
@@ -202,7 +207,8 @@ private val dayTime = java.text.SimpleDateFormat("MMM d, HH:mm", java.util.Local
 /** What ΠAN would do now, what it could add from a past talk, and what it said lately (board 434/441). */
 private fun androidx.compose.foundation.lazy.LazyListScope.mindItems(m: MindView, onFeedback: (Int, String) -> Unit) {
     if (m.thought.isNotBlank()) {
-        item { Heading("What ΠAN would do") }
+        item { Heading("Would ΠAN speak up now?") }
+        item { Text("Whether it would say something on its own right now, unasked, and the line it has in mind.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 20.dp, vertical = 2.dp)) }
         item {
             Text(listOfNotNull(if (m.verdict == "act") "Speak up" else "Stay quiet", m.at.takeIf { it > 0 }?.let { ago(it) }).joinToString(", "),
                 style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(horizontal = 20.dp, vertical = 2.dp))
@@ -225,16 +231,17 @@ private fun androidx.compose.foundation.lazy.LazyListScope.mindItems(m: MindView
         }
     }
     if (m.said.isNotEmpty()) {
-        item { Heading("What it said lately") }
+        item { Heading("What it said on its own lately") }
+        item { Text("Lines ΠAN said without being asked. Tell it whether each came at a good moment: it learns when to speak up and when to stay quiet.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 20.dp, vertical = 2.dp)) }
         items(m.said, key = { "s-${it.id}" }) { s ->
             Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp)) {
                 Text(s.said, style = MaterialTheme.typography.bodyLarge)
                 Text(listOfNotNull(s.at.takeIf { it > 0 }?.let { dayTime.format(java.util.Date(it)) }, s.why.ifBlank { null }).joinToString(", "),
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 if (s.status == "delivered") Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    androidx.compose.material3.TextButton(onClick = { onFeedback(s.id, "accept") }) { Text("Good") }
-                    androidx.compose.material3.TextButton(onClick = { onFeedback(s.id, "dismiss") }) { Text("Not now") }
-                } else Text(when (s.status) { "accept", "thanks" -> "You said: good"; "dismiss" -> "You said: not now"; else -> s.status },
+                    androidx.compose.material3.TextButton(onClick = { onFeedback(s.id, "accept") }) { Text("Good moment") }
+                    androidx.compose.material3.TextButton(onClick = { onFeedback(s.id, "dismiss") }) { Text("Wrong moment") }
+                } else Text(when (s.status) { "accept", "thanks" -> "You said: a good moment"; "dismiss" -> "You said: the wrong moment"; else -> s.status },
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }

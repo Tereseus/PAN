@@ -159,3 +159,21 @@ export async function setSmartModel(id) {
   run("INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES ('smart_model', :v, datetime('now','localtime'))", { ':v': want });
   return want;
 }
+
+/**
+ * What the person could still add (board 1238, the owner Dec 5: the list looked fixed, with no way
+ * to add one). Every kind of smart model ΠAN can use that this hub does not have yet, with what
+ * to do, in plain words. Nothing here signs in or installs anything: sign ins stay the person's.
+ */
+export async function smartModelAdds() {
+  const out = [];
+  const here = new Set(terminalsHere().map((t) => t.id));
+  if (!here.has('codex')) out.push({ id: 'codex', name: 'ChatGPT', how: 'Install OpenAI\'s Codex on your hub computer and sign in with your ChatGPT account. It shows up here by itself.' });
+  if (!here.has('agy')) out.push({ id: 'agy', name: 'Gemini', how: 'Install Google\'s Antigravity on your hub computer and sign in with your Google account. It shows up here by itself.' });
+  try {
+    const { openRouterConnected } = await import('./openrouter-connect.js');
+    if (!openRouterConnected()) out.push({ id: 'openrouter', name: 'OpenRouter (many models, pay per question)', how: 'On your hub computer, open localhost:7777/api/v1/setup/smart-model/openrouter/start in a browser and sign in. You can set a spending limit there.' });
+  } catch {}
+  if (!(await localModels()).length) out.push({ id: 'local', name: 'A big model at home', how: 'Add a model of 12 GB or more under Hub models below (it needs a strong graphics card to be quick). Nothing leaves your home.' });
+  return out;
+}

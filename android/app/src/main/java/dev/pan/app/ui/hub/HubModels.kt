@@ -52,6 +52,9 @@ internal fun ModelsPart(
     timing: String = "",
     onSetAllowed: (id: String, allowed: Boolean) -> Unit = { _, _ -> },
     onTestSpeed: (id: String) -> Unit = {},
+    // Settings > ΠAN without Developer options (board 1238): only the hub's own models; the machines,
+    // this device's voice and the times are developer things there.
+    hubOnly: Boolean = false,
 ) {
     // A hub model change waits here for a yes.
     var asked by remember { mutableStateOf<Pair<String, String>?>(null) }
@@ -68,6 +71,7 @@ internal fun ModelsPart(
             }
         }
 
+        if (!hubOnly) {
         Heading("Machines")
         when {
             machines == null -> Note(if (picks == null) "" else "Asking the hub.")
@@ -94,7 +98,8 @@ internal fun ModelsPart(
                 key("t-${d.device}") { TimesRow(d.device, secs(d.avgMs), secs(d.medianMs), secs(d.slowestMs), d.turns.toString()) }
             }
         }
-        Spacer(Modifier.size(24.dp))
+        }
+        Spacer(Modifier.size(if (hubOnly) 8.dp else 24.dp))
     }
 
     asked?.let { (key, value) ->

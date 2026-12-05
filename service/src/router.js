@@ -36,6 +36,7 @@ import { cleanName as cleanPanName, mapName as mapPanName, callsOwnName, nameLin
 // The smart model: the person's own terminal (task 1091), picked in Settings (smart-model-pick.js).
 import { smartModel, smartModelMissing, noSmartModelLine } from './smart-model-pick.js';
 import { smartMoreOn, smartMoreAll, lineKind, smartMorePrompt, SMART_FIRST_MS } from './smart-more.js';
+import { laterOn, laterDeferMs, answerLater, deliverWhenFree, sayLang, sayFor, envelope, replyText, LATER } from './later-answer.js';
 import { SIZE, SHOW } from './reply-size.js';
 import { REPORT_MAX, reportFrom, startsWithShow, spokenFromReport, sendReport } from './screen-report.js';
 import { noteAnswerer } from './answered-by.js';
@@ -3863,6 +3864,34 @@ async function* routeStreamTurn(text, context = {}) {
   // that device's screen. Any other device gets the prompts it had.
   const toScreen = context.can_report ? (md) => sendReport(context, md, { record: recordTiming }) : null;
   const withShow = (prompt) => (toScreen ? `${prompt}\n\n${SHOW}` : prompt);
+  // Answer later (later-answer.js, board 1237): on the smart model's roads, when its first words have
+  // not come in LATER.deferMs, ΠAN says it is still on it, the turn ends, and the answer is spoken on
+  // this device when the floor is free. Not for bench devices (their turns are measured). While it is
+  // on, the smart model gets longer to start in the background instead of the hub model taking over.
+  const laterHere = laterOn() && !/-bench$/.test(String(context.device_id || ''));
+  const smartFirstMs = laterHere ? LATER.workMs : SMART_FIRST_MS;
+  const later = (stream) => {
+    if (!laterHere) return stream;
+    const lang = sayLang(text, context.heard_lang);
+    const askedAt = Date.now();
+    const device = context.device_id;
+    const deferMs = laterDeferMs();
+    return answerLater(stream, {
+      deferMs,
+      // The reply's own envelope, as plainAsReply sends it: bare words were read as no reply.
+      ack: envelope(sayFor(lang).ack),
+      decode: replyText,
+      onDefer: () => { try { recordTiming({ turn: context.turn_id, device, stage: 'answer_later', ms: Date.now() - askedAt }); } catch {} console.log(`[answer-later] no words in ${deferMs} ms: said it is still on it, the answer follows on ${device}`); },
+      later: (answer, err) => {
+        if (err) console.warn(`[answer-later] the background answer failed (${err.message})${answer ? ', the part that came is said' : ''}`);
+        const body = answer || (err ? sayFor(lang).fail : '');
+        deliverWhenFree(device, body, { lang, askedAt, deliver: (say) => {
+          import('./routes/api.js').then(({ enqueuePhoneNote }) => enqueuePhoneNote({ type: 'speak', title: 'ΠAN', body: say, data: { late: true, turn: context.turn_id } }, null, { device }))
+            .catch((e) => console.warn('[answer-later] could not queue it:', e.message));
+        } }).catch((e) => console.warn('[answer-later]', e.message));
+      },
+    });
+  };
   {
     let handled = false;
     for await (const ev of _messageMode(text, context)) {
@@ -5046,7 +5075,8 @@ answer an earlier question, and do not narrate what the context blocks mention.`
       try {
         // maxTokens leaves room for the model's own short thinking (excluded from the reply): at 220
         // DeepSeek V4.1 Flash came back empty on "when is the next full moon" (Nov 28).
-        for await (const c of plainAsReply(askAIStreamWithFallback(cloudPrompt, { ...streamOpts, caller: 'router-world-cloud', _skipAnonymize: false, chain: [cloud], firstTokenMs: smartWorld ? SMART_FIRST_MS : 2500, maxTokens: smartWorld && toScreen ? 1600 : 1000, temperature: HUB_TEMPERATURE }), HUB_SENTENCES, smartWorld ? toScreen : null)) {
+        const worldReply = plainAsReply(askAIStreamWithFallback(cloudPrompt, { ...streamOpts, caller: 'router-world-cloud', _skipAnonymize: false, chain: [cloud], firstTokenMs: smartWorld ? smartFirstMs : 2500, maxTokens: smartWorld && toScreen ? 1600 : 1000, temperature: HUB_TEMPERATURE }), HUB_SENTENCES, smartWorld ? toScreen : null);
+        for await (const c of (smartWorld ? later(worldReply) : worldReply)) {
           if (!any) noteAnswerer(context.turn_id, smartWorld ? 'smart' : 'cloud', cloud, scrubLevel() !== 'off');
           any = true; yield c;
         }
@@ -5119,9 +5149,9 @@ answer an earlier question, and do not narrate what the context blocks mention.`
       console.log(`[routeStream] ${kind} line${smartMoreAll(context.device_id) ? (scrubLevel() === 'off' ? ', every line goes up as is' : ', every line goes up scrubbed') : ', nothing private'} - ${smartModel()} answers (smart model more)`);
       try { recordTiming({ turn: context.turn_id, device: context.device_id, stage: 'path', path: 'smart_more' }); } catch {}
       noteAnswerer(context.turn_id, 'smart', smartModel(), scrubLevel() !== 'off');
-      yield* plainAsReply(askAIStreamWithFallback(withShow(smartMorePrompt(kind, text, historyBlock, undefined, await smartExtra())), { ...streamOpts, caller: 'router-smart-more', _skipAnonymize: false,
-        maxTokens: toScreen ? 1200 : 400, timeout: 60_000, chain: [smartModel(), hubBig || worldModel(context.device_id), ...cloudFirst()].filter(Boolean).slice(0, 3),
-        firstTokenMs: SMART_FIRST_MS, temperature: HUB_TEMPERATURE }), HUB_SENTENCES, toScreen);
+      yield* later(plainAsReply(askAIStreamWithFallback(withShow(smartMorePrompt(kind, text, historyBlock, undefined, await smartExtra())), { ...streamOpts, caller: 'router-smart-more', _skipAnonymize: false,
+        maxTokens: toScreen ? 1200 : 400, timeout: laterHere ? LATER.workMs : 60_000, chain: [smartModel(), hubBig || worldModel(context.device_id), ...cloudFirst()].filter(Boolean).slice(0, 3),
+        firstTokenMs: smartFirstMs, temperature: HUB_TEMPERATURE }), HUB_SENTENCES, toScreen));
       return;
     }
     yield* bigAskHome(prompt, kind, extra);

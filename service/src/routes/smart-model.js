@@ -7,7 +7,7 @@
 import { scrubLevel, setScrubLevel } from '../scrub-level.js';
 import { Router } from 'express';
 import { checkSmartModel } from '../smart-model.js';
-import { smartModel, smartModelChoices, setSmartModel } from '../smart-model-pick.js';
+import { smartModel, smartModelChoices, setSmartModel, smartModelAdds } from '../smart-model-pick.js';
 import { startTest, testState } from '../smart-model-test.js';
 import { smartMoreOn, setSmartMore, smartMoreAll, setSmartAll, smartSendMode, setSmartSend } from '../smart-more.js';
 import { keepReadyState, setKeepReady, keep as keepSmartReady } from '../smart-ready.js';
@@ -25,6 +25,8 @@ router.get('/choices', async (req, res) => {
   try {
     const { openRouterConnected } = await import('../openrouter-connect.js');
     res.json({ ok: true, current: smartModel(), choices: await smartModelChoices(), test: testState(),
+      // What could still be added, with what to do (board 1238): the list is not fixed.
+      add: await smartModelAdds(),
       // "Use the smart model more" (smart-more.js): on for every device or not.
       more: smartMoreOn(''),
       // "Send everything to my smart model" (smart-more.js 'all'): photos and private lines too.
@@ -54,6 +56,20 @@ router.post('/test', async (req, res) => {
 router.get('/test', (req, res) => {
   if (req.user?.role !== 'owner') return res.status(403).json({ error: 'owner only' });
   res.json({ ok: true, test: testState() });
+});
+// Add a model to the hub (model-pull.js, board 1238): Ollama's own pull, one at a time. The model
+// then shows in Settings > ΠAN's lists by itself. GET says how far it is.
+router.post('/hub-models/pull', async (req, res) => {
+  if (req.user?.role !== 'owner') return res.status(403).json({ error: 'owner only' });
+  const { startPull } = await import('../model-pull.js');
+  const r = startPull(req.body?.name);
+  if (r.ok) console.log(`[PAN Settings] adding model ${r.name} (from ${req.headers['x-device-name'] || req.ip})`);
+  res.status(r.ok ? 200 : 400).json(r);
+});
+router.get('/hub-models/pull', async (req, res) => {
+  if (req.user?.role !== 'owner') return res.status(403).json({ error: 'owner only' });
+  const { pullState } = await import('../model-pull.js');
+  res.json({ ok: true, pull: pullState() });
 });
 // Connect OpenRouter (openrouter-connect.js, board 1127): opened in a browser on the hub computer.
 // /start sends the browser to openrouter.ai; OpenRouter sends it back to /callback with a code.

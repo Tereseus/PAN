@@ -50,6 +50,9 @@ internal fun SmartModelSection(viewModel: SettingsViewModel, snackbar: SnackbarH
     var current by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var testing by remember { mutableStateOf<SmartTest?>(null) }
+    // What could still be added, with what to do (board 1238): the hub's "add" list.
+    var adds by remember { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
+    var showAdds by remember { mutableStateOf(false) }
     fun readTest(o: JSONObject?): SmartTest? {
         if (o == null || o.optBoolean("finished", true)) return null
         return SmartTest(o.optString("id"), o.optInt("done"), o.optInt("of"), o.optBoolean("waiting"))
@@ -66,6 +69,7 @@ internal fun SmartModelSection(viewModel: SettingsViewModel, snackbar: SnackbarH
                 o.optString("own"), o.optInt("test_min", 2))
         }
         current = r.second.optString("current")
+        adds = r.second.optJSONArray("add")?.let { a -> (0 until a.length()).map { a.getJSONObject(it) }.map { it.optString("name") to it.optString("how") } }.orEmpty()
         SettingsCache.put(ctx, "choices", r.second)
         testing = readTest(r.second.optJSONObject("test"))
     }
@@ -129,6 +133,16 @@ internal fun SmartModelSection(viewModel: SettingsViewModel, snackbar: SnackbarH
                         Text("Test it on this computer")
                     }
                 }
+            }
+        }
+    }
+    // Add another (board 1238, the owner Dec 5: the list gave no way to add one).
+    if (adds.isNotEmpty()) {
+        TextButton(onClick = { showAdds = !showAdds }) { Text(if (showAdds) "Hide" else "Add another smart model") }
+        if (showAdds) adds.forEach { (name, how) ->
+            Column(Modifier.padding(start = 12.dp, bottom = 6.dp)) {
+                Text(name, style = MaterialTheme.typography.bodyLarge)
+                Text(how, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }

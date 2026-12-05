@@ -47,16 +47,71 @@ import kotlinx.coroutines.launch
 internal fun ModelsPage(viewModel: SettingsViewModel, snackbar: SnackbarHostState) {
     val developer by rememberDeveloperMode()
     SmartModelSection(viewModel, snackbar)
+    // The hub's own models, and adding one (board 1238): the lists are what is on the hub, not fixed.
+    Text("Hub models", style = MaterialTheme.typography.titleMedium)
+    Text("The models running on your hub. The choices are the models it has; add one to see it here.",
+        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    HubModelsPart(hubOnly = !developer)
+    AddHubModel(viewModel)
     if (developer) {
-        PhoneVoicePicker()
         HorizontalDivider()
-        HubModelsPart()
+        PhoneVoicePicker()
     }
+}
+
+/**
+ * Add a model to the hub (board 1238): a name from Ollama's library, pulled by the hub
+ * (service/src/model-pull.js). It then shows in the lists above by itself.
+ */
+@Composable
+private fun AddHubModel(viewModel: SettingsViewModel) {
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var open by remember { mutableStateOf(false) }
+    var name by remember { mutableStateOf("") }
+    var line by remember { mutableStateOf("") }
+    var pulling by remember { mutableStateOf(false) }
+    suspend fun read(): Boolean {
+        val r = viewModel.hub("GET", "/api/v1/setup/smart-model/hub-models/pull") ?: return false
+        val p = r.second.optJSONObject("pull") ?: return false
+        val n = p.optString("name")
+        val total = p.optLong("total"); val done = p.optLong("completed")
+        line = when (p.optString("status")) {
+            "pulling" -> if (total > 0) "Adding $n: ${done * 100 / total}% of %.1f GB".format(java.util.Locale.US, total / 1e9) else "Adding $n…"
+            "done" -> "$n is on your hub. ${p.optString("fit")}".trim()
+            "failed" -> "Could not add $n: ${p.optString("error")}"
+            else -> ""
+        }
+        return p.optString("status") == "pulling"
+    }
+    LaunchedEffect(pulling) {
+        if (!pulling) { if (read()) pulling = true; return@LaunchedEffect }
+        while (read()) kotlinx.coroutines.delay(2_000)
+        pulling = false
+    }
+    if (!open) {
+        androidx.compose.material3.OutlinedButton(onClick = { open = true }, modifier = Modifier.fillMaxWidth()) { Text("Add a model") }
+    } else {
+        Text("Type a model's name from Ollama's library (ollama.com/library), like qwen3:8b. Your hub downloads it.",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        OutlinedTextField(value = name, onValueChange = { name = it.trim() }, singleLine = true, enabled = !pulling,
+            label = { Text("Model name") }, modifier = Modifier.fillMaxWidth())
+        androidx.compose.material3.Button(enabled = name.isNotBlank() && !pulling, modifier = Modifier.fillMaxWidth(), onClick = {
+            scope.launch {
+                val r = viewModel.hub("POST", "/api/v1/setup/smart-model/hub-models/pull", org.json.JSONObject().put("name", name))
+                when {
+                    r == null -> line = "ΠAN could not reach your hub."
+                    r.first != 200 -> line = r.second.optString("error", "Your hub could not add it.")
+                    else -> pulling = true
+                }
+            }
+        }) { Text("Add it") }
+    }
+    if (line.isNotBlank()) Text(line, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
 /** The hub's models, the machines and this phone's voice timing, from the Hub screen's old Models tab. */
 @Composable
-private fun HubModelsPart(hub: HubViewModel = hiltViewModel()) {
+private fun HubModelsPart(hubOnly: Boolean = false, hub: HubViewModel = hiltViewModel()) {
     val picks by hub.picks.collectAsState()
     val noPicks by hub.noPicks.collectAsState()
     val device by hub.device.collectAsState()
@@ -71,7 +126,7 @@ private fun HubModelsPart(hub: HubViewModel = hiltViewModel()) {
         }
     }
     if (trouble.isNotEmpty()) Text(trouble, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    ModelsPart(picks, noPicks, device, hub::setHubModel, hub::setPace, machines, timing, hub::setAllowed, hub::testSpeed)
+    ModelsPart(picks, noPicks, device, hub::setHubModel, hub::setPace, machines, timing, hub::setAllowed, hub::testSpeed, hubOnly = hubOnly)
 }
 
 /**

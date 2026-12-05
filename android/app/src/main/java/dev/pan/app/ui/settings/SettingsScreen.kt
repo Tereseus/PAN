@@ -34,17 +34,21 @@ import kotlinx.coroutines.launch
  */
 private data class SettingsPage(val key: String, val title: String, val about: String, val icon: ImageVector)
 
+// Five pages (board 1238, the owner Dec 5: nine pages were too many and hard to find things in). The models, the machines
+// and what is running are one page, ΠAN; this phone's name, connection, voice and accessories are one.
 private val SETTINGS_PAGES = listOf(
-    SettingsPage("guide", "How to use ΠAN", "What ΠAN does and how to use it, with pictures", Icons.Default.Info),
-    SettingsPage("connection", "This device", "Its name, and how it reaches ΠAN", Icons.Default.Phone),
-    SettingsPage("voice", "Voice and sounds", "How ΠAN talks, where it reads reminders out, tones and vibration", Icons.Default.Notifications),
-    // Every model is picked here (ModelsPage.kt, board 1222). Owner's devices only.
-    SettingsPage("models", "Models", "Your smart model, and with Developer options every model ΠAN runs", Icons.Default.Settings),
-    SettingsPage("accessories", "Accessories", "Glasses, headphones, a watch", Icons.Default.Star),
+    SettingsPage("pan", "ΠAN", "Your smart model, the hub's models, your machines and what is running", Icons.Default.Settings),
+    SettingsPage("phone", "This phone", "Its name, how it reaches ΠAN, voice and sounds, headphones and glasses", Icons.Default.Phone),
     SettingsPage("privacy", "Privacy", "What goes to your smart model, Incognito, the lock on Memory, what each device may use, the Data Dividend", Icons.Default.Lock),
-    SettingsPage("diagnostics", "Diagnostics", "What is running, how ΠAN works, how your hub is doing", Icons.Default.Build),
-    SettingsPage("about", "Updates and about", "This version, new versions, credits, send a report", Icons.Default.Refresh),
+    SettingsPage("about", "Updates and help", "How to use ΠAN, new versions, send a report", Icons.Default.Refresh),
+    // Only while Developer options are on.
+    SettingsPage("developer", "Developer", "Services, the Hub screen, test switches", Icons.Default.Build),
 )
+// Opened from Updates and help; not a card of its own.
+private val GUIDE_PAGE = SettingsPage("guide", "How to use ΠAN", "What ΠAN does and how to use it, with pictures", Icons.Default.Info)
+// The old page names (the load widget, older links) and where each went.
+private val OLD_PAGES = mapOf("connection" to "phone", "voice" to "phone", "accessories" to "phone", "models" to "pan", "diagnostics" to "pan")
+
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -86,12 +90,13 @@ fun SettingsScreen(
     var page by rememberSaveable { mutableStateOf("") }
     val scroll = rememberScrollState()
     LaunchedEffect(page) { scroll.scrollTo(0) }
-    BackHandler(enabled = page.isNotEmpty()) { page = "" }
+    BackHandler(enabled = page.isNotEmpty()) { page = if (page == "guide") "about" else "" }
     // A page asked for from outside the app (the load widget opens Diagnostics, board 1231).
     val askedPage by dev.pan.app.MainActivity.openPage.collectAsState()
     LaunchedEffect(askedPage) {
         askedPage?.let { want ->
-            if (SETTINGS_PAGES.any { it.key == want }) page = want
+            val to = OLD_PAGES[want] ?: want
+            if (SETTINGS_PAGES.any { it.key == to }) page = to
             dev.pan.app.MainActivity.openPage.value = null
         }
     }
@@ -100,10 +105,10 @@ fun SettingsScreen(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
-                title = { Text(SETTINGS_PAGES.firstOrNull { it.key == page }?.title ?: "Settings") },
+                title = { Text((SETTINGS_PAGES + GUIDE_PAGE).firstOrNull { it.key == page }?.title ?: "Settings") },
                 navigationIcon = {
                     if (page.isNotEmpty()) {
-                        IconButton(onClick = { page = "" }) {
+                        IconButton(onClick = { page = if (page == "guide") "about" else "" }) {
                             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back to Settings")
                         }
                     } else if (onBack != null) {
@@ -116,7 +121,7 @@ fun SettingsScreen(
         }
     ) { padding ->
         // The guide is a page of its own that scrolls by itself (GuideView), not inside the column.
-        if (page == "guide") GuideView(Modifier.padding(padding).fillMaxSize()) { page = "" } else
+        if (page == "guide") GuideView(Modifier.padding(padding).fillMaxSize()) { page = "about" } else
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -134,13 +139,13 @@ fun SettingsScreen(
                 // Models is the owner's page: a person's device has no model to pick.
                 var ownerList by remember { mutableStateOf(false) }
                 LaunchedEffect(Unit) { ownerList = runCatching { viewModel.ownersDevice() }.getOrDefault(false) }
-                SETTINGS_PAGES.filter { it.key != "models" || ownerList }.forEach { entry ->
+                SETTINGS_PAGES.filter { (it.key != "pan" || ownerList) && (it.key != "developer" || developerMode) }.forEach { entry ->
                     SettingsPageCard(entry.title, lines[entry.key] ?: entry.about, entry.icon) { page = entry.key }
                 }
                 Text("ΠAN " + dev.pan.app.BuildConfig.VERSION_NAME, style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            if (page == "connection") {
+            if (page == "phone") {
             // Device
             Text("This device", style = MaterialTheme.typography.titleMedium)
 
@@ -277,7 +282,8 @@ fun SettingsScreen(
             TailscaleSignIn(snackbarHostState)
             }
             }
-            if (page == "voice") {
+            if (page == "phone") {
+            HorizontalDivider()
             // This device's own name for ΠAN (util/PanName.kt, task 1082).
             PanNameField()
             HorizontalDivider()
@@ -352,10 +358,11 @@ fun SettingsScreen(
                 onToggle = { viewModel.setVibration(it) }
             )
             }
-            if (page == "models") {
+            if (page == "pan") {
             ModelsPage(viewModel, snackbarHostState)
             }
-            if (page == "accessories") {
+            if (page == "phone") {
+            HorizontalDivider()
             AccessoriesSection(viewModel.accessoryHub)
             }
             if (page == "privacy") {
@@ -433,15 +440,19 @@ fun SettingsScreen(
             // The data dividend switch (DividendSwitch.kt, task 1095, the owner Nov 27). Owner only.
             DividendSwitch(viewModel, snackbarHostState)
             }
-            if (page == "diagnostics") {
+            if (page == "pan") {
+            HorizontalDivider()
             // What is running now (owner's devices, only while something runs), then How ΠAN works
             // (TierCards.kt, task 1131), then how the hub is doing (Diagnostics.kt, app 0.5.71, for everyone).
-            RunningNowCard(viewModel)
             MachinesCard(viewModel)
+            RunningNowCard(viewModel)
             TierCards(viewModel, snackbarHostState)
             DiagnosticsSection(viewModel)
             }
             if (page == "about") {
+            // The guide (it was its own card): what ΠAN does and how to use it, with pictures.
+            OutlinedButton(onClick = { page = "guide" }, modifier = Modifier.fillMaxWidth()) { Text("How to use ΠAN") }
+            HorizontalDivider()
             // App Updates — manual OTA pull. The app auto-checks ~8s after
             // launch; this button lets the user pull the update immediately.
             Text("App Updates", style = MaterialTheme.typography.titleMedium)
@@ -493,6 +504,8 @@ fun SettingsScreen(
             HorizontalDivider()
             // Send a report: his words go to his own hub (SendReport.kt, app 0.5.71).
             SendReportSection(viewModel)
+            }
+            if (page == "developer") {
             if (developerMode) {
                 SettingToggle(
                     title = "Developer options",

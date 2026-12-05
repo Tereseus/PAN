@@ -1239,11 +1239,9 @@ router.get('/api/services', async (req, res) => {
     services.push({ category: 'AI Models', name: 'Whisper STT', status: 'up',
       role: 'Speech → text for all voice commands + passive speaker ID',
       detail: [enrolled, `${wd.model || 'base'} model · port 7782`].filter(Boolean).join(' · ') });
-  } else if (whisperProbe.status === 'fulfilled') {
-    services.push({ category: 'AI Models', name: 'Whisper STT', status: 'down', role: 'Speech → text', detail: 'Server error' });
-  } else {
-    services.push({ category: 'AI Models', name: 'Whisper STT', status: 'down', role: 'Speech → text', detail: 'Not running · steward will restart' });
   }
+  // Off it is not listed (board 1242, the owner Dec 5): it is off on purpose since Jul 31 (desktop
+  // dictation unused; the hub hears with Parakeet and SenseVoice), so "down" only looked broken.
 
   // Ollama + loaded models
   const deviceWithOllama = allScoped(req, `SELECT name, hostname, reported_services FROM devices WHERE reported_services IS NOT NULL AND org_id = :org_id`)

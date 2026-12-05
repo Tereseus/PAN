@@ -15,6 +15,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
@@ -79,30 +80,29 @@ internal fun rememberPageLines(
     LaunchedEffect(Unit) { runCatching { viewModel.accessoryHub.start(); viewModel.accessoryHub.refresh() } }
 
     val panName = dev.pan.app.util.PanName.name.ifBlank { "ΠAN" }
-    val sounds = listOf(if (beepOn) "sounds on" else "sounds off", if (vibrationOn) "vibration on" else "vibration off").joinToString(", ")
     val memoryLocked = remember { dev.pan.app.ui.memory.Fingerprint.lockOn(ctx) }
     val hubMs = SettingsCache.get(ctx, "tiers")?.optJSONObject("speeds")?.optJSONObject("hub")?.optLong("avg_ms")?.takeIf { it > 0 }
     val connected = accessories.filter { it.connected }
 
+    val smart = SettingsCache.get(ctx, "choices")?.let { c ->
+        val cur = c.optString("current")
+        val a = c.optJSONArray("choices")
+        a?.let { arr -> (0 until arr.length()).map { arr.getJSONObject(it) }.firstOrNull { it.optString("id") == cur }?.optString("name") }
+    }
+    val acc = when {
+        connected.isEmpty() -> null
+        connected.size == 1 -> "${connected[0].name} connected"
+        else -> "${connected.size} connected"
+    }
+    // Five pages (board 1238, the owner Dec 5: nine pages were too many).
     return mapOf(
-        "guide" to "What ΠAN does and how to use it, with pictures",
-        "connection" to listOf(deviceName.ifBlank { "This phone" }, connection).joinToString(" · "),
-        "voice" to "Answers to $panName · $sounds",
-        "accessories" to when {
-            connected.isEmpty() -> "None connected"
-            connected.size == 1 -> "${connected[0].name} connected"
-            else -> "${connected.size} connected: ${connected.take(2).joinToString(", ") { it.name }}"
-        },
-        // The smart model picked on the Models page, from the last copy of the hub's choices.
-        "models" to (SettingsCache.get(ctx, "choices")?.let { c ->
-            val cur = c.optString("current")
-            val a = c.optJSONArray("choices")
-            val name = a?.let { arr -> (0 until arr.length()).map { arr.getJSONObject(it) }.firstOrNull { it.optString("id") == cur }?.optString("name") }
-            name?.let { "Smart model: $it" }
-        } ?: "Pick your smart model"),
+        // Everything ΠAN runs on: the smart model, the hub's models, the machines, what runs now.
+        "pan" to listOfNotNull(smart?.let { "Smart model: $it" } ?: "Pick your smart model",
+            hubMs?.let { "first word in ${secsWords(it)}" }).joinToString(" · "),
+        "phone" to listOfNotNull(deviceName.ifBlank { "This phone" }, connection, "answers to $panName", acc).joinToString(" · "),
         "privacy" to listOf(if (memoryLocked) "Memory locked" else "Memory not locked", if (incognitoOn) "Incognito on" else "Incognito off").joinToString(" · "),
-        "diagnostics" to (hubMs?.let { "Your hub: first word in ${secsWords(it)} on average" } ?: "How your hub is doing: speed, models, errors"),
-        "about" to "Version ${dev.pan.app.BuildConfig.VERSION_NAME}",
+        "about" to "Version ${dev.pan.app.BuildConfig.VERSION_NAME} · how to use ΠAN · send a report",
+        "developer" to "Services, the Hub screen, test switches",
     )
 }
 
@@ -170,7 +170,6 @@ internal fun MachinesCard(viewModel: SettingsViewModel) {
         }
     }
     val list = machines ?: return
-    if (list.isEmpty()) return
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text("Your machines", style = MaterialTheme.typography.titleMedium)
@@ -195,6 +194,40 @@ internal fun MachinesCard(viewModel: SettingsViewModel) {
                     }
                 }
             }
+            AddComputer(viewModel)
         }
+    }
+}
+
+/**
+ * Add a computer (board 1238): a one time install link from the hub (GET /api/v1/client/invite,
+ * good for 30 minutes), and the one line to run on the new computer. Copy it, or open the link there.
+ */
+@Composable
+private fun AddComputer(viewModel: SettingsViewModel) {
+    val scope = rememberCoroutineScope()
+    val clip = androidx.compose.ui.platform.LocalClipboardManager.current
+    var invite by remember { mutableStateOf<JSONObject?>(null) }
+    var trouble by remember { mutableStateOf("") }
+    if (invite == null) {
+        OutlinedButton(onClick = {
+            scope.launch {
+                val r = viewModel.hub("GET", "/api/v1/client/invite?name=new-computer&ttl_minutes=30")
+                if (r == null || r.first != 200) trouble = "Your hub could not make a link right now."
+                else { invite = r.second.optJSONObject("install"); trouble = "" }
+            }
+        }, modifier = Modifier.fillMaxWidth()) { Text("Add a computer") }
+        if (trouble.isNotBlank()) Text(trouble, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+        return
+    }
+    val i = invite!!
+    Text("On the new computer, open this link in a browser, or run the line below. It works once, for 30 minutes.",
+        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Text(i.optString("url"), style = MaterialTheme.typography.bodyMedium)
+    Text("Windows (PowerShell): " + i.optString("windows"), style = MaterialTheme.typography.bodySmall)
+    Text("Linux: " + i.optString("linux"), style = MaterialTheme.typography.bodySmall)
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        TextButton(onClick = { clip.setText(androidx.compose.ui.text.AnnotatedString(i.optString("url"))) }) { Text("Copy the link") }
+        TextButton(onClick = { clip.setText(androidx.compose.ui.text.AnnotatedString(i.optString("windows"))) }) { Text("Copy the Windows line") }
     }
 }

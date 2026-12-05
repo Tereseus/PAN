@@ -51,6 +51,7 @@ import { projectNotes, writeProjectNotes, setProjectNotes } from '../projects.js
 import { quietGate } from '../quiet-gate.js';
 import { receiptGate } from '../action-receipt.js';
 import { momentLine, momentOn } from '../one-moment.js';
+import { noteSound, noteTurnStart, noteTurnEnd, lateLines } from '../later-answer.js';
 
 const execFilePromise = promisify(execFile);
 warmHubAsr();
@@ -2403,6 +2404,7 @@ router.post('/voice/audio-chunk', (req, res) => {
   catch { return res.status(400).json({ ok: false, error: 'bad_sound' }); }
   // He is talking: background model jobs wait (see /voice/last-turn).
   globalThis.__panLastVoiceAt = Date.now();
+  noteSound(device);   // a late answer waits while he talks (later-answer.js)
   const r = turnStreams.addChunk({ device, id: String(id || ''), seq: Number(seq), pcm, tail: tail === true });
   res.status(r.ok ? 200 : (r.error === 'too_big' ? 413 : 400)).json(r);
 });
@@ -2527,6 +2529,9 @@ router.post('/query/stream', async (req, res) => {
     send({ type: 'done', result: { intent: 'cancelled', response: '' } });
     return res.end();
   }
+  // A late answer is not spoken while a turn of this device is in flight (later-answer.js, board 1237).
+  noteTurnStart(deviceName);
+  res.once('close', () => noteTurnEnd(deviceName));
 
   // Client-disconnect cleanup — same fix as /recall/stream above. Without
   // this the keepalive interval leaked forever and the underlying socket
@@ -2796,7 +2801,7 @@ router.post('/query/stream', async (req, res) => {
 
     // Not for a benchmark turn: its scenario starts with an empty history on purpose,
     // and pulling his real thread in would make the run depend on his day.
-    let convoHistory = bench || person ? context : voiceHistory(context);
+    let convoHistory = bench || person ? context : lateLines(deviceId, voiceHistory(context));   // + answers said later (later-answer.js)
     // A follow-up about the photo just taken ("yeah, what kind of pony?"): the phone's history
     // has only the one or two sentences PAN said, so the student also gets what the photo showed.
     // Only while the photo is still what the talk is on: added under "how far is the sun from the

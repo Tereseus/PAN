@@ -264,9 +264,15 @@ private fun PeopleList(viewModel: PeopleViewModel, snackbar: SnackbarHostState, 
                 }
             }
         }
-        if (showing == "others") { MetPart(viewModel); return@Column }
+        // Show my code and Scan a code sit at the bottom of every view (board 1239, the owner Dec 5:
+        // they were only under Everyone else).
+        if (showing == "others") {
+            Box(modifier = Modifier.weight(1f)) { MetPart(viewModel) }
+            if (canMeet) MeetBar(viewModel)
+            return@Column
+        }
         val shown = if (current != null && showing != "all") rows.filter { current.id in it.groups } else rows
-        LazyColumn(modifier = Modifier.fillMaxSize()) {
+        LazyColumn(modifier = Modifier.weight(1f).fillMaxWidth()) {
             // A call: who is calling, or who this person is on with. Always in view, whatever is picked.
             rows.firstOrNull { it.id == callingMe }?.let { caller ->
                 item(key = "calling") {
@@ -377,6 +383,7 @@ private fun PeopleList(viewModel: PeopleViewModel, snackbar: SnackbarHostState, 
                 }
             }
         }
+        if (canMeet) MeetBar(viewModel)
     }
 
     if (naming) {
@@ -677,19 +684,7 @@ private val GROUP_IDEAS = listOf("Kids", "Team", "Guests", "Friends")
 @Composable
 private fun MetPart(viewModel: PeopleViewModel) {
     val met by viewModel.met.collectAsState()
-    val canMeet by viewModel.canMeet.collectAsState()
-    val myName by viewModel.myName.collectAsState()
-    val context = LocalContext.current
-    var showing by remember { mutableStateOf(false) }
-    var scanned by remember { mutableStateOf<MeetCard.Card?>(null) }
     var forgetting by remember { mutableStateOf<MetLine?>(null) }
-    val scan = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-        val text = result.data?.getStringExtra("code")
-        if (result.resultCode == Activity.RESULT_OK && text != null) {
-            val card = MeetCard.read(text)
-            if (card == null) viewModel.say("That code is too old, or it is not a ΠAN code. Ask them to show it again.") else scanned = card
-        }
-    }
     LaunchedEffect(Unit) { viewModel.loadMet() }
 
     LazyColumn(modifier = Modifier.fillMaxSize()) {
@@ -697,14 +692,6 @@ private fun MetPart(viewModel: PeopleViewModel) {
             Text("People with their own ΠAN that you have met. You scan their code and they scan yours. Your ΠAN keeps its own record, and you can forget anyone.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
-        }
-        if (canMeet) item {
-            Row(modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = { showing = true }) { Text("Show my code") }
-                OutlinedButton(onClick = {
-                    scan.launch(Intent(context, dev.pan.app.vpn.ScanPairActivity::class.java).putExtra("meet", true))
-                }) { Text("Scan a code") }
-            }
         }
         if (met.isEmpty()) item {
             Text("Nobody yet.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -729,6 +716,43 @@ private fun MetPart(viewModel: PeopleViewModel) {
         }
     }
 
+    forgetting?.let { person ->
+        AlertDialog(
+            onDismissRequest = { forgetting = null },
+            title = { Text("Forget ${person.name}?") },
+            text = { Text("Your ΠAN drops its record of meeting ${person.name}. If they scanned your code, their ΠAN still has theirs.") },
+            confirmButton = { TextButton(onClick = { forgetting = null; viewModel.forgetMet(person) }) { Text("Forget") } },
+            dismissButton = { TextButton(onClick = { forgetting = null }) { Text("Cancel") } },
+        )
+    }
+}
+
+/**
+ * Meeting someone with a ΠAN of their own: show my code, scan theirs (board 1239). A bar at the
+ * bottom of the People tab whatever is picked above; it was only under Everyone else.
+ */
+@Composable
+private fun MeetBar(viewModel: PeopleViewModel) {
+    val myName by viewModel.myName.collectAsState()
+    val context = LocalContext.current
+    var showing by remember { mutableStateOf(false) }
+    var scanned by remember { mutableStateOf<MeetCard.Card?>(null) }
+    val scan = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val text = result.data?.getStringExtra("code")
+        if (result.resultCode == Activity.RESULT_OK && text != null) {
+            val card = MeetCard.read(text)
+            if (card == null) viewModel.say("That code is too old, or it is not a ΠAN code. Ask them to show it again.") else scanned = card
+        }
+    }
+    HorizontalDivider()
+    Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Text("Meet someone with ΠAN", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+        OutlinedButton(onClick = { showing = true }) { Text("Show my code") }
+        OutlinedButton(onClick = {
+            scan.launch(Intent(context, dev.pan.app.vpn.ScanPairActivity::class.java).putExtra("meet", true))
+        }) { Text("Scan") }
+    }
     if (showing) {
         var uri by remember { mutableStateOf<String?>(null) }
         // A code is good for three minutes, so a fresh one is drawn every minute while this is open.
@@ -764,15 +788,6 @@ private fun MetPart(viewModel: PeopleViewModel) {
         )
     }
 
-    forgetting?.let { person ->
-        AlertDialog(
-            onDismissRequest = { forgetting = null },
-            title = { Text("Forget ${person.name}?") },
-            text = { Text("Your ΠAN drops its record of meeting ${person.name}. If they scanned your code, their ΠAN still has theirs.") },
-            confirmButton = { TextButton(onClick = { forgetting = null; viewModel.forgetMet(person) }) { Text("Forget") } },
-            dismissButton = { TextButton(onClick = { forgetting = null }) { Text("Cancel") } },
-        )
-    }
 }
 
 /** One line about a call, with the one thing to do about it. */
