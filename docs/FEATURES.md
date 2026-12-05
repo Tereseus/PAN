@@ -4534,6 +4534,10 @@ the "Feature index" at the top points to each.
   then the next path in its order, and the result is reported to the hub. "That didn't work"
   said alone reports the last music path as failed and tries the next (`DIDNT_WORK`, line 236).
   A `navigate` action opens Google Maps navigation. `show_notification` is logged as not built.
+  Spotify (Dec 5, app 0.5.112): Android play-from-search (`MEDIA_PLAY_FROM_SEARCH` to
+  com.spotify.music) starts the best match with no screen taps. Before, a `spotify:search:` link
+  only opened the search page while ΠAN said it was playing; that link is now the fallback, with
+  a line saying it only opened the search. Not yet tried on his phone.
   Also in docs/INSTALL-PLAN.md.
 
 - **Notes on the phone: Slack replies, alerts, spoken notes, calls (`service/PanForegroundService.kt:1169` `startSlackPolling`, `:1285`, `:1414`, `:3495`; first in git Aug 8).**

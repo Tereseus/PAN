@@ -125,7 +125,23 @@ class ResistanceClient(
         }
     }
 
+    // Dec 5: the search link only opened Spotify's search page, while ΠAN said "Playing". Android's
+    // play-from-search asks Spotify to start the best match itself, with no screen tapping. The
+    // search page stays as the fallback, and then ΠAN says what it really did.
     private fun trySpotify(context: Context, query: String): PlayResult {
+        try {
+            val play = Intent(android.provider.MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH).apply {
+                setPackage("com.spotify.music")
+                putExtra(android.app.SearchManager.QUERY, query)
+                putExtra(android.provider.MediaStore.EXTRA_MEDIA_FOCUS, "vnd.android.cursor.item/*")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(play)
+            Log.i(TAG, "Spotify play-from-search: $query")
+            return PlayResult(true, null, "Playing $query on Spotify.")
+        } catch (e: Exception) {
+            Log.w(TAG, "Spotify play-from-search failed (${e.message}), opening its search")
+        }
         return try {
             val intent = Intent(Intent.ACTION_VIEW).apply {
                 data = Uri.parse("spotify:search:${Uri.encode(query)}")
@@ -133,7 +149,7 @@ class ResistanceClient(
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             context.startActivity(intent)
-            PlayResult(true, null, "Playing $query on Spotify.")
+            PlayResult(true, null, "I opened Spotify's search for $query. Tap the song to start it.")
         } catch (e: Exception) {
             PlayResult(false, "Spotify not available: ${e.message}", null)
         }
