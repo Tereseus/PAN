@@ -27,7 +27,8 @@ export function claimsDeed(reply) {
 
 /** The turn carries something a device or the hub will do. */
 export function carriesDeed(r = {}) {
-  return !!((Array.isArray(r.actions) && r.actions.length) || r.camera || r.route || r.desktopAction || r.action || r.mute || r.listen_mode
+  // tools_done: what his smart model's tools did on the hub this turn (smart-tools.js, board 1250).
+  return !!((Array.isArray(r.actions) && r.actions.length) || (Array.isArray(r.tools_done) && r.tools_done.length) || r.camera || r.route || r.desktopAction || r.action || r.mute || r.listen_mode
     || r.entity_id || (r.intent && !['query', 'chat', 'conversation', 'answer', 'ambient', 'cancelled'].includes(r.intent)));
 }
 

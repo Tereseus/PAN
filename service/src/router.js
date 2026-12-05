@@ -42,6 +42,7 @@ import { REPORT_MAX, reportFrom, startsWithShow, spokenFromReport, sendReport } 
 import { noteAnswerer } from './answered-by.js';
 import { scrubLevel } from './scrub-level.js';
 import { smartContext, memoryTurn } from './smart-context.js';
+import { turnEffects, toolsDid } from './memory-tool.js';
 import { talkSheetStart, talkSheetActs, talkSheetReply, talkSheetMode, talkSheetAfter } from './talk-sheet/index.js';
 import { projectTurn, projectAnswerModel, projectReply, projectListTurn } from './projects.js';
 import { recordTiming, step } from './voice-timing.js';
@@ -124,7 +125,9 @@ import { mediaTurn } from './media-ask.js';
 import { stakesFind, stakesPrompt } from './stakes.js';
 // The model's reply on a held turn: no made-up save (honestReply), no yes to what an email or page
 // tells an assistant to do (guardReply).
-const checkedReply = (text, history, reply) => guardReply(text, honestReply(text, reply), history);
+// did: a tool of his smart model really did something this turn (smart-tools.js), so a reply that
+// says so is not "I didn't save that".
+const checkedReply = (text, history, reply, did = false) => guardReply(text, did ? reply : honestReply(text, reply), history);
 // ΠAN's own name, as the phone writes it down.
 const OWN_NAME = /^(?:pan|pam|pann|panne|παν|πan|ΠAN)$/i;
 // An opinion with nothing in it that changes: the web lookup is skipped (worldAsk).
@@ -2936,7 +2939,7 @@ async function* holdTurn(text, context, withProsody) {
   const chain = [...new Set([smart ? smartModel() : '', worldModel(dev)].filter(Boolean))];
   if (!chain.length) { floorHold.release(dev); return all; }
   let extra = '';
-  if (smart) { try { extra = await smartContext({ device: dev, line: all, owner: memoryTurn(context) }); } catch {} }
+  if (smart) { try { extra = await smartContext({ device: dev, line: all, owner: memoryTurn(context), turn: context }); } catch {} }
   const prompt = smartMorePrompt('HOLD', all, voiceHistoryBlock(context.conversation_history), undefined, extra);
   try { recordTiming({ turn: context.turn_id, device: dev, stage: 'path', path: 'floor_hold' }); } catch {}
   const opts = { callerClass: 'voice', caller: 'router-floor-hold', _skipAnonymize: false, source: context.source, device_id: dev, signal: context.signal || null,
@@ -3788,7 +3791,16 @@ export async function* routeStream(text, context = {}) {
   const wantTok = wantTurnStarted();
   // The talk sheet's command line for this turn is written once the turn has ended (talk-sheet/,
   // board 1206): the reply never waits for it.
-  try { return yield* routeStreamTurn(text, context); } finally { wantTurnEnded(wantTok); talkSheetAfter(context); }
+  // What his smart model's tools asked of the phone this turn (a photo, a timer: smart-tools.js,
+  // board 1250) goes with the done event, as the router's own paths send them.
+  const it = routeStreamTurn(text, context);
+  try {
+    for (;;) {
+      const r = await it.next();
+      if (r.done) return r.value;
+      yield r.value?.type === 'done' ? turnEffects(r.value, context.turn_id) : r.value;
+    }
+  } finally { try { await it.return?.(); } catch {} wantTurnEnded(wantTok); talkSheetAfter(context); }
 }
 
 async function* routeStreamTurn(text, context = {}) {
@@ -4826,7 +4838,7 @@ answer an earlier question, and do not narrate what the context blocks mention.`
   // his own Claude's memory index and closest notes on his own turns (owner-memory.js, Dec 5).
   const smartExtra = async () => {
     try {
-      return await smartContext({ device: context.device_id, project: projectContext, place: situationLine || '', line: text, owner: memoryTurn(context) });
+      return await smartContext({ device: context.device_id, project: projectContext, place: situationLine || '', line: text, owner: memoryTurn(context), turn: context });
     } catch { return ''; }
   };
   // Given it on every turn (hub bench, 2026-11-03), Syrinx used it well when asked ("You're in
@@ -5789,7 +5801,7 @@ answer an earlier question, and do not narrate what the context blocks mention.`
     }
     // Held whole (claimCheck): a reply that says it kept or set something no code did is replaced.
     if (claimCheck && lastLen === 0 && held && !held.startsWith('[')) {
-      const honest = checkedReply(text, context.conversation_history, held);
+      const honest = checkedReply(text, context.conversation_history, held, toolsDid(context.turn_id));
       if (honest !== held) {
         console.log(`[routeStream] the model claimed a save no code did: ${JSON.stringify(held.slice(0, 80))} -> honest line`);
         held = honest;
@@ -5926,7 +5938,7 @@ answer an earlier question, and do not narrate what the context blocks mention.`
         console.log(`[routeStream] statement to PAN, re-asked the cloud model: ${JSON.stringify(r.slice(0, 80))}`);
         if (r && !r.startsWith('[')) {
           const c = trailingQuestionCut(r, 'query');
-          const reply = checkedReply(text, context.conversation_history, speakable(c >= 0 ? r.slice(0, c) : r).trim());
+          const reply = checkedReply(text, context.conversation_history, speakable(c >= 0 ? r.slice(0, c) : r).trim(), toolsDid(context.turn_id));
           if (reply) {
             yield { type: 'done', result: withProsody({ ...parsed, intent: 'query', response: reply, addressed: 0.5, hold_ms: ADDRESSED_HOLD_MS, importance: 0.3 }) };
             return;
@@ -6054,7 +6066,7 @@ answer an earlier question, and do not narrate what the context blocks mention.`
         if (c >= 0) reply = reply.slice(0, c).trim();
       }
       if (reply.startsWith('[')) reply = '';   // a placeholder is never spoken
-      if (claimCheck && lastLen === 0) reply = checkedReply(text, context.conversation_history, reply);   // not spoken yet: no made up save
+      if (claimCheck && lastLen === 0) reply = checkedReply(text, context.conversation_history, reply, toolsDid(context.turn_id));   // not spoken yet: no made up save
       yield { type: 'done', result: withProsody({ ...parsed, addressed, response: reply }) };
     } else {
       yield { type: 'done', result: withProsody({ intent: 'query', response: "I didn't catch that — could you try again?", importance: 0.4 }) };

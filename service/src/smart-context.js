@@ -21,7 +21,7 @@ import { get } from './db.js';
 import { scrubLevel } from './scrub-level.js';
 import { sheetFor, render } from './talk-sheet/sheet.js';
 import { ownerMemoryFor } from './owner-memory.js';
-import { grantSearch, searchLine } from './memory-tool.js';
+import { grantSearch, searchLine, turnRecord } from './memory-tool.js';
 import { smartModel } from './smart-model-pick.js';
 
 export const CONTEXT_LIMITS = { who: 300, memory: 16_500, sheet: 1200, project: 3500, place: 300 };
@@ -72,14 +72,16 @@ export const memoryTurn = (context = {}) => !context.person && context.voice_his
 /**
  * The whole extra context for one turn, by the hub's scrub level. line: what he said, for the memory
  * notes closest to it; owner: the turn is his own (memoryTurn above). His memory goes only
- * when both the level is 'off' and the turn is his.
+ * when both the level is 'off' and the turn is his. turn: the router's context for the turn, so the
+ * key's tools act for it (smart-tools.js, board 1250).
  */
-export async function smartContext({ device = '', project = '', place = '', line = '', owner = false } = {}) {
+export async function smartContext({ device = '', project = '', place = '', line = '', owner = false, turn = null } = {}) {
   const level = scrubLevel();
   const open = level === 'off';
   const memory = open && owner ? await ownerMemoryFor(line) : '';
   // His own turn at level 'off': a key for this line, so the search tool answers it and nobody else's.
   // Only his Claude has the tool wired (smart-ready.js, llm.js); another smart model gets no such line.
-  const search = open && owner && String(smartModel()).startsWith('anthropic:') ? searchLine(grantSearch()) : '';
+  const search = open && owner && String(smartModel()).startsWith('anthropic:')
+    ? searchLine(grantSearch(Date.now(), undefined, turnRecord({ device_id: device, ...(turn || {}) }, line))) : '';
   return assembleContext({ who: open ? whoHeIs() : '', memory, sheet: sheetText(device, { open }), project: open ? project : '', place, level, search });
 }

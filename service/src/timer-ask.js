@@ -121,7 +121,7 @@ export function reminderAsk(text, now = new Date()) {
   return { ...c, label: what ? what.charAt(0).toUpperCase() + what.slice(1) : 'Reminder' };
 }
 
-function sayLength(s) {
+export function sayLength(s) {
   const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
   const parts = [];
   if (h) parts.push(`${h} ${h === 1 ? 'hour' : 'hours'}`);
@@ -129,7 +129,7 @@ function sayLength(s) {
   if (sec) parts.push(`${sec} ${sec === 1 ? 'second' : 'seconds'}`);
   return parts.join(' and ');
 }
-function sayClock({ hour, minute }) {
+export function sayClock({ hour, minute }) {
   const h12 = hour % 12 === 0 ? 12 : hour % 12;
   return `${h12}${minute ? ':' + String(minute).padStart(2, '0') : ''} ${hour < 12 ? 'AM' : 'PM'}`;
 }

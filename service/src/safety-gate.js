@@ -203,6 +203,8 @@ export function outwardAction(action = {}) {
   if (intent === 'claude_control') return `send "${clip(action.text)}" to Claude`;
   if (intent === 'task') return `hand "${clip(action.text)}" to a Claude session`;
   if (intent === 'home') return `switch ${clip(action.target || action.query || 'a device', 40)} ${action.action || ''}`.trim();
+  // A tool of his smart model (smart-tools.js, board 1250): it says itself what it would do.
+  if (intent === 'smart_tool') return action.what ? String(action.what) : null;
   if (intent === 'terminal' && /^(?:pipe|send-text)$/.test(String(action.action || ''))) return `type "${clip(action.text)}" into a terminal`;
   if (intent === 'browser') {
     const act = String(action.action || 'list_tabs');
@@ -228,8 +230,10 @@ export function actionGate(action = {}, text = '', context = {}, { heldOutside =
   const other = context.voice_his === false || context.wearer === false || !!context.person;
   // An everyday act (a light, a plug) with no voice verdict at all (the car unit, the pendant,
   // voice ID unsure) goes ahead as before; an explicit other voice never. Text into Claude, a
-  // PowerShell line and browser clicks still need his voice.
-  const everyday = action.intent === 'home' && !other;
+  // PowerShell line and browser clicks still need his voice. His smart model's tools (smart-tools.js)
+  // do what the router's own paths for the same acts do (a thread send, a photo, a timer, a note),
+  // and those take a turn with no voice verdict too; an explicit other voice never.
+  const everyday = (action.intent === 'home' || action.intent === 'smart_tool') && !other;
   if (!everyday && !isOwnerTurn(context)) {
     return { intent: 'query', speech_act: 'command', addressed: 1, importance: 0.5, reason: 'safety_other_voice', safety: { level: 2, kind: 'outward', decision: 'refused' },
       response: other ? "That's not your voice to me, so I won't do that. Only the owner of this phone can ask."

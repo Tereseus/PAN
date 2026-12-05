@@ -30,7 +30,7 @@ import { get, run } from './db.js';
 import { claudeProgram, claudeConfigDir } from './smart-model.js';
 import { smartModel } from './smart-model-pick.js';
 import { scrubLevel } from './scrub-level.js';
-import { memoryMcpConfig, MEMORY_TOOL_ALLOWED } from './memory-tool.js';
+import { memoryMcpConfig, SMART_TOOLS_ALLOWED } from './memory-tool.js';
 
 export const READY = {
   MAX_TURNS: 8,          // lines before a fresh program (its context stays small)
@@ -52,14 +52,15 @@ export function claudeModelName(model) {
 }
 
 /**
- * The arguments the program runs with, after the program itself. mcp: the one ΠAN memory search
- * endpoint (memory-tool.js, board 1243) with its tool allowed, or none: no MCP servers at all.
+ * The arguments the program runs with, after the program itself. mcp: the one ΠAN endpoint
+ * (memory-tool.js, board 1243; its tools, smart-tools.js, board 1250) with its tools allowed
+ * (allowed: one name, or a list), or none: no MCP servers at all.
  */
 export function readyArgs(modelName, system = SYSTEM, mcp = null) {
   return ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose',
     '--include-partial-messages', '--model', modelName, '--system-prompt', system,
     '--tools', '', '--setting-sources', '', '--strict-mcp-config', '--mcp-config', JSON.stringify(mcp?.config || { mcpServers: {} }),
-    ...(mcp ? ['--allowedTools', mcp.allowed] : []),
+    ...(mcp ? ['--allowedTools', [].concat(mcp.allowed).join(',')] : []),
     '--no-session-persistence', '--disable-slash-commands'];
 }
 
@@ -156,9 +157,10 @@ class KeptClaude {
       CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1', CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS: '1' };
     const t0 = Date.now();
     try {
-      // His smart model may search ΠAN's memory (memory-tool.js, board 1243): only on a hub at scrub
-      // level 'off'; each line still needs a key of his own turn for the tool to answer.
-      const mcp = scrubLevel() === 'off' ? { config: memoryMcpConfig(), allowed: MEMORY_TOOL_ALLOWED } : null;
+      // His smart model may search ΠAN's memory (memory-tool.js, board 1243) and use ΠAN's own tools
+      // (smart-tools.js, board 1250): only on a hub at scrub level 'off'; each line still needs a key
+      // of his own turn for a tool to answer.
+      const mcp = scrubLevel() === 'off' ? { config: memoryMcpConfig(), allowed: SMART_TOOLS_ALLOWED } : null;
       this.proc = spawn(how.cmd, [...how.pre, ...readyArgs(this.name, SYSTEM, mcp)], { cwd: dir, env, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
     } catch (e) { console.log(`[smart-ready] could not start Claude: ${e.message}`); this.dead = true; return false; }
     this.proc.stdout.setEncoding('utf8');

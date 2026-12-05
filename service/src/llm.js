@@ -30,7 +30,7 @@ export { claudeConfigDir } from './smart-model.js';
 import { claudeConfigDir } from './smart-model.js';
 import { readyFor } from './smart-ready.js';
 import { scrubLevel, patternScrubAt, namesMaskAt } from './scrub-level.js';
-import { memoryMcpConfig, MEMORY_TOOL_ALLOWED, MEMORY_TOOL } from './memory-tool.js';
+import { memoryMcpConfig, SMART_TOOLS_ALLOWED, MEMORY_TOOL, noteToolPrompt } from './memory-tool.js';
 const SEARCH_KEY_IN = new RegExp(`${MEMORY_TOOL.name} tool, key [A-Za-z0-9_-]{8,}`);
 
 /**
@@ -44,11 +44,12 @@ const SEARCH_KEY_IN = new RegExp(`${MEMORY_TOOL.name} tool, key [A-Za-z0-9_-]{8,
 export function sdkPlainOptions(model, abortController, caller = 'unknown', search = false) {
   const cfg = claudeConfigDir();
   return {
-    // search: his own turn may search ΠAN's memory (memory-tool.js, board 1243): the one endpoint,
-    // its one tool allowed, and turns enough to search and answer.
-    model, maxTurns: search ? 4 : 1, persistSession: false, permissionMode: 'default', abortController,
+    // search: his own turn may search ΠAN's memory (memory-tool.js, board 1243) and use ΠAN's own
+    // tools (smart-tools.js, board 1250): the one endpoint, its tools allowed, and turns enough to
+    // search, act and answer.
+    model, maxTurns: search ? 6 : 1, persistSession: false, permissionMode: 'default', abortController,
     tools: [], settingSources: [], mcpServers: search ? memoryMcpConfig().mcpServers : {}, strictMcpConfig: true, cwd: osTmpdir(),
-    ...(search ? { allowedTools: [MEMORY_TOOL_ALLOWED] } : {}),
+    ...(search ? { allowedTools: SMART_TOOLS_ALLOWED.slice() } : {}),
     env: { ...process.env, ...(cfg ? { CLAUDE_CONFIG_DIR: cfg } : {}), CLAUDE_AGENT_SDK_CLIENT_APP: `pan-server/${caller}`,
       ENABLE_CLAUDEAI_MCP_SERVERS: 'false', CLAUDE_CODE_DISABLE_CLAUDE_MDS: '1',
       CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1', CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS: '1' },
@@ -736,6 +737,8 @@ async function* askAIStreamRaw(rawPrompt, { model, timeout = 20000, maxTokens = 
       // The person's smart model kept open (smart-ready.js): the first word in about a second
       // instead of starting Claude for every line. Fails before its first word: the usual way.
       streamUsage = { input_tokens: 0, output_tokens: 0 };
+      // Outside text in a keyed prompt: its tools change nothing this turn (smart-tools.js).
+      noteToolPrompt(prompt);
       let any = false;
       try {
         for await (const chunk of keptOpen.ask(prompt, { signal: controller.signal, usage: streamUsage })) { any = true; yield chunk; }
@@ -1066,6 +1069,7 @@ async function askAIRaw(rawPrompt, { model, timeout = 15000, maxTokens = 300, ca
           try {
             // A line of his own turn carries a search key (smart-context.js): its tool is on for it.
             const search = scrubLevel() === 'off' && SEARCH_KEY_IN.test(prompt);
+            if (search) noteToolPrompt(prompt);
             const q = sdkQuery({ prompt, options: sdkPlainOptions(model, controller, caller, search) });
             let text = '';
             let usage = null;

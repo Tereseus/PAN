@@ -97,7 +97,7 @@ export function toYou(s) {
   return out;
 }
 
-function noteRow(body, source) {
+export function noteRow(body, source) {
   return insert(`INSERT INTO memory_items (item_type, content, context, confidence, classified_at, org_id)
     VALUES ('note', :c, :ctx, 1.0, datetime('now','localtime'), 'org_personal')`,
   { ':c': body.slice(0, 2000), ':ctx': JSON.stringify({ source }) });

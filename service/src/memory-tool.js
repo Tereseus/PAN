@@ -7,6 +7,8 @@
 // (account, card and ID numbers, passwords, keys and tokens) never goes out.
 //
 // One read-only tool, search_memory, on its own MCP endpoint (routes/mcp-pan.js /mcp/pan/smart).
+// Since board 1250 (Dec 5) the same endpoint and key also carry ΠAN's own acts and reads
+// (smart-tools.js); the key now carries its turn, so every tool knows whose line it acts for.
 // The kept Claude program (smart-ready.js) and the one-off Claude path (llm.js) are both pointed at
 // it. Who may use it is decided per turn, here: a line on the owner's own turn at scrub level 'off'
 // carries a short-lived key in its prompt (smart-context.js), and the tool answers only with a key
@@ -18,10 +20,18 @@
 import { randomBytes } from 'crypto';
 import { searchHit } from './mcp/pan-tools.js';
 import { get } from './db.js';
+import { benchContext, isBench } from './bench-context.js';
+import { hasOutsideBesides } from './outside-text.js';
 
 export const MEMORY_TOOL = { name: 'search_memory', server: 'panmem', keyMs: 5 * 60_000, limit: 10, maxLimit: 20, hitChars: 700 };
 /** The tool's name as Claude's allowed-tools list writes it. */
 export const MEMORY_TOOL_ALLOWED = `mcp__${MEMORY_TOOL.server}__${MEMORY_TOOL.name}`;
+// ΠAN's own acts and reads on the same endpoint, same key (smart-tools.js, board 1250): what the hub
+// already does from a voice line, so his smart model uses it instead of saying it can't.
+export const SMART_TOOL_NAMES = ['list_threads', 'thread_last_answer', 'send_to_thread', 'take_photo', 'last_photo',
+  'set_timer', 'set_alarm', 'save_note', 'save_rule', 'list_rules', 'what_screens_show', 'home_list', 'home_switch'];
+/** Every tool on the endpoint, as the allowed-tools list writes them. */
+export const SMART_TOOLS_ALLOWED = [MEMORY_TOOL_ALLOWED, ...SMART_TOOL_NAMES.map((n) => `mcp__${MEMORY_TOOL.server}__${n}`)];
 
 /** This server's own address, for the tool's endpoint and its search: dev's port on the dev server. */
 export function ownBase() {
@@ -39,29 +49,104 @@ export function searchBase() {
   }
   return ownBase();
 }
-/** The MCP config the Claude program runs with: the one search endpoint and nothing else. */
+/** The MCP config the Claude program runs with: the one ΠAN endpoint and nothing else. */
 export function memoryMcpConfig(base = ownBase()) {
   return { mcpServers: { [MEMORY_TOOL.server]: { type: 'http', url: `${base}/mcp/pan/smart` } } };
 }
 
 // ---- keys: which turns may search ----
 
-const keys = new Map();   // key -> expires at
-/** A key for one turn's prompt. */
-export function grantSearch(now = Date.now(), ms = MEMORY_TOOL.keyMs) {
-  for (const [k, t] of keys) if (t <= now) keys.delete(k);
+const keys = new Map();    // key -> { until, turn }
+const turns = new Map();   // turn id -> the turn's record (one per turn, however many keys it got)
+
+/**
+ * What the tools need to know of the turn a key was made for (smart-tools.js): who spoke, on which
+ * device, his line and the talk before it (for the safety gate), whether it is a test or a Don't
+ * remember turn, and whether outside text was read this turn. effects: what the turn's reply must
+ * carry to the phone (router.js routeStream adds them to the done event).
+ */
+export function turnRecord(context = {}, line = '') {
+  const device = String(context.device_id || '');
+  const store = benchContext.getStore();
+  return {
+    turn_id: context.turn_id || null, device_id: device || null, source: String(context.source || ''),
+    person: !!context.person, voice_his: context.voice_his, wearer: context.wearer,
+    text: String(line || ''), history: String(context.conversation_history || ''),
+    canCamera: !!context.canCamera,
+    bench: isBench() || /-bench$/.test(device) || /benchmark|regression/.test(String(context.source || '')),
+    forget: !!store?.forget, outside: false, closed: false,
+    effects: { actions: [], camera: false, done: [] },
+  };
+}
+
+/** A key for one turn's prompt. turn: its record (turnRecord); the same turn keeps one record. */
+export function grantSearch(now = Date.now(), ms = MEMORY_TOOL.keyMs, turn = null) {
+  for (const [k, v] of keys) if (v.until <= now) keys.delete(k);
+  for (const [id, r] of turns) if (!r.until || r.until <= now) turns.delete(id);
+  let rec = turn;
+  if (rec?.turn_id) {
+    const had = turns.get(rec.turn_id);
+    if (had) { had.text = rec.text || had.text; rec = had; }
+    else turns.set(rec.turn_id, rec);
+  }
+  if (rec) rec.until = Math.max(rec.until || 0, now + ms);
   const k = randomBytes(9).toString('base64url');
-  keys.set(k, now + ms);
+  keys.set(k, { until: now + ms, turn: rec });
   return k;
 }
 /** Whether a key is live. */
 export function searchKeyLive(key, now = Date.now()) {
-  const t = keys.get(String(key || ''));
-  return !!t && t > now;
+  const v = keys.get(String(key || ''));
+  return !!v && v.until > now;
+}
+/** The turn record a live key was made for, or null. */
+export function turnOfKey(key, now = Date.now()) {
+  const v = keys.get(String(key || ''));
+  return v && v.until > now ? v.turn || null : null;
+}
+/** Outside text was read this turn (a search result, a thread's answer, a photo's words). */
+export function markOutside(key) {
+  const r = turnOfKey(key);
+  if (r) r.outside = true;
+}
+// The key as the prompt line writes it (searchLine).
+const KEY_IN = new RegExp(`${MEMORY_TOOL.name} tool, key ([A-Za-z0-9_-]{8,})`);
+/**
+ * Called with the whole prompt as it goes to his Claude (llm.js): a prompt that holds outside text
+ * (web notes, a photo's words, a thread's answer in the talk) marks its turn the way the router's
+ * own action gate does (hasOutsideBesides: window titles do not count).
+ */
+export function noteToolPrompt(prompt) {
+  const p = typeof prompt === 'string' ? prompt : JSON.stringify(prompt ?? '');
+  const k = p.match(KEY_IN)?.[1];
+  if (k && hasOutsideBesides(p)) markOutside(k);
+}
+/** Pure: the done event with what this turn's tools asked of the phone, or as it was. */
+export function withEffects(ev, rec) {
+  const e = rec?.effects;
+  if (!ev || ev.type !== 'done' || !e || (!e.actions.length && !e.camera && !e.done.length)) return ev;
+  const result = { ...(ev.result || {}) };
+  if (e.actions.length) result.actions = [...(Array.isArray(result.actions) ? result.actions : []), ...e.actions];
+  if (e.camera) result.camera = true;
+  result.tools_done = e.done.slice();
+  return { ...ev, result };
+}
+/** The turn's done event with its tools' effects (router.js routeStream); the turn is then over. */
+export function turnEffects(ev, turnId) {
+  const rec = turnId ? turns.get(turnId) : null;
+  if (!rec || rec.closed) return ev;
+  rec.closed = true;
+  return withEffects(ev, rec);
+}
+/** Whether a tool did something on this turn (router.js: no "I didn't save that" over a real save). */
+export function toolsDid(turnId) {
+  const rec = turnId ? turns.get(turnId) : null;
+  return !!rec?.effects.done.length;
 }
 /** The line his smart model gets with the key (smart-context.js). */
 export function searchLine(key) {
-  return `You can search his ΠAN memory with the ${MEMORY_TOOL.name} tool, key ${key}: every Claude thread of his, what they did and reported, his voice talks and notes. Use it when the answer depends on his past work, his projects or his threads (for example what a thread last fixed or decided), and the notes above do not hold it. Results with every word of the search come first, newest first, so for what a thread or project did last, search its name alone; try other words once if nothing fits. Each result has its date: say how recent it is when that matters. Then answer in a sentence or two from what you found. Do not say you searched unless it matters.`;
+  return `You can search his ΠAN memory with the ${MEMORY_TOOL.name} tool, key ${key}: every Claude thread of his, what they did and reported, his voice talks and notes. Use it when the answer depends on his past work, his projects or his threads (for example what a thread last fixed or decided), and the notes above do not hold it. Results with every word of the search come first, newest first, so for what a thread or project did last, search its name alone; try other words once if nothing fits. Each result has its date: say how recent it is when that matters. Then answer in a sentence or two from what you found. Do not say you searched unless it matters.`
+    + ` The same key works ΠAN's own tools for him: his Claude threads (list them, read one's last answer, send one a message), his phone's camera (a new photo, the last one), timers and alarms on his phone, notes, rules he gives you, what his screens show, and his home's lights and plugs. When he asks for one of these, use the tool; never say you can't do what a tool here does.`;
 }
 
 // ---- the scrub: money and secret formats ----
