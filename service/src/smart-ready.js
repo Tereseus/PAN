@@ -29,6 +29,8 @@ import path from 'node:path';
 import { get, run } from './db.js';
 import { claudeProgram, claudeConfigDir } from './smart-model.js';
 import { smartModel } from './smart-model-pick.js';
+import { scrubLevel } from './scrub-level.js';
+import { memoryMcpConfig, MEMORY_TOOL_ALLOWED } from './memory-tool.js';
 
 export const READY = {
   MAX_TURNS: 8,          // lines before a fresh program (its context stays small)
@@ -49,11 +51,15 @@ export function claudeModelName(model) {
   return m.startsWith('anthropic:') ? m.slice('anthropic:'.length) : '';
 }
 
-/** The arguments the program runs with, after the program itself. */
-export function readyArgs(modelName, system = SYSTEM) {
+/**
+ * The arguments the program runs with, after the program itself. mcp: the one ΠAN memory search
+ * endpoint (memory-tool.js, board 1243) with its tool allowed, or none: no MCP servers at all.
+ */
+export function readyArgs(modelName, system = SYSTEM, mcp = null) {
   return ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose',
     '--include-partial-messages', '--model', modelName, '--system-prompt', system,
-    '--tools', '', '--setting-sources', '', '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}',
+    '--tools', '', '--setting-sources', '', '--strict-mcp-config', '--mcp-config', JSON.stringify(mcp?.config || { mcpServers: {} }),
+    ...(mcp ? ['--allowedTools', mcp.allowed] : []),
     '--no-session-persistence', '--disable-slash-commands'];
 }
 
@@ -76,6 +82,8 @@ export function readLine(line) {
   if (j.type === 'stream_event' && j.event?.type === 'content_block_delta' && j.event.delta?.type === 'text_delta' && j.event.delta.text) {
     return { kind: 'text', text: j.event.delta.text };
   }
+  // A new message after a tool call: the words before it and after it are kept apart.
+  if (j.type === 'stream_event' && j.event?.type === 'message_start') return { kind: 'turn' };
   if (j.type === 'result') {
     return { kind: 'done', ok: j.subtype === 'success' && !j.is_error, usage: j.usage || null, text: typeof j.result === 'string' ? j.result : '' };
   }
@@ -148,7 +156,10 @@ class KeptClaude {
       CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1', CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS: '1' };
     const t0 = Date.now();
     try {
-      this.proc = spawn(how.cmd, [...how.pre, ...readyArgs(this.name)], { cwd: dir, env, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+      // His smart model may search ΠAN's memory (memory-tool.js, board 1243): only on a hub at scrub
+      // level 'off'; each line still needs a key of his own turn for the tool to answer.
+      const mcp = scrubLevel() === 'off' ? { config: memoryMcpConfig(), allowed: MEMORY_TOOL_ALLOWED } : null;
+      this.proc = spawn(how.cmd, [...how.pre, ...readyArgs(this.name, SYSTEM, mcp)], { cwd: dir, env, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
     } catch (e) { console.log(`[smart-ready] could not start Claude: ${e.message}`); this.dead = true; return false; }
     this.proc.stdout.setEncoding('utf8');
     this.proc.stdout.on('data', (d) => {
@@ -204,6 +215,7 @@ class KeptClaude {
         if (!queue.length) await new Promise((r) => { wake = r; });
         const r = queue.shift();
         if (r.kind === 'text') { any = true; yield r.text; }
+        else if (r.kind === 'turn') { if (any) yield ' '; }
         else if (r.kind === 'done') {
           how = 'done';
           if (usage && r.usage) { usage.input_tokens = r.usage.input_tokens || 0; usage.output_tokens = r.usage.output_tokens || 0; }

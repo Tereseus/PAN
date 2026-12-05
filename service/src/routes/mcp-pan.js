@@ -72,6 +72,37 @@ async function handle(req, res) {
   }
 }
 
+// His smart model's one tool (memory-tool.js, board 1243): search ΠAN's memory, read only, scrubbed of
+// money and secret formats, and only with a key live for one of his own turns. Nothing else is on
+// this endpoint, so the smart model can never write, run or reach anything else through it.
+async function handleSmart(req, res) {
+  try {
+    const { z } = await import('zod');
+    const { MEMORY_TOOL, searchKeyLive, searchMemory } = await import('../memory-tool.js');
+    const server = new McpServer({ name: MEMORY_TOOL.server, version: '1.0.0' });
+    server.tool(MEMORY_TOOL.name,
+      'Search his ΠAN memory: his Claude threads (what each did and reported), his voice talks, his notes on his things. Needs the key from the message. Short queries of distinctive words work best.',
+      { q: z.string(), key: z.string(), limit: z.number().optional() },
+      async ({ q, key, limit }) => {
+        if (!searchKeyLive(key)) return { content: [{ type: 'text', text: 'Not available for this line.' }], isError: true };
+        try {
+          const r = await searchMemory(q, limit);
+          console.log(`[memory-tool] searched: ${r.events.length} events, ${r.notes.length} notes`);
+          return { content: [{ type: 'text', text: JSON.stringify(r) }] };
+        } catch (e) { return { content: [{ type: 'text', text: `Search failed: ${e.message}` }], isError: true }; }
+      });
+    const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
+    res.on('close', () => { try { transport.close(); } catch {} try { server.close(); } catch {} });
+    await server.connect(transport);
+    await transport.handleRequest(req, res, req.body);
+  } catch (e) {
+    if (!res.headersSent) res.status(500).json({ jsonrpc: '2.0', error: { code: -32603, message: 'Internal server error: ' + e.message }, id: null });
+  }
+}
+router.post('/smart', handleSmart);
+router.get('/smart', handleSmart);
+router.delete('/smart', handleSmart);
+
 router.post('/',   handle);
 router.get('/',    handle);
 router.delete('/', handle);

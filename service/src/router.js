@@ -482,7 +482,7 @@ function worldCloudWebAlways() {
 // Words that tie a world question to him or to where he is: such a line stays on the hub.
 const HIS_WORLD = /\b(?:my|mine|our|ours|we|us|here|near(?:by)?|around (?:me|here)|local|this area|my area|where i)\b/i;
 // The lines "use the smart model more" sends up (smart-more.js): real thought, and something to come up with.
-const SMART_MORE_KINDS = new Set(['THINK', 'ASKED', 'LOST', 'ABOUT_TALK', 'KIND', 'PROJECT']);
+const SMART_MORE_KINDS = new Set(['THINK', 'ASKED', 'LOST', 'ABOUT_TALK', 'KIND', 'PROJECT', 'RECALL']);
 const HUB_TEMPERATURE = 0.3;   // steadier facts: at the default, phi4-mini named Inception once and Interstellar the next time (Nov 16)
 const HUB_SENTENCES = 3;       // a hub model's spoken reply stops after this many sentences (plainAsReply)
 const WORLD_LOCAL_MS = 4000;   // a hub model reads the prompt before its first word; past this the voice model answers
@@ -4372,6 +4372,12 @@ async function* routeStreamTurn(text, context = {}) {
   // #NEW-1: intent-gated memory lookup (mirror of handleUnified). Pure
   // conversation never touches FTS5/vector; only explicit recall sniff does.
   let memoryContext = '';
+  // His smart model may search ΠAN's memory itself (memory-tool.js, board 1243): his own turn, level
+  // 'off', his Claude, everything sent to it. Then a question about his past that the quick search
+  // below finds nothing for goes up to it (RECALL) instead of "nothing saved" said in code.
+  let memorySearchUp = false;
+  const memorySearchOn = () => scrubLevel() === 'off' && memoryTurn(context) && String(smartModel()).startsWith('anthropic:')
+    && smartMoreAll(context.device_id) && smartMoreNow();
   // A question about the past, not a story with the same words in it (recall-gate.js): "You
   // won't believe what happened today" searched memory and got "nothing recorded about believe".
   if (!interpreting && !context.clean && asksAboutPast(text, RECALL_RE)) {
@@ -4460,6 +4466,10 @@ async function* routeStreamTurn(text, context = {}) {
       // It is in the conversation he is having right now, which the model is given
       // below. No memory block: "found nothing, say so" would make it refuse.
       memoryContext = '';
+    } else if (memorySearchOn()) {
+      // The quick search missed; his smart model searches ΠAN's memory itself, with other words.
+      memorySearchUp = true;
+      console.log(`[routeStream] the quick search found nothing: his smart model searches his memory itself`);
     } else if ((when || OWN_HISTORY_RE.test(text)) && noRecordAnswer({ when, history: context.conversation_history })) {
       // ANSWER THIS IN CODE. Do not ask the model.
       //
@@ -5453,6 +5463,11 @@ answer an earlier question, and do not narrate what the context blocks mention.`
       console.log(`[routeStream] ${lost ? 'he is lost with the last answers' : 'asked about this talk'} - ${bigName} rereads it, not ${studentModel}`);
       notePath('reread');
       yield* bigAsk(rereadPrompt, aboutTalk && !lost ? 'ABOUT_TALK' : 'LOST');
+      return;
+    }
+    if (memorySearchUp && !claudeQuiet) {
+      notePath('memory_search');
+      yield* bigAsk(studentPrompt, 'RECALL');
       return;
     }
     if (kindPrompt && !claudeQuiet) {

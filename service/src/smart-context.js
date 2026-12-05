@@ -21,6 +21,8 @@ import { get } from './db.js';
 import { scrubLevel } from './scrub-level.js';
 import { sheetFor, render } from './talk-sheet/sheet.js';
 import { ownerMemoryFor } from './owner-memory.js';
+import { grantSearch, searchLine } from './memory-tool.js';
+import { smartModel } from './smart-model-pick.js';
 
 export const CONTEXT_LIMITS = { who: 300, memory: 16_500, sheet: 1200, project: 3500, place: 300 };
 
@@ -44,7 +46,7 @@ export function sheetText(device, { open = false } = {}) {
  * Pure: the blocks as one text, in the fixed order, by the scrub level. Each part is already text.
  * { who, memory, sheet, project, place, level }
  */
-export function assembleContext({ who = '', memory = '', sheet = '', project = '', place = '', level = 'full' } = {}) {
+export function assembleContext({ who = '', memory = '', sheet = '', project = '', place = '', level = 'full', search = '' } = {}) {
   const open = level === 'off';
   const out = [];
   if (open && who) out.push(`About him: ${clip(who, CONTEXT_LIMITS.who)}`);
@@ -52,6 +54,8 @@ export function assembleContext({ who = '', memory = '', sheet = '', project = '
   if (sheet) out.push(`This talk so far, kept by ΠAN:\n${clip(sheet, CONTEXT_LIMITS.sheet)}`);
   if (open && project) out.push(`His project notes (answer from these when he asks about the project):\n${clip(project, CONTEXT_LIMITS.project)}`);
   if (place) out.push(clip(place, CONTEXT_LIMITS.place));
+  // He lets his smart model search ΠAN's memory itself (memory-tool.js, board 1243): level 'off' only.
+  if (open && search) out.push(search);
   return out.join('\n\n');
 }
 
@@ -74,5 +78,8 @@ export async function smartContext({ device = '', project = '', place = '', line
   const level = scrubLevel();
   const open = level === 'off';
   const memory = open && owner ? await ownerMemoryFor(line) : '';
-  return assembleContext({ who: open ? whoHeIs() : '', memory, sheet: sheetText(device, { open }), project: open ? project : '', place, level });
+  // His own turn at level 'off': a key for this line, so the search tool answers it and nobody else's.
+  // Only his Claude has the tool wired (smart-ready.js, llm.js); another smart model gets no such line.
+  const search = open && owner && String(smartModel()).startsWith('anthropic:') ? searchLine(grantSearch()) : '';
+  return assembleContext({ who: open ? whoHeIs() : '', memory, sheet: sheetText(device, { open }), project: open ? project : '', place, level, search });
 }

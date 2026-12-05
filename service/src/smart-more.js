@@ -137,6 +137,8 @@ const RULES = {
   LOST: 'He says your last answers missed his point. Read the talk again, find what he really asked, and answer that now. Admit the miss in a few words, never argue, and never ask him to repeat what is already in the talk.',
   ABOUT_TALK: 'He asks about this talk itself. Answer from the lines of the talk above, plainly.',
   PROJECT: 'He asks about one of his own projects. Answer from his project notes above, plainly. If they do not hold what he asked, say what they do hold and that the rest is not in his notes. Never make it up.',
+  // memory-tool.js (board 1243): a question about his own past that ΠAN's quick search did not find.
+  RECALL: 'He asks about his own past: something he did, decided or said, or what one of his projects or Claude threads did. Search his ΠAN memory for it (for the latest of a project or thread, search its name alone; try other words once if nothing fits), then answer plainly from the newest of what you found: what happened and when. If two searches find nothing, say so in one sentence. Never make it up.',
   KIND: 'He asks about his own chances or worth. Be honest and kind, with a real view and the reason for it.',
   ASKED: 'He asked you to come up with something yourself: a joke, an idea, a story, your opinion, or a question for him. Do it now; never just agree and never ask what he would like.',
   WORLD: 'He asked something that needs real knowledge or judgment. Answer it correctly and plainly with the real figure, step or reason. If it may have changed since you learned it, say so in a few words. Never make up a number, a date or a name.',

@@ -30,6 +30,8 @@ export { claudeConfigDir } from './smart-model.js';
 import { claudeConfigDir } from './smart-model.js';
 import { readyFor } from './smart-ready.js';
 import { scrubLevel, patternScrubAt, namesMaskAt } from './scrub-level.js';
+import { memoryMcpConfig, MEMORY_TOOL_ALLOWED, MEMORY_TOOL } from './memory-tool.js';
+const SEARCH_KEY_IN = new RegExp(`${MEMORY_TOOL.name} tool, key [A-Za-z0-9_-]{8,}`);
 
 /**
  * Options for a plain one-turn Claude call through the Agent SDK: the prompt in, words out, and
@@ -39,11 +41,14 @@ import { scrubLevel, patternScrubAt, namesMaskAt } from './scrub-level.js';
  * device falls back to. Every one of these is shut here; the cwd is the temp folder so no project
  * file is near it. __tests__/sdk-isolation.test.js checks the options.
  */
-export function sdkPlainOptions(model, abortController, caller = 'unknown') {
+export function sdkPlainOptions(model, abortController, caller = 'unknown', search = false) {
   const cfg = claudeConfigDir();
   return {
-    model, maxTurns: 1, persistSession: false, permissionMode: 'default', abortController,
-    tools: [], settingSources: [], mcpServers: {}, strictMcpConfig: true, cwd: osTmpdir(),
+    // search: his own turn may search ΠAN's memory (memory-tool.js, board 1243): the one endpoint,
+    // its one tool allowed, and turns enough to search and answer.
+    model, maxTurns: search ? 4 : 1, persistSession: false, permissionMode: 'default', abortController,
+    tools: [], settingSources: [], mcpServers: search ? memoryMcpConfig().mcpServers : {}, strictMcpConfig: true, cwd: osTmpdir(),
+    ...(search ? { allowedTools: [MEMORY_TOOL_ALLOWED] } : {}),
     env: { ...process.env, ...(cfg ? { CLAUDE_CONFIG_DIR: cfg } : {}), CLAUDE_AGENT_SDK_CLIENT_APP: `pan-server/${caller}`,
       ENABLE_CLAUDEAI_MCP_SERVERS: 'false', CLAUDE_CODE_DISABLE_CLAUDE_MDS: '1',
       CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1', CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS: '1' },
@@ -1059,7 +1064,9 @@ async function askAIRaw(rawPrompt, { model, timeout = 15000, maxTokens = 300, ca
         }, timeout);
         (async () => {
           try {
-            const q = sdkQuery({ prompt, options: sdkPlainOptions(model, controller, caller) });
+            // A line of his own turn carries a search key (smart-context.js): its tool is on for it.
+            const search = scrubLevel() === 'off' && SEARCH_KEY_IN.test(prompt);
+            const q = sdkQuery({ prompt, options: sdkPlainOptions(model, controller, caller, search) });
             let text = '';
             let usage = null;
             // A long reply comes as more than one assistant message (the CLI carries on past its
@@ -1076,7 +1083,9 @@ async function askAIRaw(rawPrompt, { model, timeout = 15000, maxTokens = 300, ca
               }
             }
             const joined = parts.join('');
-            if (parts.length > 1 && joined.length > text.length) {
+            // After a search the result is the answer; the words before the search are not kept.
+            if (search && text) { /* the result as it is */ }
+            else if (parts.length > 1 && joined.length > text.length) {
               console.log(`[llm] ${caller}: the reply came in ${parts.length} messages (${joined.length} chars, the result held ${text.length}): joined`);
               text = joined;
             } else if (!text) text = joined;
