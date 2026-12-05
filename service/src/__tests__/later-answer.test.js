@@ -121,3 +121,17 @@ describe('the reply envelope', async () => {
     expect(got).toBe('It is 42.');
   });
 });
+
+describe('a turn that stops reading after the short line (the usual case)', () => {
+  it('still collects and hands over the answer', async () => {
+    const got = await new Promise((r) => {
+      (async () => {
+        for await (const x of answerLater(pieces(['Late ', 'answer.'], 80), { deferMs: 10, ack: 'ACK', later: (t) => r(t) })) {
+          expect(x).toBe('ACK');
+          break;   // the turn ends here and never asks for more
+        }
+      })();
+    });
+    expect(got).toBe('Late answer.');
+  });
+});

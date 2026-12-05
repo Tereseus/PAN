@@ -3869,7 +3869,8 @@ async function* routeStreamTurn(text, context = {}) {
   // this device when the floor is free. Not for bench devices (their turns are measured). While it is
   // on, the smart model gets longer to start in the background instead of the hub model taking over.
   const laterHere = laterOn() && !/-bench$/.test(String(context.device_id || ''));
-  const smartFirstMs = laterHere ? LATER.workMs : SMART_FIRST_MS;
+  // Not unbounded: a call that never starts (seen on dev, Dec 5) still falls to the next model in the chain.
+  const smartFirstMs = laterHere ? LATER.startMs : SMART_FIRST_MS;
   const later = (stream) => {
     if (!laterHere) return stream;
     const lang = sayLang(text, context.heard_lang);
@@ -3884,6 +3885,7 @@ async function* routeStreamTurn(text, context = {}) {
       onDefer: () => { try { recordTiming({ turn: context.turn_id, device, stage: 'answer_later', ms: Date.now() - askedAt }); } catch {} console.log(`[answer-later] no words in ${deferMs} ms: said it is still on it, the answer follows on ${device}`); },
       later: (answer, err) => {
         if (err) console.warn(`[answer-later] the background answer failed (${err.message})${answer ? ', the part that came is said' : ''}`);
+        if (!answer && !err) console.warn('[answer-later] the background answer came back empty: nothing is said');
         const body = answer || (err ? sayFor(lang).fail : '');
         deliverWhenFree(device, body, { lang, askedAt, deliver: (say) => {
           import('./routes/api.js').then(({ enqueuePhoneNote }) => enqueuePhoneNote({ type: 'speak', title: 'ΠAN', body: say, data: { late: true, turn: context.turn_id } }, null, { device }))

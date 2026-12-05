@@ -29,6 +29,7 @@ export const LATER = {
   maxWaitMs: 10 * 60_000, // an answer nobody had a free moment for is dropped
   keepMs: 30 * 60_000,    // how long a late answer stays in the talk handed to the models
   workMs: 120_000,        // the background answer's own time limit
+  startMs: 30_000,        // the smart model's first words in the background; past it the next model in the chain answers
 };
 
 /** The wait before the short line: LATER.deferMs, or the setting voice_answer_later_ms (300 to 30000, for tests). */
@@ -180,7 +181,8 @@ export async function* answerLater(stream, { deferMs = LATER.deferMs, ack, later
     }
   }
   onDefer();
-  yield ack;
+  // Started before the line is yielded: a turn that stops reading after the short line (the usual
+  // case) never resumes this generator, and the answer was never collected (dev, Dec 5).
   // The background: the first piece is still on its way; collect it and the rest.
   (async () => {
     const parts = [];
@@ -194,4 +196,5 @@ export async function* answerLater(stream, { deferMs = LATER.deferMs, ack, later
       later(decode(parts.join('')).replace(/\s+/g, ' ').trim(), e);
     } finally { clearTimeout(stop); }
   })();
+  yield ack;
 }
