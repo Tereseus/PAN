@@ -122,6 +122,8 @@ const RULES = {
   KIND: 'He asks about his own chances or worth. Be honest and kind, with a real view and the reason for it.',
   ASKED: 'He asked you to come up with something yourself: a joke, an idea, a story, your opinion, or a question for him. Do it now; never just agree and never ask what he would like.',
   WORLD: 'He asked something that needs real knowledge or judgment. Answer it correctly and plainly with the real figure, step or reason. If it may have changed since you learned it, say so in a few words. Never make up a number, a date or a name.',
+  // floor-hold.js (board 1226): the line above is everything he said since he asked ΠAN to wait.
+  HOLD: 'He asked you to wait and not answer until he is done, and the line above is everything he has said since, in order. If his last words say he is done, ask you to answer now, or ask you something he wants answered right away, answer all of it as one: what he was getting at, then your answer. Otherwise reply with only [WAIT] and nothing else.',
 };
 
 /**

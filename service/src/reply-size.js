@@ -22,5 +22,9 @@ export const SIZE = [
   'Keep every sentence under about fifteen words. Never repeat what he said back to him, and never add a second point he did not ask for; he will ask if he wants more.',
 ].join('\n');
 
+// Holding the floor (floor-hold.js, board 1226): the model, not a word list, reads when he asks it to
+// hold off. On Dec 4 he asked ΠAN to wait until he was done and it answered six pauses in a row.
+export const WAIT = 'If he asks you not to answer yet, to keep listening, or says he will tell you when he is done, reply with only [WAIT] and nothing else.';
+
 /** The tail of every spoken-reply prompt: how to say it and how long. */
-export const SAY_SIZED = `${SAY}\n\n${SIZE}`;
+export const SAY_SIZED = `${SAY}\n\n${SIZE}\n\n${WAIT}`;

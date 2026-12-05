@@ -1,0 +1,202 @@
+{
+  "about": "Labelled example lines for holding the floor (hold-ask.js, floor-hold.js, board 1226): 'hold' asks ΠAN to keep listening and not answer until the person says they are done; 'near' sounds close but is not that (a question after 'wait', a one-line pause, a release, a timer, stop or mute, waiting for something else). The private-labels.json lines count as 'other' too. Made-up lines, written Dec 4 2026, none of them said by anyone.",
+  "classes": {
+    "hold": "asks ΠAN to keep listening and not answer until they say they are done, or says they will tell ΠAN when to answer",
+    "near": "sounds like waiting or listening but is not a request to hold the floor: a question after 'wait', a short pause, a release ('I'm done', 'you can talk'), a timer, stop or mute, waiting for someone or something else"
+  },
+  "lines": {
+    "en": {
+      "hold": [
+        "pan just listen for a bit i'm gonna talk for a while and i'll tell you when i'm done",
+        "don't answer yet i'm not finished i have a lot more to say",
+        "keep listening and don't reply until i say i'm done",
+        "let me get all my thoughts out first and then you can answer",
+        "i'm going to ramble for a minute so just hold on and wait till i finish",
+        "don't respond to each part just wait until i say answer now",
+        "stay quiet until i'm done talking i'll let you know",
+        "i'll tell you when to reply just keep waiting",
+        "just keep waiting i know you're waiting keep doing that",
+        "let me finish the whole thing before you say anything",
+        "i want to explain everything first so don't jump in",
+        "hold your answer until i've laid it all out",
+        "i'm in monologue mode right now so don't interrupt",
+        "you don't need to reply to every pause just wait for me",
+        "okay pan i'm going to think out loud for a few minutes don't answer until i ask",
+        "save your reply for the end i'm still going",
+        "wait until i say go before you answer",
+        "let me talk it all through and then give me your take",
+        "don't say anything until i tell you i'm done ok",
+        "i need you to just listen right now and answer at the end",
+        "bear with me this is going to take a while don't reply yet",
+        "no don't answer that part just keep listening",
+        "i'm not done there's a lot more just wait",
+        "let me continue my monologue and i'll tell you when to answer",
+        "you're supposed to be in listening mode until i finish",
+        "keep quiet and keep listening till i say over",
+        "just take it all in and respond when i'm finished",
+        "pan listening mode please i'll say when i want the answer",
+        "stop replying to every sentence wait for the whole thing",
+        "i'm gonna brain dump for a while just hold everything until i'm done",
+        "yo just chill and let me finish talking then hit me with it",
+        "don't cut in man let me get it all out first",
+        "hang tight till i'm done with the whole story then answer",
+        "keep collecting what i say and answer once i'm through"
+      ],
+      "near": [
+        "wait what time is it",
+        "hold on what did you just say",
+        "wait how did you know that",
+        "okay i'm done you can answer now",
+        "you can talk now",
+        "that's it that's my whole thought what do you think",
+        "go ahead answer",
+        "keep going i'm listening",
+        "tell me more",
+        "be quiet",
+        "stop talking",
+        "mute yourself",
+        "just listen to this song",
+        "i'm listening go on",
+        "set a timer for ten minutes",
+        "wait five minutes and then remind me to check the oven",
+        "i'm waiting for the bus right now",
+        "can you wait for my brother to get here before we start",
+        "one second",
+        "hold on",
+        "let me think",
+        "wait",
+        "hang on a sec someone's at the door",
+        "don't reply to that email yet",
+        "how long do i have to wait for the package",
+        "i hate waiting in line",
+        "are you listening to me",
+        "why do you keep answering everything",
+        "can you answer faster",
+        "what does monologue mean",
+        "remind me when the laundry is done",
+        "let me know when it's finished downloading",
+        "i'll tell you later",
+        "wait wait wait that's wrong it was tuesday",
+        "hold up are you sure about that",
+        "i'm done for today",
+        "listen to me carefully this is important the meeting is at three",
+        "just answer the question",
+        "sorry go on what were you saying"
+      ]
+    },
+    "en_slang": {
+      "hold": [
+        "bro just let me cook don't say nothing till i'm done",
+        "lemme finish my whole rant first aight then you talk",
+        "shh shh just vibe and listen i'll tell you when",
+        "don't hit me with an answer yet i'm still going fam"
+      ],
+      "near": [
+        "hold up what",
+        "aight i'm done talk to me",
+        "bro shut up for a sec",
+        "lemme think real quick"
+      ]
+    },
+    "el": {
+      "hold": [
+        "μην απαντάς ακόμα, άκουσε πρώτα όλο αυτό που θέλω να πω",
+        "περίμενε μέχρι να τελειώσω και μετά μου λες",
+        "άσε με να τα πω όλα πρώτα και μετά απάντα",
+        "θα σου πω εγώ πότε να απαντήσεις, εσύ απλά άκου",
+        "μη μου απαντάς σε κάθε κομμάτι, περίμενε να τελειώσω",
+        "απλά άκου για λίγο, θα μιλάω αρκετή ώρα",
+        "κράτα την απάντηση για το τέλος, δεν τελείωσα",
+        "συνέχισε να ακούς και μη μιλάς μέχρι να σου πω",
+        "άσε με να τελειώσω όλη τη σκέψη μου πρώτα",
+        "θα σκέφτομαι φωναχτά για λίγο, μην απαντάς"
+      ],
+      "near": [
+        "περίμενε, τι ώρα είναι",
+        "στάσου, τι είπες",
+        "τελείωσα, πες μου τώρα",
+        "μπορείς να μιλήσεις τώρα",
+        "σταμάτα να μιλάς",
+        "βάλε χρονόμετρο για δέκα λεπτά",
+        "περιμένω το λεωφορείο",
+        "ένα λεπτό",
+        "άσε με να σκεφτώ",
+        "με ακούς;",
+        "συνέχισε, σε ακούω"
+      ]
+    },
+    "ja": {
+      "hold": [
+        "まだ答えないで、全部話し終わるまで聞いてて",
+        "終わったら言うから、それまで待ってて",
+        "最後まで話させて、それから答えて",
+        "一つ一つに返事しなくていいよ、終わるまで待って",
+        "しばらく話すから黙って聞いててね",
+        "答えるのは僕が終わったって言ってからにして",
+        "考えを全部出すから、まだ口を挟まないで",
+        "返事は最後にまとめてお願い、まだ続くから"
+      ],
+      "near": [
+        "ちょっと待って、今何時",
+        "待って、今なんて言った",
+        "終わったよ、答えて",
+        "もう話していいよ",
+        "静かにして",
+        "十分のタイマーをセットして",
+        "バスを待ってる",
+        "ちょっと考えさせて",
+        "聞いてる？",
+        "続けて、聞いてるよ"
+      ]
+    },
+    "es": {
+      "hold": [
+        "no respondas todavía, escucha hasta que termine",
+        "espera a que acabe y luego me contestas",
+        "déjame decirlo todo primero, yo te aviso cuando contestar"
+      ],
+      "near": [
+        "espera, ¿qué hora es?",
+        "ya terminé, contéstame",
+        "un momento",
+        "cállate"
+      ]
+    },
+    "de": {
+      "hold": [
+        "antworte noch nicht, hör zu bis ich fertig bin",
+        "warte bis ich alles gesagt habe, dann antwortest du",
+        "ich sag dir wann du antworten sollst, hör einfach zu"
+      ],
+      "near": [
+        "warte, wie spät ist es",
+        "ich bin fertig, jetzt du",
+        "einen moment",
+        "sei still"
+      ]
+    },
+    "fr": {
+      "hold": [
+        "ne réponds pas encore, écoute jusqu'à ce que j'aie fini",
+        "attends que j'aie tout dit avant de répondre",
+        "je te dirai quand répondre, écoute juste"
+      ],
+      "near": [
+        "attends, il est quelle heure",
+        "j'ai fini, à toi",
+        "une seconde",
+        "tais-toi"
+      ]
+    },
+    "it": {
+      "hold": [
+        "non rispondere ancora, ascolta finché non ho finito",
+        "aspetta che finisco tutto e poi rispondi"
+      ],
+      "near": [
+        "aspetta, che ore sono",
+        "ho finito, rispondi pure"
+      ]
+    }
+  }
+}

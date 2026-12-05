@@ -30,6 +30,8 @@ import { writeThought } from './thoughts.js';
 import { isBench, benchContext } from './bench-context.js';
 import * as messageMode from './message-mode.js';
 import * as layingOut from './intuition/laying-out.js';
+import * as floorHold from './floor-hold.js';
+import { asksToHold } from './hold-ask.js';
 import { cleanName as cleanPanName, mapName as mapPanName, callsOwnName, nameLine as panNameLine } from './pan-name.js';
 // The smart model: the person's own terminal (task 1091), picked in Settings (smart-model-pick.js).
 import { smartModel, smartModelMissing, noSmartModelLine } from './smart-model-pick.js';
@@ -712,7 +714,13 @@ async function* plainAsReply(stream, maxSentences = 0) {
     let t = head.replace(/^[\s"]+/, '');
     if (!t) continue;
     if (t[0] === '{' || t[0] === '`') { mode = 'json'; yield head; continue; }
-    if (t[0] === '[') { yield JSON.stringify({ intent: 'ambient', addressed: 0.1, response: '[AMBIENT]' }); return; }
+    if (t[0] === '[') {
+      // [WAIT]: he asked ΠAN not to answer yet (floor-hold.js, board 1226). Read the whole tag first.
+      const w = floorHold.isWait(t);
+      if (w === null) continue;
+      yield JSON.stringify({ intent: 'ambient', addressed: w ? 0.9 : 0.1, response: '[AMBIENT]', ...(w ? { hold: true } : {}) });
+      return;
+    }
     // "PAN: I'm PAN." (phi4-mini, Nov 16): the speaker label it copied from the talk is not said.
     if (t.length < 6 && ['PAN: ', 'You: ', 'User: '].some((l) => l.startsWith(t))) continue;   // also "You: I believe you can"
     t = t.replace(/^(?:PAN|You|User):\s*/, '');
@@ -728,6 +736,7 @@ async function* plainAsReply(stream, maxSentences = 0) {
     yield '{"to":"pan","response":"' + esc(tidy(c !== null ? c : t));
     if (c !== null || cut) break;
   }
+  if (!mode && /^[\s"]*\[/.test(head)) { yield JSON.stringify({ intent: 'ambient', addressed: 0.1, response: '[AMBIENT]' }); return; }   // a tag cut short
   if (!mode && head.trim()) { mode = 'plain'; yield '{"to":"pan","response":"' + esc(tidy(head.trim())); }
   if (mode === 'plain' && held && !cut && quotes % 2 === 1) yield esc(held.trimEnd());   // it closes a quote that was opened
   if (mode === 'plain') yield '","intent":"query","addressed":0.9}';
@@ -2861,6 +2870,63 @@ async function messageToPerson(text, context, { person = null, addressed = false
   } catch (e) { console.warn('[router] message parse failed:', e.message); return null; }
 }
 
+// Holding the floor (floor-hold.js, board 1226, the owner Dec 4): every line is kept and goes to the
+// model with all the lines kept before it; the model answers it all as one when he is done, and
+// [WAIT] otherwise. His own smart model on "Send everything" (smart_model_more 'all'), else the hub
+// model. Returns null when the turn is over; the kept text when no model could be asked, for the
+// usual road to answer.
+async function* holdTurn(text, context, withProsody) {
+  const dev = context.device_id || 'default';
+  const quiet = (extra = {}) => ({ type: 'done', result: withProsody({ intent: 'ambient', response: '', addressed: 0.9, importance: 0.2, reason: 'still_talking', holding_floor: true, ...extra }) });
+  // Someone else's voice (the TV, a guest) is not kept in his thought and does not end it.
+  if (context.voice_his === false || context.wearer === false) { yield { type: 'chunk', text: '' }; yield quiet(); return null; }
+  const all = floorHold.keep(dev, text);
+  const n = floorHold.count(dev);
+  const smart = smartMoreAll(dev);
+  const chain = [...new Set([smart ? smartModel() : '', worldModel(dev)].filter(Boolean))];
+  if (!chain.length) { floorHold.release(dev); return all; }
+  let extra = '';
+  if (smart) { try { extra = await smartContext({ device: dev }); } catch {} }
+  const prompt = smartMorePrompt('HOLD', all, voiceHistoryBlock(context.conversation_history), undefined, extra);
+  try { recordTiming({ turn: context.turn_id, device: dev, stage: 'path', path: 'floor_hold' }); } catch {}
+  const opts = { callerClass: 'voice', caller: 'router-floor-hold', _skipAnonymize: false, source: context.source, device_id: dev, signal: context.signal || null,
+    maxTokens: 500, timeout: 60_000, chain, firstTokenMs: SMART_FIRST_MS, temperature: HUB_TEMPERATURE };
+  let buf = '', said = 0, answering = false, response = '';
+  try {
+    for await (const c of plainAsReply(askAIStreamWithFallback(prompt, opts))) {
+      buf += c;
+      if (!answering) {
+        const t = buf.replace(/^\s+/, '');
+        if (t.startsWith('{"intent"')) break;          // [WAIT] (or another tag): keep holding
+        if (!t.startsWith('{"to"')) continue;
+        answering = true;
+        floorHold.release(dev);
+        console.log(`[floor-hold] he is done: answering ${n} kept line${n === 1 ? '' : 's'} as one`);
+        noteAnswerer(context.turn_id, smart ? 'smart' : 'hub', chain[0], scrubLevel() !== 'off');
+      }
+      response = extractResponseField(buf).text;
+      const end = releasableEnd(response);
+      if (end > said) { const d = speakable(response.slice(said, end)); said = end; if (d) yield { type: 'chunk', text: d }; }
+    }
+  } catch (e) {
+    if (context.signal?.aborted) throw e;
+    console.warn(`[floor-hold] the model failed (${e.message}): the kept lines go on as one`);
+    floorHold.release(dev);
+    return all;
+  }
+  if (!answering) {
+    console.log(`[floor-hold] still holding (${n} line${n === 1 ? '' : 's'} kept): ${JSON.stringify(String(text).slice(0, 60))}`);
+    insertRouterEvent(text, 'ambient', '', context);
+    yield { type: 'chunk', text: '' };
+    yield quiet();
+    return null;
+  }
+  if (response.length > said) { const d = speakable(response.slice(said)); if (d.trim()) yield { type: 'chunk', text: d }; }
+  insertRouterEvent(text, 'query', response, context);
+  yield { type: 'done', result: withProsody({ intent: 'query', response, addressed: 0.95, importance: 0.5, floor_held: n }) };
+  return null;
+}
+
 // Message mode for threads (message-mode.js, task 1089, the owner Nov 26): "ΠAN, message for the
 // PAN thread" -> "Go."; every line after it is kept word for word and nothing is answered, until
 // "send it" or "over" sends the whole talk to the thread in one piece. The relay sent each piece
@@ -3773,6 +3839,17 @@ async function* routeStreamTurn(text, context = {}) {
   // kept; the next line is answered as one request with every piece in front of it. His popcorn
   // problem over three pauses got answers to the pieces, and the question went alone.
   let laidOut = 0;   // kept pieces in front of this line: a problem he laid out (task 1090)
+  // Holding the floor (floor-hold.js, board 1226): he asked ΠAN to wait until he is done.
+  if (floorHold.holding(context.device_id) && !interpretingFor(context.device_id)) {
+    const rest = yield* holdTurn(text, context, withProsody);
+    if (rest == null) return;
+    text = rest;   // the model could not be asked: every kept line goes on as one
+  } else if (!interpretingFor(context.device_id) && context.voice_his !== false && context.wearer !== false) {
+    // By meaning, beside the turn (hold-ask.js): the voice model keeps short talk for itself and
+    // never sees the [WAIT] rule. Nothing waits for it; a hold starts from his next line.
+    const dev = context.device_id;
+    asksToHold(text).then((yes) => { if (yes && !floorHold.holding(dev)) floorHold.start(dev, text); }).catch(() => {});
+  }
   if (!interpretingFor(context.device_id)) {
     const lay = layingOut.step(context.device_id || 'default', text, talking && typeof context.conversation_history === 'string' ? context.conversation_history : '');
     if (lay.hold) {
@@ -5656,6 +5733,16 @@ answer an earlier question, and do not narrate what the context blocks mention.`
   try {
     const jsonMatch = fullBuf.match(/\{[\s\S]*\}/);
     const parsed = jsonMatch ? JSON.parse(jsonMatch[0]) : null;
+    if (parsed?.hold && !interpretingFor(context.device_id)) {
+      // He asked ΠAN to wait until he is done (floor-hold.js, board 1226): from now on his lines are
+      // kept and nothing is said until the model hears he is done. Not the ambient override below.
+      floorHold.start(context.device_id, text);
+      console.log(`[floor-hold] he asked ΠAN to wait: holding the floor for ${context.device_id || 'default'}`);
+      insertRouterEvent(text, 'ambient', '', context);
+      yield { type: 'chunk', text: '' };
+      yield { type: 'done', result: withProsody({ intent: 'ambient', response: '', addressed: 0.9, importance: 0.2, reason: 'still_talking', holding_floor: true }) };
+      return;
+    }
     if (parsed) {
       // Veto a wrong 'ambient' on an utterance that is obviously a question
       // or a command. See looksDirectedAtPan for why this is not left to the model.

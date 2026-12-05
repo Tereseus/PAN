@@ -4176,6 +4176,29 @@ below are before / after on the same day.
   memory: a hub restart drops an unsent message. Checked on dev 7781 with a test thread, and none of
   about 2,400 of his past lines starts it.
 
+- **Holding the floor: silent until he is done (board 1226, Dec 4, the owner; `service/src/floor-hold.js`,
+  `hold-ask.js`, `hold-labels.json`, `reply-size.js WAIT`, `smart-more.js RULES.HOLD`, `router.js
+  holdTurn` and `plainAsReply`, test `__tests__/floor-hold.test.js`).** In a talk on his phone he
+  asked ΠAN to keep listening until he said he was done, and it answered six pauses in a row with
+  lines like "take your time". The model decides, never a word list, two ways: (1) every spoken-reply
+  prompt lets the model answer only `[WAIT]` when he asks it not to answer yet (`plainAsReply` turns
+  it into `hold: true`, said as nothing, and the ambient override does not re-ask); (2) beside every
+  turn his line is compared by meaning with labelled lines in 8 languages (`hold-labels.json`, the
+  private-labels lines as "other"; hold must lead by 0.03), because the voice model keeps short talk
+  for itself and never sees the rule. Nothing waits for (2): the voice model's own reply to that line
+  stands, and the floor is held from his next line. While held (per device, dropped after 10 minutes
+  with no line), each line is kept and goes with all the kept lines to his smart model on "Send
+  everything" (else the hub model) with `RULES.HOLD`: `[WAIT]` keeps holding in silence; when he says
+  he is done, asks for the answer or asks something he wants answered now, it answers everything as
+  one. Someone else's voice is not kept and does not end it. Not while interpreting. **Bench**
+  (`evals/hold/hold_bench.mjs`, gitignored; 31 hold and 68 other held-out lines, his real ones
+  included): at 0.03, 27 of 31 holds caught (all 6 of his real ones), 1 wrong hold (a line inside
+  his own monologue). **Dev replay of his Dec 4 monologue:** before, the lines after his ask got 3
+  answers of 7 on dev (7 of 7 live); after, held from the line that asked, 6 lines silent in 0.7 to
+  1.3 s each, and "I'm done, answer me" got one answer to all 7 kept lines, first words 4.1 s.
+  **His 30 turns of Dec 3 and 4:** 24.1 words a reply before, 24.0 after, none silent, no hold
+  started, first words p50 2.35 s both.
+
 - **How to use ΠAN guide, second version (Nov 26; task 1081; `service/public/guide/`,
   `docs/GUIDE-SOURCES.md`).** Rewritten to lead with memory, people and groups, translating and
   privacy; no small tricks, no "assistant", no Coming labels; a picture on every page; about a third
