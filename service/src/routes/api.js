@@ -41,6 +41,7 @@ import { whoseLine, speechLevel } from '../same-line.js';
 import { linkDevice } from '../pan-link-auth.js';
 import { getDataDir as notesDataDir } from '../platform.js';
 import { createScreenControl } from '../screen-control.js';
+import { ACTIONS as SHELL_ACTIONS, checkAction, createYes } from '../android-shell.js';
 import { turnSlots } from '../turn-slots.js';
 import { turnResults } from '../turn-results.js';
 import { callsOwnName } from '../pan-name.js';
@@ -1853,6 +1854,45 @@ router.post('/accessibility', async (req, res) => {
       res.json(result);
     }
   });
+});
+
+// ΠAN's own shell on Android (board 1233, android-shell.js): named actions only, owner only, an
+// 'act' action needs a yes (the first ask returns read_back and yes_id). A device with the shell on
+// asks for its commands like screen control does, and names itself.
+const androidShell = createScreenControl();
+const androidYes = createYes();
+const pendingShell = new Map();
+const shellOwner = (req, res) => {
+  if (req.user?.role === 'owner') return true;
+  res.status(403).json({ ok: false, error: 'owner only' });
+  return false;
+};
+router.get('/android/shell/actions', (req, res) => {
+  if (!shellOwner(req, res)) return;
+  res.json({ actions: Object.entries(SHELL_ACTIONS).map(([name, a]) => ({ name, level: a.level })), devices: androidShell.devices() });
+});
+router.get('/android/shell/commands', (req, res) => {
+  res.json(androidShell.poll(req.query.device || req.headers['x-device-id'], req.headers['x-device-name']));
+});
+router.post('/android/shell/result', (req, res) => {
+  const p = pendingShell.get(req.body?.id);
+  if (p) p(req.body?.result);
+  res.json({ ok: true });
+});
+router.post('/android/shell', (req, res) => {
+  if (!shellOwner(req, res)) return;
+  const { action, args = {}, device = '', yes_id } = req.body || {};
+  const c = checkAction(action, args);
+  if (c.error) return res.status(400).json({ ok: false, error: c.error });
+  if (!androidShell.devices().length) return res.json({ ok: false, error: "No device has ΠAN's Android shell on." });
+  if (c.level === 'act' && !androidYes.take(yes_id, device, action, args)) {
+    return res.json({ ok: false, needs_yes: true, ...androidYes.ask(device, action, args, c.say) });
+  }
+  const id = `sh-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+  const queued = androidShell.add({ id, action, args }, device);
+  if (queued.error) return res.json({ ok: false, error: queued.error.replace('screen control', "ΠAN's Android shell") });
+  const timeout = setTimeout(() => { pendingShell.delete(id); res.json({ ok: false, device: queued.device, error: 'The device did not answer in 15 seconds.' }); }, 15000);
+  pendingShell.set(id, (result) => { clearTimeout(timeout); pendingShell.delete(id); res.json({ ok: true, device: queued.device, result }); });
 });
 
 router.post('/sensor', (req, res) => {

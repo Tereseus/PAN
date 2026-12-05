@@ -791,6 +791,8 @@ class PanForegroundService : Service() {
         registerReceiver(screenOffReceiver, android.content.IntentFilter(Intent.ACTION_SCREEN_OFF))
         // The load widget's 5 s refresh while the screen is on and a widget is placed (board 1231).
         LoadWidget.loop(this, serviceScope, serverClient)
+        // ΠAN's own shell (board 1233): asks the hub for shell actions only when switched on and its server runs.
+        dev.pan.app.shell.ShellClient.loop(this, serviceScope, PanAccessibilityService.hubDeviceId, dev.pan.app.di.DeviceNameHolder.name)
 
         // Glasses, headphones, watch: route PAN's voice to the one chosen in Settings.
         runCatching { accessoryHub.start() }.onFailure { panLog("accessories: ${it.message}") }

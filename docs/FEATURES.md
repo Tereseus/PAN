@@ -5930,3 +5930,62 @@ hand while it is tested. None of PAN's own code changed: the door only calls PAN
 - **Not done:** the hub install (a venv, the two models, an opus.dll for Windows, a steward
   entry), the PAN Link path for boards (above), a real board, approving a code from the phone,
   and calling a board's tools from PAN.
+
+## Android shell and cable internet (boards 1233 and 1232, Dec 5 2026; built behind switches, off)
+
+The owner, Dec 5: ΠAN should control an Android device as fully as PowerShell controls Windows, and a
+phone plugged into his car (or a PC) should share its internet without him switching USB tethering on
+by hand every time. Android lets only system apps and the shell user tether, install or change secure
+settings, so ΠAN gets the shell's rights the way Shizuku does (Shizuku, RikkaApps, Apache 2.0: an
+app_process server started once over adb or wireless debugging, talked to by the app). No Shizuku code
+or binary is copied; ΠAN starts its own small server.
+
+**Plan.**
+1. **Start.** `shell/ShellStart.kt` gives the one line run with the shell's rights:
+   `CLASSPATH=<the app's base.apk> setsid app_process /system/bin dev.pan.app.shell.ShellServer <the app's uid>`.
+   First time: the person turns on Wireless debugging and pairs once (the same steps as the car unit,
+   Nov 14), or plugs the phone into a PC with adb. ΠAN does not have its own adb client yet (Shizuku's
+   needs TLS pairing code and a native library); until then the hub or a PC runs the line.
+2. **After a restart** the server is gone (it is a normal process, Shizuku's non-root mode is the same).
+   The first start also grants ΠAN `WRITE_SECURE_SETTINGS` (action `grant_secure_settings`), which
+   lasts across restarts: with it the app can switch Wireless debugging back on by itself on home
+   Wi-Fi so the hub restarts the server, with no tap. On the road (no Wi-Fi) it waits for that.
+3. **The server** (`shell/ShellServer.kt`) listens on the local socket `pan-shell` and answers only
+   the ΠAN app's user id (the kernel's peer credentials). One JSON request per connection; only the
+   named actions of `shell/ShellCommands.kt`, run as an argument list (no shell, so a value can never
+   add a second command), 10 s and 64 KB of output at most.
+4. **Actions, first set:** read: `dumpsys` (battery, usb, connectivity, tethering, wifi, meminfo,
+   cpuinfo, power, audio, bluetooth_manager, activity top or activities, package <name>),
+   `settings_get`, `getprop`, `packages`, `ping`. Act: `usb_tether` (on with ncm or rndis, off),
+   `force_stop`, `install` (an .apk in /data/local/tmp or Download), `settings_put`,
+   `grant_secure_settings`. The hub keeps the same list (`service/src/android-shell.js`).
+5. **Hub walls** (`routes/api.js` `/api/v1/android/shell*`): owner only (`role === 'owner'`), like the
+   other outward actions (actionGate, `isOwnerTurn`). A read runs at once; an act answers first with
+   `needs_yes`, `read_back` (plain words: "Turn USB tethering on on pixel-10-pro. Say yes to do it.")
+   and a `yes_id`; the same action, device and arguments sent again with that id within 60 s runs it,
+   once. A spoken ask must go through the same read back and his yes; another voice never.
+   Commands wait for the one device they name (the screen control queue, `screen-control.js`).
+6. **Cable internet** (`shell/AutoTether.kt`, pref `pan_shell` `auto_tether`: off by default, known,
+   always). The phone cannot see who the USB host is before it shares a network with it, so a host is
+   known by the Bluetooth devices connected at the moment one of the person's own ΠAN devices (the car
+   screen, his PCs) said hello over the cable; plugged in with that Bluetooth around, tethering goes on
+   by itself (`usb_tether` through the shell). Any other host is asked about once per plug; "always"
+   skips the question. An unknown host never gets the phone's internet without a yes. Plugging in is
+   never enough to become one of his devices (board 1234: pairing by cable needs the same code on both
+   screens).
+7. **Android 16 Advanced Protection** on his account: may limit USB data while the phone is locked and
+   sideloading; whether it blocks wireless debugging or `svc usb` has to be checked on the test Pixel 6
+   Pro first, then his phone.
+8. **Unknown until tried on a device:** whether `svc usb setFunctions ncm` starts tethering (IP and
+   routing) on a Pixel or only switches the USB function (if only the function, the server calls the
+   tethering service instead); whether toybox `setsid` keeps the server after adb leaves.
+
+**Built (app 0.5.105, versionCode 234; hub not swapped):** hub `android-shell.js` (actions, checks,
+the yes step) and the four routes; app `shell/ShellCommands.kt`, `ShellServer.kt`, `ShellClient.kt`
+(asks the hub every 2 s only when pref `pan_shell` `enabled` is on and the server answers; started
+from `PanForegroundService`), `ShellStart.kt`, `AutoTether.kt` (the decision and the learning, not yet
+wired to the USB and Bluetooth events or the hello). Tests: `__tests__/android-shell.test.js` (4),
+`ShellTest.kt` (5). Not tried on any device. **Left:** a Settings switch and the first start screen,
+the hello over the cable (the phone's cable port 7796, signed with a key from the hub), the USB state
+and Bluetooth receivers calling `AutoTether.decide`, the reboot restart over home Wi-Fi, and an adb
+client in the app.
