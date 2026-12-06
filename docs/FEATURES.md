@@ -3927,7 +3927,11 @@ below are before / after on the same day.
   Voice (Android voice, Supertonic Fast, Supertonic 3; a tap picks it, downloading first) and
   Interpreting. The hub's tiers answer carries `about`, and `key` plus `choices` for a line that can
   change (voice-picks.js pickChoices). Tried on the test Pixel: flip, search, change dialog, Cancel,
-  voice switch and back, the download search. Test: `tiers.test.js` (7).
+  voice switch and back, the download search. Test: `tiers.test.js` (7). **0.5.122 (Dec 6):** the smart card's
+  search lists only what can be the smart model (cloud models, and hub models or downloads of 12 GB
+  or more); Moondream, a hub model for pictures, had shown there. Small models are found and
+  downloaded on the hub card, never picked as the smart model from there, and the ask says to pick
+  it under Talks or Answers when done. Your machines marks the hub ("(your hub)", from /compute).
 
 - **Memory's drop down: Memory, Data dividend, Reports (app 0.5.63 / versionCode 192, hub Craft 110,
   Nov 27; tasks 1092, 1093, 1095).** The Memory title is a drop down once Memory is open (same lock;

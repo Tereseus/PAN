@@ -159,8 +159,14 @@ internal fun RunningNowCard(viewModel: SettingsViewModel) {
 @Composable
 internal fun MachinesCard(viewModel: SettingsViewModel) {
     var machines by remember { mutableStateOf<List<JSONObject>?>(null) }
+    // Which one is the hub (GET /api/v1/compute marks it): the owner, Dec 6, could not tell his hub
+    // from its computer name.
+    var hubId by remember { mutableStateOf("") }
     LaunchedEffect(Unit) {
         if (!viewModel.ownersDevice()) return@LaunchedEffect
+        viewModel.hub("GET", "/api/v1/compute")?.takeIf { it.first == 200 }?.second?.optJSONArray("machines")?.let { a ->
+            for (i in 0 until a.length()) a.getJSONObject(i).takeIf { it.optBoolean("hub") }?.let { hubId = it.optString("id") }
+        }
         while (true) {
             viewModel.hub("GET", "/api/v1/client/machines")?.takeIf { it.first == 200 }?.let { r ->
                 val a = r.second.optJSONArray("machines")
@@ -179,7 +185,7 @@ internal fun MachinesCard(viewModel: SettingsViewModel) {
                 val online = m.optBoolean("online")
                 Column {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(m.optString("name"), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+                        Text(m.optString("name") + if (hubId.isNotEmpty() && m.optString("id") == hubId) " (your hub)" else "", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
                         Text(
                             when { n > 0 -> if (n == 1) "1 problem" else "$n problems"; online -> "OK"; else -> "Offline" },
                             style = MaterialTheme.typography.bodySmall,

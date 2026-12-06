@@ -89,7 +89,10 @@ internal fun ModelPicker(viewModel: SettingsViewModel, snackbar: SnackbarHostSta
         current = r.second.optString("current")
         val arr = r.second.optJSONArray("rows")
         rows = if (arr == null) emptyList() else (0 until arr.length()).map { CatalogRow.from(arr.getJSONObject(it)) }
-            .filter { !forHub || it.source == "download" }
+            // The smart card lists only what can be the smart model (the owner, Dec 6: Moondream, a hub
+            // model for pictures, showed on the smart card). Small hub models and small downloads belong
+            // to the hub card, where its jobs are picked.
+            .filter { if (forHub) it.source == "download" else it.source !in setOf("hub", "local", "download") || it.canSmart }
         rows.firstOrNull { it.id == current }?.let { currentName = it.name }
         if (currentName.isBlank()) currentName = current.substringAfter(':')
     }
@@ -124,7 +127,9 @@ internal fun ModelPicker(viewModel: SettingsViewModel, snackbar: SnackbarHostSta
     fun tap(r: CatalogRow) {
         when (val a = ModelCatalog.action(r, current)) {
             is RowAction.Pick -> scope.launch { pick(r.id, r.name) }
-            is RowAction.Download -> if (pulling != null) scope.launch { snackbar.showSnackbar("Your hub is already downloading ${pulling?.name}.") } else confirm = r to a
+            // From the hub card a download never becomes the smart model by itself.
+            is RowAction.Download -> if (pulling != null) scope.launch { snackbar.showSnackbar("Your hub is already downloading ${pulling?.name}.") }
+                else confirm = r to (if (forHub) a.copy(thenPick = false) else a)
             is RowAction.ConnectOpenRouter -> scope.launch {
                 busy = true
                 snackbar.showSnackbar("Sign in to OpenRouter in the browser, then come back here.")
@@ -167,7 +172,7 @@ internal fun ModelPicker(viewModel: SettingsViewModel, snackbar: SnackbarHostSta
                 Column {
                     if (r.fitLine.isNotBlank()) Text(r.fitLine)
                     Text(if (a.thenPick) "When it is done, ΠAN asks it your hard questions. Nothing leaves your home."
-                        else "It is too small to be the smart model. Your hub can use it for its own jobs.",
+                        else "When it is done, pick it on the hub card, under Talks or Answers.",
                         modifier = Modifier.padding(top = 6.dp))
                 }
             },
