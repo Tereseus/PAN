@@ -57,9 +57,13 @@ export function keepReaderWarm() {
     const t0 = Date.now();
     try {
       const r = await post('/completion', { prompt, n_predict: 1, cache_prompt: true, temperature: 0 }, AbortSignal.timeout(30_000));
-      await r.text();
+      const body = await r.text();
       const ms = Date.now() - t0;
-      if (ms > 1500) console.log(`[voice-reader] keep warm: ${ms} ms (it had gone cold)`);
+      // What the slow step was (board 1255): many tokens read again is a lost cache, few tokens
+      // slowly is a model Windows had taken out of memory.
+      let how = '';
+      try { const t = JSON.parse(body)?.timings; if (t) how = `, read ${t.prompt_n} tokens in ${Math.round(t.prompt_ms)} ms, wrote ${t.predicted_n} in ${Math.round(t.predicted_ms)} ms`; } catch {}
+      if (ms > 1500) console.log(`[voice-reader] keep warm: ${ms} ms (it had gone cold${how})`);
       if (r.ok) import('./cold-alert.js').then(({ noteWarmStep }) => noteWarmStep('voice reader (Syrinx)', ms)).catch(() => {});
     } catch {}
   }, WARM_EVERY_MS);

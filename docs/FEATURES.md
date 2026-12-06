@@ -4141,6 +4141,24 @@ below are before / after on the same day.
   `__tests__/car-seat.test.js` (8). Dev 7781: a made-up slow screen got the hand over once a made-up
   phone in a car with its mic on had asked.
 
+- **The voice reader stays in RAM (hub Craft 254, Dec 6, board 1255; `keep-resident.js`, `steward.js`
+  `readerResident`, `voice-reader.js` keep warm).** The keep warm still found Syrinx cold 5 times from
+  Dec 3 to Dec 5: one model step took 1.5 to 6.6 s. The hub runs close to full (29 GB, about 5 GB free,
+  12 GB of page file in use, peak 44 GB) and the model file is mapped, so its clean pages are the
+  first Windows takes from the reader whenever another process needs memory; two minutes between
+  keep warms is plenty for that. llama-server's own lock cannot help: `-lm mlock` fails on the hub
+  (VirtualLock "Invalid access to memory location", tried again Dec 6). Now the reader process gets
+  a hard minimum working set (`SetProcessWorkingSetSizeEx` with `QUOTA_LIMITS_HARDWS_MIN_ENABLE`,
+  no hard maximum) of the model file's size plus 600 MB (1,801 MB for r24), set from outside by a
+  short PowerShell on whatever listens on :7786, each time a Craft starts (the reader is reused) or
+  the steward launches it. Windows then never trims it below that, so once a keep warm or a turn has
+  touched the model it stays in RAM. No admin rights needed (checked on a test server on the hub:
+  set, flags 9, minimum 1,801 MB). A slow keep warm now also logs how many tokens it read and how
+  long it wrote, so a lost cache (many tokens) can be told from a model taken out of memory (few
+  tokens, slow). Tests: `__tests__/keep-resident.test.js`. Rollback: the `.pre-c254` copies of
+  steward.js and voice-reader.js on the hub, delete keep-resident.js, Craft swap; the minimum stays
+  on the running reader until it is restarted.
+
 - **The hub model stays warm too, and a cold model says so (hub Craft 222, Dec 4, board 1216;
   `hub-llm.js` keepHubWarm, `cold-alert.js`, `llm.js` pinFor, `voice-reader.js`).** In the car his
   first question after a quiet night waited 44 s: the hub model's voice server (:7788, Gemma) read his
@@ -4358,7 +4376,7 @@ below are before / after on the same day.
   **His 30 turns of Dec 3 and 4:** 24.1 words a reply before, 24.0 after, none silent, no hold
   started, first words p50 2.35 s both.
   **A finished thought ends the wait (board 1252, Dec 5, hub Craft 252).** Held, ΠAN stayed silent through a plain
-  question to it until he complained ("that was clearly for you"). Two causes: the HOLD rule ended
+  question to it until he complained that it was plainly meant for ΠAN. Two causes: the HOLD rule ended
   the wait only when he said he was done or asked for the answer, and the general wait rule
   (`reply-size.js WAIT`) came last in the hold prompt, where the kept lines open with his own ask to
   wait, so it said `[WAIT]` again. Now the HOLD prompt leaves the general wait rule out

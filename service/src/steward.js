@@ -18,6 +18,7 @@ import { get, all, run, insert, getOllamaUrl, getConfiguredOllamaUrl } from './d
 import { READER_PORT } from './voice-reader.js';
 import { HUB_LLM_PORT, HUB_BG_PORT, hubLlmModel } from './hub-llm.js';
 import { slotDir, slotFile, serverProps, restoreSlot } from './slot-keep.js';
+import { keepResident } from './keep-resident.js';
 import { PHOTO_READER_PORT, modelFiles, photoReaderArgs } from './photo-reader.js';
 import { wantPort } from './want-shadow.js';
 import { PROFILE } from './profiles.js';
@@ -256,6 +257,25 @@ function startTranslator() {
 // Like the translator: detached, reused when already running, one launch a minute. A new model
 // only loads once the running reader is ended.
 let _readerLaunchedAt = 0;
+// The reader's model file, as Ollama holds it; '' when it cannot tell.
+async function readerModelFile() {
+  try {
+    const r = await fetch(`${getConfiguredOllamaUrl()}/api/show`, { method: 'POST', body: JSON.stringify({ model: READER_MODEL }), signal: AbortSignal.timeout(5000) });
+    const file = (await r.json()).modelfile?.match(/^FROM (.+)$/m)?.[1]?.trim();
+    return file && existsSync(file) ? file : '';
+  } catch { return ''; }
+}
+// Board 1255: Windows never trims the reader below its model's size (keep-resident.js), on every
+// launch and on every Craft start that finds it already serving. Waits for it to answer first.
+async function readerResident(file) {
+  const until = Date.now() + 180_000;
+  while (Date.now() < until) {
+    try { if (JSON.parse(await readerHealth(READER_PORT) || '{}').status === 'ok') break; } catch {}
+    await new Promise((r) => setTimeout(r, 3000));
+  }
+  const f = file || await readerModelFile();
+  if (f) await keepResident(READER_PORT, f, { label: 'voice reader' });
+}
 function startVoiceReader() {
   const launch = async () => {
     if (Date.now() - _readerLaunchedAt < 60_000) return;
@@ -275,7 +295,7 @@ function startVoiceReader() {
         windowsHide: true,
       }).unref();
       console.log(`[Steward] Launched the voice reader (${READER_MODEL}) with ${modelServerExe()}`);
-      restoreWhenUp(READER_PORT, 'reader');
+      restoreWhenUp(READER_PORT, 'reader').then(() => readerResident(file)).catch(() => {});
     } catch (err) {
       console.error('[Steward] Failed to launch the voice reader:', err.message);
     }
@@ -284,6 +304,7 @@ function startVoiceReader() {
     try {
       if (JSON.parse(body || '{}').status === 'ok') {
         console.log(`[Steward] Voice reader already serving on :${READER_PORT} — reusing`);
+        readerResident('').catch(() => {});
         return;
       }
     } catch {}
