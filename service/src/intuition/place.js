@@ -252,13 +252,32 @@ export const SITUATION_LABEL_OLD = 'Situation (background only, never read it ou
 const TURN_FIX_STALE_S = 600;
 const turnFix = (g) => (g?.address && !(Number.isFinite(g.age_s) && g.age_s > TURN_FIX_STALE_S) ? g : null);
 
-export function placeOwnLine(turnGps) {
+// The words stay while he is near the fix they were made from (Dec 6 drive, board 1272). This line
+// is the first thing the reader reads, so any change to it makes the reader read its whole prompt
+// again. In the car it changed on 5 of 10 turns (the next street, or the same area spelt Chalkidiki,
+// Halkidiki or in Greek by different lookups): 700 to 900 tokens at about 220 a second, 3.4 to 3.8 s
+// before the first word, against 0.3 s with the prompt kept. Driving, a street is stale in seconds
+// anyway: the line holds within 5 km; standing still, within 300 m. Fresh words at least every 10 min.
+const STEADY_MOVING_KM = 5;
+const STEADY_STILL_KM = 0.3;
+const STEADY_MS = 10 * 60_000;
+let _saidPlace = null;   // { line, lat, lng, at }: the last fresh line and the fix it came from
+export function _resetSaidPlace() { _saidPlace = null; }
+function steadyLine(line, fix, now = Date.now()) {
+  if (!fix || !Number.isFinite(fix.lat) || !Number.isFinite(fix.lng)) return line;
+  const km = Number(fix.speed) > 3 ? STEADY_MOVING_KM : STEADY_STILL_KM;
+  if (_saidPlace && now - _saidPlace.at <= STEADY_MS && kmBetween(_saidPlace, fix) <= km) return _saidPlace.line;
+  _saidPlace = { line, lat: fix.lat, lng: fix.lng, at: now };
+  return line;
+}
+
+export function placeOwnLine(turnGps, now = Date.now()) {
   turnGps = turnFix(turnGps);
-  if (turnGps?.address) return `Where he is now: ${String(turnGps.address).slice(0, 60)}.`;
+  if (turnGps?.address) return steadyLine(`Where he is now: ${String(turnGps.address).slice(0, 60)}.`, turnGps, now);
   const p = lastPlace();
   if (!p?.address) return '';
   const mins = Math.round(p.age_ms / 60000);
-  if (mins < 5) return `Where he is now: ${String(p.address).slice(0, 60)}.`;
+  if (mins < 5) return steadyLine(`Where he is now: ${String(p.address).slice(0, 60)}.`, p, now);
   const ago = mins < 90 ? `${mins} min ago` : `${Math.round(mins / 60)} h ago`;
   return `Where he is now: ${String(p.address).slice(0, 60)} (his phone's last place, ${ago}).`;
 }

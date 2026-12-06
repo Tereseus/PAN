@@ -29,7 +29,7 @@ assert.equal(last.address, 'Harbour Street', 'the known network is where he is')
 assert.equal(last.via, 'wifi');
 assert.ok(last.age_ms < 5000, 'and it is now');
 assert.match(P.placeOwnLine(fix({ address: 'Old Square', age_s: 3 * 3600 })), /Harbour Street/, 'a stale turn fix does not say "now"');
-assert.match(P.placeOwnLine(fix({ address: 'Pier Road', age_s: 3 })), /Pier Road/, 'a fresh turn fix still does');
+assert.match(P.placeOwnLine(fix({ address: 'Pier Road', age_s: 3, lat: 40.02 })), /Pier Road/, 'a fresh turn fix still does');
 // An unknown network teaches nothing without a fresh fix.
 P.notePhonePlace({ gps: fix({ age_s: 4000 }), wifi: { id: 'zzz' } });
 assert.equal(P.lastPlace().address, 'Harbour Street');
