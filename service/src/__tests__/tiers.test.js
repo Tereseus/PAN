@@ -54,13 +54,20 @@ test('the hub rows are read from the settings and the job models, nothing made u
     guardian_model: 'pan-gemma-r4:latest', sensitivity_model: 'pan-gemma-r4:latest', embedding_model: 'qwen3-embedding:0.6b' };
   const jobs = { dream: 'ollama:gemma4:e2b', 'smart-steward': 'ollama:pan-gemma-r4:latest', consolidation: 'ollama:pan-gemma-r4:latest', 'task-reconcile': 'ollama:pan-gemma-r4:latest' };
   const rows = hubRows((k) => set[k] || '', (c) => jobs[c]);
-  assert.deepEqual(rows.map((r) => r.label), ['Talks', 'Answers', 'Services', 'Voice ID', 'Memory search']);
-  const svc = rows[2].group;
+  assert.deepEqual(rows.map((r) => r.label), ['Talks', 'Answers', 'Hearing', 'Pictures', 'Services', 'Voice ID', 'Memory search']);
+  assert.ok(rows.every((r) => r.about), 'every line says what it does');
+  assert.equal(rows[3].name, 'Moondream');
+  const svc = rows[4].group;
   assert.deepEqual(svc.map((r) => r.label), ['Dream cycle', 'Steward', 'Memory filing', 'Task check', 'Safety scan', 'Privacy level']);
   assert.equal(svc[0].name, 'Gemma e2b');
   assert.equal(svc[0].bench, 'not benched yet');
   assert.equal(rows[0].name, 'Syrinx r24');
-  assert.equal(rows[4].name, 'Qwen3');
+  assert.equal(rows[6].name, 'Qwen3');
+  // A line ΠAN can change carries its setting and the hub's models, with our numbers.
+  const ch = hubRows((k) => set[k] || '', (c) => jobs[c], { choices: { voice_world_model: ['ollama:pan-gemma-r4:latest'], voice_student_model: [] } });
+  assert.equal(ch[1].key, 'voice_world_model');
+  assert.deepEqual(ch[1].choices, [{ id: 'ollama:pan-gemma-r4:latest', name: 'Gemma r4', bench: '86% right · 1.0 s' }]);
+  assert.equal(ch[0].key, undefined);
   assert.equal(hubRows(() => '', () => '')[1].name, 'none set');
   assert.equal(hubRows((k) => (k === 'voice_world_model' ? 'bench=ollama:phi4-mini:3.8b' : ''), () => '')[1].name, 'off');
   assert.equal(shortName('ollama:phi4-mini:3.8b'), 'Phi 4 mini');

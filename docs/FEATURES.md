@@ -3911,6 +3911,23 @@ below are before / after on the same day.
   of 4 letters or more): he typed "Quen" and got nothing; now it finds Qwen. The test phone is paired
   for a person, so the debug only `TEST_OWNER_VIEW` service action (`PanServerClient.ownerViewForTest`)
   shows the owner's Models page on it; the hub still refuses what a person may not do.
+- **The ΠAN page is the three cards and Your machines, nothing else (Dec 6, board 1277; app 0.5.121,
+  hub Craft 264; app `TierCards.kt`, `ModelPicker.kt`, `ModelsPage.kt`; hub `tiers.js`,
+  `tier-bench.json`, `routes/model-setup.js`).** The owner opened 0.5.120: a search box above the
+  cards, a "Developer: every hub model" list, a machines list that never loaded, and a voice picker
+  of its own were the same things again, mixed up, and Moondream showed with nothing saying what it
+  does. Now every model is seen and picked on the cards. **Smart model card, back:** the model
+  search (sign ins and the pick before typing, every model when typing). **Hub card, back:** one line
+  per job, each saying what it does in plain words: Talks, Answers, Hearing (Parakeet, new), Pictures
+  (the photo reader, Moondream now, new, with its photo bench: names 10 of 15 things, 9.7 s),
+  Services, Voice ID, Memory search; Talks and Answers open to the models on the hub with our numbers,
+  and a tap asks first, then changes it for every device (`PUT /api/v1/settings`). A job running on
+  another of his computers says so on its line (`GET /api/v1/compute`). Below the lines, "Add a model
+  to your hub": the same search, download rows only, asked first. **Phone card, back:** Hearing,
+  Voice (Android voice, Supertonic Fast, Supertonic 3; a tap picks it, downloading first) and
+  Interpreting. The hub's tiers answer carries `about`, and `key` plus `choices` for a line that can
+  change (voice-picks.js pickChoices). Tried on the test Pixel: flip, search, change dialog, Cancel,
+  voice switch and back, the download search. Test: `tiers.test.js` (7).
 
 - **Memory's drop down: Memory, Data dividend, Reports (app 0.5.63 / versionCode 192, hub Craft 110,
   Nov 27; tasks 1092, 1093, 1095).** The Memory title is a drop down once Memory is open (same lock;

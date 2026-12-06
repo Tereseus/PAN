@@ -50,10 +50,15 @@ import org.json.JSONObject
  * How ΠAN works (task 1131, the owner Nov 28): three cards for the three steps a question climbs,
  * the smart model on top, then the hub, then the phone. Front: what the step does, how often it is
  * right (the bench of what runs there now) and how fast for him (his own average from his real turns, else our test, said as such).
- * Tap to turn it over. Back: one line per part with one arrow; a line opens to show what runs
- * there with its ΠAN bench score. Nothing is picked here: every model is picked on Settings >
- * Models (ModelsPage.kt, board 1222); these cards show what runs there and test it. The hub reads the
- * hub's lines live (GET /api/v1/setup/models/tiers, service/src/tiers.js). Owner's devices only.
+ * Tap to turn it over. Back: one line per part, each saying what it does, with one arrow; a line
+ * opens to show what runs there and what else can, each with its ΠAN bench score, and a tap changes
+ * it. Every model is picked on these cards (the owner, Dec 6: the search box, the developer list and
+ * the voice picker beside them were the same things again, mixed up): the smart model's back holds
+ * the model search (ModelPicker.kt), the hub's back its jobs (Talks, Answers, Hearing, Pictures,
+ * Services, Voice ID, Memory search) and a search for models to download, the phone's back its
+ * hearing, voice and interpreting. A job running on another of his computers says so on its line
+ * (GET /api/v1/compute). The hub reads the hub's lines live (GET /api/v1/setup/models/tiers,
+ * service/src/tiers.js). Owner's devices only.
  * The design is docs/setup-mockups/tiers.js (ladder layout).
  */
 
@@ -63,8 +68,12 @@ private val SMART_C = Color(0xFFE8A95B)
 
 /** One option on a line: its name, its bench line, whether it runs now. id set = it can be picked. */
 private data class TierOpt(val name: String, val meta: String, val on: Boolean, val id: String? = null, val signIn: Boolean = false)
-/** One line on a card's back, or a group of lines (Services). */
-private data class TierLine(val label: String, val now: String, val opts: List<TierOpt> = emptyList(), val group: List<TierLine> = emptyList())
+/**
+ * One line on a card's back, or a group of lines (Services). about: what the job is, in plain words.
+ * key: what a pick changes (a hub setting, or "phone_voice").
+ */
+private data class TierLine(val label: String, val now: String, val opts: List<TierOpt> = emptyList(), val group: List<TierLine> = emptyList(),
+    val about: String = "", val key: String? = null)
 private data class TierInfo(
     val key: String, val name: String, val color: Color, val score: String, val scoreNote: String, val line: String, val backLine: String,
     val speed: String, val speedNote: String, val lines: List<TierLine>,
@@ -78,20 +87,41 @@ private fun phoneLines(ctx: Context): List<TierLine> {
     val voice = ctx.getSharedPreferences("pan_tts_prefs", Context.MODE_PRIVATE).getString("voice_quality", "android") ?: "android"
     val voiceName = when (voice) { "supertonic" -> "Supertonic Fast"; "supertonic3" -> "Supertonic 3"; else -> "Android voice" }
     return listOf(
-        TierLine("Hearing", "On the phone", listOf(TierOpt("On the phone", "Sherpa speech, hears you with no hub", true))),
-        TierLine("Voice", voiceName, listOf(TierOpt(voiceName, "made on the phone", true))),
-        TierLine("Interpreting", "On the phone", listOf(TierOpt("On the phone", "QuickMT, no hub, no cloud · about 0.16 s a line", true))),
+        TierLine("Hearing", "Zipformer", listOf(TierOpt("Zipformer", "Sherpa speech, hears you with no hub", true)),
+            about = "Writes down what you say as you say it, so ΠAN knows the moment you stop."),
+        TierLine("Voice", voiceName, PHONE_VOICES.map { (id, name, meta) -> TierOpt(name, meta, id == voice, id = id) },
+            about = "ΠAN's voice, made on this phone. Tap one to change it; a new one downloads first.", key = "phone_voice"),
+        TierLine("Interpreting", "QuickMT", listOf(TierOpt("QuickMT", "no hub, no cloud · about 0.16 s a line", true)),
+            about = "Turns what someone says into your language, live, on the phone."),
     )
 }
 
-private fun hubLine(o: JSONObject): TierLine {
+/** The phone's voices: id (the voice_quality setting), name, what it is. */
+private val PHONE_VOICES = listOf(
+    Triple("android", "Android voice", "the phone's own, nothing to download"),
+    Triple("supertonic", "Supertonic Fast", "81 MB download"),
+    Triple("supertonic3", "Supertonic 3", "clearer · 129 MB download"),
+)
+
+/** One hub line; where: the computer a job runs on when it is not the hub (by the line's label). */
+private fun hubLine(o: JSONObject, where: Map<String, String> = emptyMap()): TierLine {
     val group = o.optJSONArray("group")
+    val about = o.optString("about")
     if (group != null) {
-        val g = (0 until group.length()).map { hubLine(group.getJSONObject(it)) }
-        return TierLine(o.optString("label"), "${g.size} running", group = g)
+        val g = (0 until group.length()).map { hubLine(group.getJSONObject(it), where) }
+        return TierLine(o.optString("label"), "${g.size} running", group = g, about = about)
     }
     val name = o.optString("name")
-    return TierLine(o.optString("label"), name, listOf(TierOpt(name, o.optString("bench"), true)))
+    val model = o.optString("model")
+    val label = o.optString("label")
+    val now = where[label]?.let { "$name on $it" } ?: name
+    val choices = o.optJSONArray("choices")
+    val key = o.optString("key").takeIf { it.isNotBlank() && choices != null }
+    val opts = if (choices == null || choices.length() == 0) listOf(TierOpt(name, o.optString("bench"), true))
+        else (0 until choices.length()).map { choices.getJSONObject(it) }.map { c ->
+            TierOpt(c.optString("name"), c.optString("bench"), c.optString("id") == model, id = c.optString("id"))
+        }
+    return TierLine(label, now, opts, about = about, key = key)
 }
 
 /** "86% right" or "20 of 20 right" in a bench line, as a percent, or null. */
@@ -117,6 +147,11 @@ internal fun TierCards(viewModel: SettingsViewModel, snackbar: SnackbarHostState
     var smartTest by remember { mutableStateOf<JSONObject?>(null) }
     var phoneTest by remember { mutableStateOf(dev.pan.app.service.PhoneSpeed.lastTest(ctx)) }
     var phoneTesting by remember { mutableStateOf(false) }
+    // A hub model change waits here for a yes: (line, option).
+    var asked by remember { mutableStateOf<Pair<TierLine, TierOpt>?>(null) }
+    var voiceNow by remember { mutableStateOf(0) }
+    // Jobs running on another of his computers, by the hub line's label: "Answers" -> "Mint".
+    var where by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
 
     suspend fun load() {
         if (!viewModel.ownersDevice()) return
@@ -135,6 +170,40 @@ internal fun TierCards(viewModel: SettingsViewModel, snackbar: SnackbarHostState
                 SettingsCache.put(ctx, "choices", it.second)
             }
         }
+        viewModel.hub("GET", "/api/v1/compute")?.takeIf { it.first == 200 }?.second?.optJSONArray("machines")?.let { a ->
+            val m = mutableMapOf<String, String>()
+            for (i in 0 until a.length()) {
+                val x = a.getJSONObject(i)
+                if (x.optBoolean("hub")) continue
+                val runs = x.optJSONArray("runs") ?: continue
+                for (j in 0 until runs.length()) when (runs.getJSONObject(j).optString("what")) {
+                    "Answer model" -> m["Answers"] = x.optString("name")
+                    "Voice reader" -> m["Talks"] = x.optString("name")
+                }
+            }
+            where = m
+        }
+    }
+
+    // A pick on a card's line: a hub model asks first (it changes every device); the phone's voice
+    // is this phone's own, downloaded first when it is not here yet.
+    fun onPick(line: TierLine, o: TierOpt) {
+        val id = o.id ?: return
+        if (o.on) return
+        if (line.key == "phone_voice") {
+            fun save() = ctx.getSharedPreferences("pan_tts_prefs", Context.MODE_PRIVATE).edit()
+                .putString("voice_quality", id).putBoolean("voice_picked", true).apply()
+            if (id == "android") { save(); voiceNow++; scope.launch { snackbar.showSnackbar("ΠAN speaks with the Android voice from the next line.") }; return }
+            scope.launch {
+                snackbar.showSnackbar("Downloading ${o.name}…")
+                val piper = dev.pan.app.tts.PiperTtsEngine(ctx)
+                val ok = piper.isFullyReady(id) || piper.downloadVoice(id)
+                if (ok) { save(); voiceNow++ }
+                snackbar.showSnackbar(if (ok) "${o.name} is ready. ΠAN speaks with it from the next line." else "${o.name} did not download. Try again on Wi-Fi.")
+            }
+            return
+        }
+        if (line.key != null) asked = line to o
     }
     LaunchedEffect(Unit) { load() }
     // While the hub's test runs, read how far it is every 5 s.
@@ -181,7 +250,7 @@ internal fun TierCards(viewModel: SettingsViewModel, snackbar: SnackbarHostState
     val phoneAvg = dev.pan.app.service.PhoneSpeed.average(ctx)
 
     val hubRows = t.optJSONObject("hub")?.optJSONArray("rows")
-    val hubLines = if (hubRows == null) emptyList() else (0 until hubRows.length()).map { hubLine(hubRows.getJSONObject(it)) }
+    val hubLines = if (hubRows == null) emptyList() else (0 until hubRows.length()).map { hubLine(hubRows.getJSONObject(it), where) }
 
     // How often each step is right, from the bench of what runs there now, so a better model shows
     // a better number (the owner, Nov 29: rising bars read like phone signal). The phone answers
@@ -197,7 +266,7 @@ internal fun TierCards(viewModel: SettingsViewModel, snackbar: SnackbarHostState
             "It sees only the question, with your names and places taken out. Nothing else about you.",
             smartSpeed?.let { secs(it.optLong("avg_ms")) } ?: ownSmart?.let { secs(it) } ?: ourSmart?.let { secs(it) } ?: "not timed yet",
             if (smartSpeed != null) "your average" else if (ownSmart != null) "your test" else if (ourSmart != null) "our test" else "",
-            listOf(TierLine("Using", pickedName, smartOpts))),
+            emptyList()),
         TierInfo("hub", "Your hub at home", HUB_C, hubPct?.let { "$it% right" } ?: "not tested yet", if (hubPct != null) "our test" else "", "Knows your voice, keeps your memory, answers most things.",
             "Everything about you stays here.",
             speedOf("hub")?.let { secs(it.optLong("avg_ms")) } ?: "not timed yet",
@@ -205,15 +274,22 @@ internal fun TierCards(viewModel: SettingsViewModel, snackbar: SnackbarHostState
         TierInfo("phone", "Your phone", PHONE_C, "timers, the time, interpreting", "", "Hears you and talks back, interprets languages live.",
             "Works on its own, even with no hub nearby: on the road, abroad, offline.",
             phoneAvg?.let { secs(it.first) } ?: phoneTest?.let { secs(it.first) } ?: "not timed yet",
-            if (phoneAvg != null) "your average" else if (phoneTest != null) "voice test" else "", phoneLines(ctx)),
+            if (phoneAvg != null) "your average" else if (phoneTest != null) "voice test" else "", remember(voiceNow) { phoneLines(ctx) }),
     )
 
     Text("How ΠAN works", style = MaterialTheme.typography.titleMedium)
-    Text("Harder questions go higher. Tap a step to see what runs there.",
+    Text("Harder questions go higher. Tap a card to see what runs there and change it.",
         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         cards.forEach { c ->
             TierCard(c, Modifier,
+                extra = {
+                    // The smart model's search (ModelPicker.kt), and on the hub a search for models to download.
+                    when (c.key) {
+                        "smart" -> ModelPicker(viewModel, snackbar, onPicked = { scope.launch { load() } })
+                        "hub" -> ModelPicker(viewModel, snackbar, forHub = true, onPicked = { scope.launch { load() } })
+                    }
+                },
                 test = {
                     when (c.key) {
                         "hub" -> TestRow(c.color,
@@ -268,12 +344,30 @@ internal fun TierCards(viewModel: SettingsViewModel, snackbar: SnackbarHostState
                         }
                     }
                 },
-                // The smart model is picked on Settings > Models now (ModelsPage.kt, board 1222): these
-                // cards show what runs where and test it, nothing is picked here.
-                onPick = null)
+                onPick = ::onPick)
         }
     }
     HorizontalDivider()
+
+    asked?.let { (line, o) ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { asked = null },
+            title = { Text("Use ${o.name} for ${line.label}?") },
+            text = { Text("This changes it on your hub, for every device." +
+                if (o.meta.isBlank() || o.meta == "not benched yet") "\n\nΠAN has not tested it for this job yet." else "\n\nOur test: ${o.meta}") },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = {
+                    asked = null
+                    scope.launch {
+                        val r = viewModel.hub("PUT", "/api/v1/settings", JSONObject().put(line.key!!, o.id))
+                        if (r == null || r.first !in 200..299) snackbar.showSnackbar("Your hub did not take it right now.")
+                        else { snackbar.showSnackbar("${line.label} uses ${o.name} now."); load() }
+                    }
+                }) { Text("Change") }
+            },
+            dismissButton = { androidx.compose.material3.TextButton(onClick = { asked = null }) { Text("Cancel") } },
+        )
+    }
 }
 
 @Composable
@@ -286,7 +380,7 @@ private fun TestRow(color: Color, text: String, enabled: Boolean, onTest: () -> 
 }
 
 @Composable
-private fun TierCard(c: TierInfo, modifier: Modifier, test: @Composable () -> Unit, onPick: ((TierOpt) -> Unit)?) {
+private fun TierCard(c: TierInfo, modifier: Modifier, extra: @Composable () -> Unit, test: @Composable () -> Unit, onPick: ((TierLine, TierOpt) -> Unit)?) {
     var turned by remember { mutableStateOf(false) }
     val rot by animateFloatAsState(if (turned) 180f else 0f, tween(450), label = "turn")
     val density = LocalDensity.current.density
@@ -302,7 +396,7 @@ private fun TierCard(c: TierInfo, modifier: Modifier, test: @Composable () -> Un
         Column {
             Box(Modifier.fillMaxWidth().height(4.dp).background(c.color))
             // Past halfway the back shows, drawn mirrored back so it reads the right way round.
-            if (rot <= 90f) Front(c) else Box(Modifier.graphicsLayer { rotationY = 180f }) { Back(c, test, onPick) }
+            if (rot <= 90f) Front(c) else Box(Modifier.graphicsLayer { rotationY = 180f }) { Back(c, extra, test, onPick) }
         }
     }
 }
@@ -327,7 +421,7 @@ private fun Front(c: TierInfo) {
 }
 
 @Composable
-private fun Back(c: TierInfo, test: @Composable () -> Unit, onPick: ((TierOpt) -> Unit)?) {
+private fun Back(c: TierInfo, extra: @Composable () -> Unit, test: @Composable () -> Unit, onPick: ((TierLine, TierOpt) -> Unit)?) {
     var open by remember { mutableStateOf("") }
     Column(Modifier.padding(16.dp)) {
         Text(c.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
@@ -338,6 +432,7 @@ private fun Back(c: TierInfo, test: @Composable () -> Unit, onPick: ((TierOpt) -
             LineRow(l, c.color, open == l.label, { open = if (open == l.label) "" else l.label }, onPick)
             HorizontalDivider()
         }
+        Column(Modifier.padding(top = 8.dp)) { extra() }
         test()
         Text("tap to turn back", Modifier.align(Alignment.End).padding(top = 6.dp), fontSize = 11.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -345,14 +440,18 @@ private fun Back(c: TierInfo, test: @Composable () -> Unit, onPick: ((TierOpt) -
 }
 
 @Composable
-private fun LineRow(l: TierLine, color: Color, isOpen: Boolean, onToggle: () -> Unit, onPick: ((TierOpt) -> Unit)?) {
+private fun LineRow(l: TierLine, color: Color, isOpen: Boolean, onToggle: () -> Unit, onPick: ((TierLine, TierOpt) -> Unit)?) {
     Column {
-        Row(Modifier.fillMaxWidth().clickable(onClick = onToggle).padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(l.label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Spacer(Modifier.weight(1f))
-            Text(l.now, Modifier.padding(start = 8.dp), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold,
-                maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text("›", Modifier.padding(start = 8.dp).rotate(if (isOpen) 90f else 0f), color = color, fontSize = 18.sp)
+        Column(Modifier.fillMaxWidth().clickable(onClick = onToggle).padding(vertical = 10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(l.label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.weight(1f))
+                Text(l.now, Modifier.padding(start = 8.dp), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text("›", Modifier.padding(start = 8.dp).rotate(if (isOpen) 90f else 0f), color = color, fontSize = 18.sp)
+            }
+            // What the job is, always shown (the owner, Dec 6: Moondream sat there with nothing saying what it does).
+            if (l.about.isNotBlank()) Text(l.about, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         if (isOpen) {
             if (l.group.isNotEmpty()) {
@@ -365,7 +464,7 @@ private fun LineRow(l: TierLine, color: Color, isOpen: Boolean, onToggle: () -> 
                     val shape = RoundedCornerShape(8.dp)
                     Column(Modifier.fillMaxWidth().clip(shape)
                         .border(1.dp, if (o.on) color else MaterialTheme.colorScheme.outlineVariant, shape)
-                        .then(if (onPick != null && o.id != null) Modifier.clickable { onPick(o) } else Modifier)
+                        .then(if (onPick != null && o.id != null && !o.on) Modifier.clickable { onPick(l, o) } else Modifier)
                         .padding(horizontal = 10.dp, vertical = 6.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(o.name + if (o.on) " ✓" else "", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
@@ -375,6 +474,7 @@ private fun LineRow(l: TierLine, color: Color, isOpen: Boolean, onToggle: () -> 
                             }
                         }
                         if (o.meta.isNotBlank()) Text(o.meta, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (onPick != null && o.id != null && !o.on) Text("Tap to use it", fontSize = 11.sp, color = color)
                     }
                 }
             }

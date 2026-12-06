@@ -7,6 +7,7 @@ import { readFileSync, existsSync } from 'fs';
 
 /** A model id in a few words: "Gemma r4", "Gemma e2b", "Syrinx r24", "Qwen3". */
 export function shortName(id) {
+  if (/(^|:)moondream/i.test(String(id || ''))) return 'Moondream';
   const m = String(id || '').replace(/^[a-z]+:(?=[a-z])/i, '').replace(/:latest$/, '');
   if (!m) return '';
   let r;
@@ -81,27 +82,42 @@ export function timingLines(files) {
 
 /**
  * The hub card's lines, read live. setting(key) gives a settings value, jobModel(caller) the model
- * a background job uses (llm.js getModelForCaller). Each: { label, model, name, bench } or a group.
+ * a background job uses (llm.js getModelForCaller). Each: { label, about, model, name, bench } or a
+ * group. A line ΠAN can change also has key (its setting) and choices [{ id, name, bench }]
+ * (choices: voice-picks.js pickChoices, the models on this hub). about says what the job is in plain
+ * words: the owner, Dec 6, found Moondream with nothing saying what it does.
  */
-export function hubRows(setting, jobModel) {
+export function hubRows(setting, jobModel, { choices = {} } = {}) {
   // "bench=<model>" is a setting for the benchmark devices only: for him that part is off.
-  const row = (label, key, raw) => {
+  const row = (label, key, raw, about, pick) => {
     const model = /^bench=/.test(String(raw || '')) ? '' : String(raw || '');
-    return { label, model, name: shortName(model) || (raw ? 'off' : 'none set'), bench: model ? benchFor(key, model) : '' };
+    const r = { label, about, model, name: shortName(model) || (raw ? 'off' : 'none set'), bench: model ? benchFor(key, model) : '' };
+    const list = pick ? choices[pick] : null;
+    if (list?.length) {
+      r.key = pick;
+      r.choices = list.map((id) => ({ id, name: shortName(id), bench: benchFor(key, id) }));
+    }
+    return r;
   };
   return [
-    row('Talks', 'talks', setting('voice_student_model')),
-    row('Answers', 'answers', setting('voice_world_model')),
-    { label: 'Services', group: [
-      row('Dream cycle', 'dream', jobModel('dream')),
-      row('Steward', 'steward', jobModel('smart-steward')),
-      row('Memory filing', 'memory', jobModel('consolidation')),
-      row('Task check', 'tasks', jobModel('task-reconcile')),
-      row('Safety scan', 'scan', setting('guardian_model')),
-      row('Privacy level', 'privacy', setting('sensitivity_model')),
+    row('Talks', 'talks', setting('voice_student_model'),
+      'Reads everything you say first: whether it is meant for ΠAN, answers short things itself, hands the rest up.', 'voice_student_model'),
+    row('Answers', 'answers', setting('voice_world_model'),
+      'Answers what is handed up: questions, facts, anything that needs a moment of thought.', 'voice_world_model'),
+    { label: 'Hearing', about: 'Hears your recording again, more exactly than the phone. ΠAN answers from this.',
+      model: 'parakeet', name: 'Parakeet', bench: benchFor('hearing', 'parakeet') },
+    row('Pictures', 'pictures', setting('photo_reader') || 'moondream:latest',
+      'Says what is in a photo or what the camera sees, when you ask ΠAN to look.'),
+    { label: 'Services', about: 'Jobs ΠAN does by itself in the background.', group: [
+      row('Dream cycle', 'dream', jobModel('dream'), 'Goes over the day at night and links what belongs together.'),
+      row('Steward', 'steward', jobModel('smart-steward'), 'Notices things that need doing and suggests them.'),
+      row('Memory filing', 'memory', jobModel('consolidation'), 'Turns talk into facts ΠAN keeps about you.'),
+      row('Task check', 'tasks', jobModel('task-reconcile'), 'Marks tasks done when you finish them.'),
+      row('Safety scan', 'scan', setting('guardian_model'), 'Checks what comes in for anything harmful.'),
+      row('Privacy level', 'privacy', setting('sensitivity_model'), 'Decides how private each thing is before anything leaves.'),
     ] },
-    { label: 'Voice ID', model: 'campplus', name: 'CAM++', bench: benchFor('voiceid', 'campplus') },
-    row('Memory search', 'search', setting('embedding_model')),
+    { label: 'Voice ID', about: "Knows your voice from other people's.", model: 'campplus', name: 'CAM++', bench: benchFor('voiceid', 'campplus') },
+    row('Memory search', 'search', setting('embedding_model'), 'Finds what you said before when ΠAN needs it.'),
   ];
 }
 

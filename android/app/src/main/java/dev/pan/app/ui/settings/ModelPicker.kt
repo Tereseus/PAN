@@ -38,9 +38,13 @@ import java.util.Locale
  * first, or, when it cannot be used, why. It replaced the free text "Add a model" field (he typed
  * "Qwen", the hub tried to pull a model called Qwen, and the app crashed) and the smart model card's
  * "big model at home" line, which went nowhere. Owner's devices only.
+ *
+ * It sits on the back of the cards (TierCards.kt, the owner Dec 6: it was a box of its own above
+ * them): the smart model card's back has the whole search; the hub card's back (forHub) finds only
+ * models the hub can download. onPicked: something changed, so the card reads its lines again.
  */
 @Composable
-internal fun ModelPicker(viewModel: SettingsViewModel, snackbar: SnackbarHostState) {
+internal fun ModelPicker(viewModel: SettingsViewModel, snackbar: SnackbarHostState, forHub: Boolean = false, onPicked: () -> Unit = {}) {
     val scope = rememberCoroutineScope()
     val ctx = LocalContext.current
     var owner by remember { mutableStateOf<Boolean?>(null) }
@@ -61,7 +65,7 @@ internal fun ModelPicker(viewModel: SettingsViewModel, snackbar: SnackbarHostSta
         val r = viewModel.hub("PUT", "/api/v1/setup/smart-model", JSONObject().put("id", id))
         busy = false
         if (r == null || r.first != 200) snackbar.showSnackbar("ΠAN could not change that right now.")
-        else { current = r.second.optString("current", id); currentName = name; snackbar.showSnackbar("ΠAN now asks $name for hard questions.") }
+        else { current = r.second.optString("current", id); currentName = name; onPicked(); snackbar.showSnackbar("ΠAN now asks $name for hard questions.") }
     }
 
     LaunchedEffect(Unit) {
@@ -73,6 +77,8 @@ internal fun ModelPicker(viewModel: SettingsViewModel, snackbar: SnackbarHostSta
     }
     LaunchedEffect(query, refresh, owner) {
         if (owner != true) return@LaunchedEffect
+        // The hub's search lists nothing before typing: what is on the hub is the card's own lines.
+        if (forHub && query.isBlank()) { rows = emptyList(); loaded = true; return@LaunchedEffect }
         if (query.isNotBlank()) delay(300)
         val q = java.net.URLEncoder.encode(query.trim(), "UTF-8")
         val path = if (query.isBlank()) "/api/v1/models/catalog?own=1&limit=40" else "/api/v1/models/catalog?q=$q&limit=150&per_source=15"
@@ -83,6 +89,7 @@ internal fun ModelPicker(viewModel: SettingsViewModel, snackbar: SnackbarHostSta
         current = r.second.optString("current")
         val arr = r.second.optJSONArray("rows")
         rows = if (arr == null) emptyList() else (0 until arr.length()).map { CatalogRow.from(arr.getJSONObject(it)) }
+            .filter { !forHub || it.source == "download" }
         rows.firstOrNull { it.id == current }?.let { currentName = it.name }
         if (currentName.isBlank()) currentName = current.substringAfter(':')
     }
@@ -99,6 +106,7 @@ internal fun ModelPicker(viewModel: SettingsViewModel, snackbar: SnackbarHostSta
                     pullLine = "${p.name} is on your hub."
                     pulling = null
                     if (p.thenPick) pick("ollama:${p.name}", p.name)
+                    onPicked()
                     refresh++
                     return@LaunchedEffect
                 }
@@ -129,17 +137,20 @@ internal fun ModelPicker(viewModel: SettingsViewModel, snackbar: SnackbarHostSta
         }
     }
 
-    Text("Pick a model", style = MaterialTheme.typography.titleMedium)
-    Text(
-        if (currentName.isNotBlank()) "Hard questions go to $currentName now." else "No smart model is picked yet.",
+    if (forHub) {
+        Text("Add a model to your hub", style = MaterialTheme.typography.titleSmall)
+        Text("Type a name to find one your hub can download. It asks before downloading.",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    } else Text(
+        if (currentName.isNotBlank()) "Hard questions go to $currentName now. Tap another to change it, or search." else "No smart model is picked yet. Pick one below, or search.",
         style = MaterialTheme.typography.bodyMedium,
     )
     OutlinedTextField(value = query, onValueChange = { query = it }, singleLine = true,
-        label = { Text("Search models") }, modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp))
+        label = { Text(if (forHub) "Find a model to download" else "Search models") }, modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp))
     if (pullLine.isNotBlank()) Text(pullLine, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
     if (trouble.isNotBlank()) Text(trouble, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-    if (query.isBlank()) Text(ModelCatalog.EMPTY_HINT, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    else if (loaded && trouble.isBlank() && rows.isEmpty()) Text(
+    if (query.isBlank() && !forHub) Text(ModelCatalog.EMPTY_HINT, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    else if (query.isNotBlank() && loaded && trouble.isBlank() && rows.isEmpty()) Text(
         "Nothing found for \"${query.trim()}\". Try part of the name, like qwen or llama.",
         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
@@ -147,7 +158,6 @@ internal fun ModelPicker(viewModel: SettingsViewModel, snackbar: SnackbarHostSta
         Text(title, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 10.dp))
         list.forEach { r -> CatalogRowView(r, current, enabled = !busy) { tap(r) } }
     }
-    HorizontalDivider(Modifier.padding(top = 8.dp))
 
     confirm?.let { (r, a) ->
         AlertDialog(
@@ -191,7 +201,9 @@ private fun CatalogRowView(r: CatalogRow, current: String, enabled: Boolean, onT
         if (detail.isNotBlank()) Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (r.benchText.isNotBlank()) Text(r.benchText, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (r.about.isNotBlank()) Text(r.about, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2)
-        if (!isNow) Text(ModelCatalog.hint(r, current), style = MaterialTheme.typography.bodySmall,
+        // The hint only when it says something the lines above did not (a fit line said it already).
+        val hint = ModelCatalog.hint(r, current)
+        if (!isNow && hint != detail && hint != r.fitLine) Text(hint, style = MaterialTheme.typography.bodySmall,
             color = if (canAct) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }

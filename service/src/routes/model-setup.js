@@ -83,7 +83,11 @@ router.get('/tiers', ownerOnly, async (req, res) => {
     const s = savedSettings(KEYS);
     const plain = (k) => String(s[k] ?? '').replace(/^"|"$/g, '').trim();
     // breakdown: where his turns' time goes per model (board 1065; the PAN Models page shows it).
-    res.json({ ok: true, speeds, breakdown: turnBreakdown(lines, now), hub: { rows: hubRows(plain, (c) => getModelForCaller(c)) }, test: tierTest });
+    // What each changeable line can be: the models on this hub (the same list as /voice/picks).
+    const { pickChoices } = await import('../voice-picks.js');
+    const have = await ollamaModels(plain('ollama_url') || 'http://127.0.0.1:11434');
+    const choices = have ? pickChoices(have) : {};
+    res.json({ ok: true, speeds, breakdown: turnBreakdown(lines, now), hub: { rows: hubRows(plain, (c) => getModelForCaller(c), { choices }) }, test: tierTest });
   } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
 });
 

@@ -8,6 +8,8 @@
   "tasks": {},
   "scan": { "pan-gemma-r4": "84% right · 3.0 s", "gemma4:e2b": "87% right · 3.2 s", "gemma4:e4b": "84% right · 9.1 s" },
   "privacy": { "pan-gemma-r4": "88% right · 1.8 s", "gemma4:e2b": "83% right · 1.9 s", "gemma4:e4b": "90% right · 5.8 s" },
+  "pictures": { "moondream": "names 10 of 15 things in a photo · 9.7 s" },
+  "hearing": { "parakeet": "0.1 to 0.5 s a line" },
   "voiceid": { "campplus": "best on the speaker bench" },
   "search": { "qwen3-embedding": "0.5 s a search" }
 }
