@@ -3869,6 +3869,43 @@ below are before / after on the same day.
   Cerebras, 6 on Groq, all 16 benched models matched. Tests: `__tests__/model-catalog.test.js` (9),
   app `ModelCatalogTest` (4). Not yet on the hub or a phone.
 
+- **One model picker at the top of Settings > Models (Dec 6, boards 1274 and 1238; hub
+  `model-catalog.js`, `smart-model-pick.js` hubTalkers, `model-pull.js`, `routes/smart-model.js`,
+  `routes/api.js` /models/catalog; app `ui/settings/ModelPicker.kt`, `ModelCatalog.kt`,
+  `OpenRouterPhoneConnect.kt`, `ModelsPage.kt`, `TierCards.kt`).** The owner tried 0.5.118 and none of
+  it worked: "Add a model" was a free text field (he typed "Qwen", the hub tried to pull a model
+  called Qwen, and the app crashed on the progress line, fixed in 0.5.119); the smart model card's
+  "A big model at home" line went nowhere (the hub has no model of 12 GB or more, and nothing said
+  why); and the catalog search sat in `SmartModelSection`, which no screen showed. Now Models opens
+  with one search box. Before typing: what is his (sign ins, the models on his hub) and the pick,
+  with a line saying what to type. Typing searches everything the hub knows, grouped: Your sign ins
+  (with the ones not set up yet and what to do), On your hub, OpenRouter, Cerebras and Groq through
+  OpenRouter, and Download to your hub. **Ollama's library:** the daily catalog pull also reads
+  ollama.com/library (278 models on Dec 6) into the kept file (`ollama`), telling a model's size
+  chips from its ability chips by how the page draws them; embedding and cloud only models are left
+  out. Every size of every model is a download row with its estimated size (0.65 GB per billion
+  parameters at Ollama's default 4 bits, "about"; e2b style tags say the size comes when the
+  download starts) and whether it fits the hub: `fitFor` says fits, runs slowly (over 60% of its
+  memory), not enough memory (over 85%) or not enough disk, in plain words with the numbers. A
+  model already on the hub shows once, under On your hub. **What a tap does** (`ModelCatalog.action`,
+  each row says it under itself): use it; download it, asked first with its size, then use it when
+  it is 12 GB or more (smaller ones are added for the hub's own jobs, and say so); connect OpenRouter
+  first; or, when it cannot be used, why (not enough memory, too small, sign in on the hub first),
+  never a dead tap. A download shows its progress at the top and keeps showing when the page is
+  opened again. A search shows at most 15 of each source (`per_source`), so 40 OpenRouter matches
+  for "qwen" do not hide the downloads; downloads keep the library's own order. `?own=1` gives
+  the list before typing. **Connect OpenRouter from the phone:** the connect could only be done in a
+  browser on the hub, which has no screen. The app now listens once on a free port of the phone's
+  own loopback (127.0.0.1 and ::1), asks the hub for the sign in page with that way back
+  (`GET /api/v1/setup/smart-model/openrouter/start-phone?port=`), opens it in the browser, reads the
+  code OpenRouter sends back, and hands it to the hub (`POST .../openrouter/finish`), which trades
+  it for the key and keeps it; the key never reaches the phone. Not on the phone: the old free text
+  field, the card's Add lines, `SmartModelSection`. Tests: hub `model-catalog-hub.test.js` (6: the
+  library page, size estimates, fit lines, hub and download rows, per source search, the daily
+  pull keeping the last library when the page fails), `model-catalog.test.js` (9); app
+  `ModelPickerTest` (7), `ModelCatalogTest` (4). Checked on the real library page: 278 models, 466
+  download rows on a 28.9 GB hub. Not yet tried on a phone or through OpenRouter's sign in.
+
 - **Memory's drop down: Memory, Data dividend, Reports (app 0.5.63 / versionCode 192, hub Craft 110,
   Nov 27; tasks 1092, 1093, 1095).** The Memory title is a drop down once Memory is open (same lock;
   `ui/memory/MemoryParts.kt`). **Reports**: faults ΠAN noticed in itself, newest first, from the

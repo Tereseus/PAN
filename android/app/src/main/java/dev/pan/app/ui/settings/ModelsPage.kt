@@ -35,9 +35,9 @@ import kotlinx.coroutines.launch
 /**
  * Models (board 1222, the owner Dec 4: where models are picked was all over the place): the one
  * page where every model is picked. Owner's devices only; the card is not listed elsewhere.
- *   - The smart model (SmartModel.kt): his own Claude, Codex, Antigravity, OpenRouter or a big
- *     model at home. Was the Smart model card's back in Diagnostics > How ΠAN works, which now
- *     only shows what runs where.
+ *   - The model picker (ModelPicker.kt, Dec 6): one search over his sign ins, his hub's models,
+ *     the ones it can download, OpenRouter and its Cerebras and Groq chips. Then How ΠAN works
+ *     (TierCards.kt), which only shows what runs where.
  *   - With Developer options on: the hub's answer model and voice reader, the machines ΠAN may run
  *     models on, and this phone's hearing and voice pace (HubModels.kt, was the Hub screen's Models
  *     tab); and this phone's voice (was in Voice and sounds).
@@ -46,69 +46,18 @@ import kotlinx.coroutines.launch
 @Composable
 internal fun ModelsPage(viewModel: SettingsViewModel, snackbar: SnackbarHostState) {
     val developer by rememberDeveloperMode()
-    // One place for the models (the owner Dec 5: the smart model was shown three times). The How ΠAN
-    // works cards are the models: each says what runs there, how right and how fast, and a tap picks.
+    // One search box over every model, first (ModelPicker.kt, the owner Dec 6): it picks the smart
+    // model, downloads one to the hub, or says why one cannot be used. It replaced the free text
+    // "Add a model" field and the smart model card's dead "big model at home" line.
+    ModelPicker(viewModel, snackbar)
+    // How ΠAN works: what runs where now, how right and how fast, with a test for each step.
     TierCards(viewModel, snackbar)
-    // Adding a smart model is on its card (each kind it could add, with what to do); adding a model to
-    // the hub is here.
-    AddHubModel(viewModel)
     if (developer) {
         HorizontalDivider()
         Text("Developer: every hub model and this phone's voice", style = MaterialTheme.typography.titleMedium)
         HubModelsPart(hubOnly = false)
         PhoneVoicePicker()
     }
-}
-
-/**
- * Add a model to the hub (board 1238): a name from Ollama's library, pulled by the hub
- * (service/src/model-pull.js). It then shows in the lists above by itself.
- */
-@Composable
-private fun AddHubModel(viewModel: SettingsViewModel) {
-    val scope = androidx.compose.runtime.rememberCoroutineScope()
-    var open by remember { mutableStateOf(false) }
-    var name by remember { mutableStateOf("") }
-    var line by remember { mutableStateOf("") }
-    var pulling by remember { mutableStateOf(false) }
-    suspend fun read(): Boolean {
-        val r = viewModel.hub("GET", "/api/v1/setup/smart-model/hub-models/pull") ?: return false
-        val p = r.second.optJSONObject("pull") ?: return false
-        val n = p.optString("name")
-        val total = p.optLong("total"); val done = p.optLong("completed")
-        line = when (p.optString("status")) {
-            // The percent is built outside the format: "% of" inside it read as a %o code and crashed the app (Dec 6).
-            "pulling" -> if (total > 0) "Adding $n: ${done * 100 / total}% of ${String.format(java.util.Locale.US, "%.1f", total / 1e9)} GB" else "Adding $n…"
-            "done" -> "$n is on your hub. ${p.optString("fit")}".trim()
-            "failed" -> "Could not add $n: ${p.optString("error")}"
-            else -> ""
-        }
-        return p.optString("status") == "pulling"
-    }
-    LaunchedEffect(pulling) {
-        if (!pulling) { if (read()) pulling = true; return@LaunchedEffect }
-        while (read()) kotlinx.coroutines.delay(2_000)
-        pulling = false
-    }
-    if (!open) {
-        androidx.compose.material3.OutlinedButton(onClick = { open = true }, modifier = Modifier.fillMaxWidth()) { Text("Add a model") }
-    } else {
-        Text("Type a model's name from Ollama's library (ollama.com/library), like qwen3:8b. Your hub downloads it.",
-            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        OutlinedTextField(value = name, onValueChange = { name = it.trim() }, singleLine = true, enabled = !pulling,
-            label = { Text("Model name") }, modifier = Modifier.fillMaxWidth())
-        androidx.compose.material3.Button(enabled = name.isNotBlank() && !pulling, modifier = Modifier.fillMaxWidth(), onClick = {
-            scope.launch {
-                val r = viewModel.hub("POST", "/api/v1/setup/smart-model/hub-models/pull", org.json.JSONObject().put("name", name))
-                when {
-                    r == null -> line = "ΠAN could not reach your hub."
-                    r.first != 200 -> line = r.second.optString("error", "Your hub could not add it.")
-                    else -> pulling = true
-                }
-            }
-        }) { Text("Add it") }
-    }
-    if (line.isNotBlank()) Text(line, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
 /** The hub's models, the machines and this phone's voice timing, from the Hub screen's old Models tab. */

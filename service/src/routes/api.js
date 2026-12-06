@@ -1485,7 +1485,11 @@ router.get('/notify/devices', (req, res) => {
 // picking stays the owner's (PUT /api/v1/setup/smart-model). The OpenRouter part is pulled daily.
 import('../model-catalog.js').then((m) => m.startCatalogJob()).catch(() => {});
 router.get('/models/catalog', async (req, res) => {
-  try { const { catalog } = await import('../model-catalog.js'); res.json(await catalog({ q: req.query.q, limit: req.query.limit })); }
+  // ?per_source=N: at most N of each source; ?own=1: only his sign ins, the hub's models and the pick.
+  try {
+    const { catalog } = await import('../model-catalog.js');
+    res.json(await catalog({ q: req.query.q, limit: req.query.limit, perSource: req.query.per_source, own: req.query.own === '1' }));
+  }
   catch (e) { res.status(500).json({ ok: false, error: e.message }); }
 });
 // Pull the OpenRouter list now instead of waiting for the daily pull. Owner only.

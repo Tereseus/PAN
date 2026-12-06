@@ -81,6 +81,29 @@ router.get('/openrouter/start', async (req, res) => {
   const port = /^(?:localhost|127\.0\.0\.1)(?::\d+)?$/.test(host) ? (host.split(':')[1] || '80') : '7777';
   res.redirect(startConnect(`http://localhost:${port}`).url);
 });
+// Connect OpenRouter from the phone (Dec 6: the hub has no screen, so the connect above could not be
+// done from the picker). The app listens on a port of its own on the phone (127.0.0.1) and asks for
+// the sign in page with its way back there; OpenRouter sends the phone's browser back to the app with
+// the code, and the app hands the code to /openrouter/finish. The key is made and kept here only.
+router.get('/openrouter/start-phone', async (req, res) => {
+  if (req.user?.role !== 'owner') return res.status(403).json({ error: 'owner only' });
+  const port = Number(req.query.port);
+  if (!Number.isInteger(port) || port < 1024 || port > 65535) return res.status(400).json({ ok: false, error: 'bad port' });
+  const { startConnect } = await import('../openrouter-connect.js');
+  const { url, nonce } = startConnect(`http://localhost:${port}`);
+  res.json({ ok: true, url, nonce });
+});
+router.post('/openrouter/finish', async (req, res) => {
+  if (req.user?.role !== 'owner') return res.status(403).json({ error: 'owner only' });
+  const { finishConnect, OPENROUTER_DEFAULT } = await import('../openrouter-connect.js');
+  const r = await finishConnect({ code: req.body?.code, nonce: req.body?.nonce });
+  let picked = false;
+  if (r.ok) {
+    console.log('[PAN Settings] OpenRouter connected from the phone (key kept, not shown)');
+    try { const { smartModelMissing } = await import('../smart-model-pick.js'); if (smartModelMissing()) picked = !!(await setSmartModel(OPENROUTER_DEFAULT)); } catch {}
+  }
+  res.status(r.ok ? 200 : 400).json({ ...r, picked });
+});
 router.get('/openrouter/callback', async (req, res) => {
   if (req.user?.role !== 'owner') return res.status(403).json({ error: 'owner only' });
   const { finishConnect, OPENROUTER_DEFAULT } = await import('../openrouter-connect.js');

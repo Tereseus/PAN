@@ -84,6 +84,18 @@ const CLAUDE_CHOICES = [
 const NOT_A_TALKER = /embed|whisper|minilm|bge|nomic|rerank|vl\b|-v\b|-v:|vision|llava|^pan-|^syrinx/i;
 const MIN_LOCAL_BYTES = 12e9;
 
+/** Every model on the hub's Ollama that can talk, any size: [{ name, size }] (model-catalog.js hubRows). */
+export async function hubTalkers() {
+  try {
+    const url = getOllamaUrl();
+    if (!url) return [];
+    const r = await fetch(`${url}/api/tags`, { signal: AbortSignal.timeout(4000) });
+    if (!r.ok) return [];
+    const { models = [] } = await r.json();
+    return models.filter((m) => m?.name && !NOT_A_TALKER.test(m.name)).map((m) => ({ name: m.name, size: Number(m.size) || 0 }));
+  } catch { return []; }
+}
+
 async function localModels() {
   try {
     const url = getOllamaUrl();

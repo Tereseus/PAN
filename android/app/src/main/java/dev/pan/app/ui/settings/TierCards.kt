@@ -169,11 +169,8 @@ internal fun TierCards(viewModel: SettingsViewModel, snackbar: SnackbarHostState
         val meta = listOf(o.optString("note"), o.optString("bench"), o.optString("own")).filter { it.isNotBlank() }.joinToString(" · ")
         smartOpts += TierOpt(o.optString("name"), meta, o.optString("id") == current, id = o.optString("id"))
     }
-    // What this hub could still add, from the hub itself (smart-model-pick.js smartModelAdds, board 1238):
-    // each with what to do. It was a fixed ChatGPT and Google here, and a second list below the cards.
-    ch?.optJSONArray("add")?.let { a ->
-        for (i in 0 until a.length()) { val o = a.getJSONObject(i); smartOpts += TierOpt(o.optString("name"), o.optString("how"), false, signIn = true) }
-    }
+    // What could still be added is in the model picker above (ModelPicker.kt, Dec 6): its "Add" lines
+    // here could not be tapped, and "A big model at home" led nowhere.
     val pickedName = smartOpts.firstOrNull { it.on }?.name ?: "none"
     val smartSpeed = speedOf("smart")
     val pickedChoice = arr?.let { a -> (0 until a.length()).map { a.getJSONObject(it) }.firstOrNull { it.optString("id") == current } }

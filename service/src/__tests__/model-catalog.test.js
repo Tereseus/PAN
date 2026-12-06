@@ -77,8 +77,8 @@ describe('model catalog', () => {
 
   it('is due once a day', () => {
     expect(due(null)).toBe(true);
-    expect(due({ at: 1000 }, 1000 + 60_000)).toBe(false);
-    expect(due({ at: 1000 }, 1000 + DAY_MS)).toBe(true);
+    expect(due({ at: 1000, ollama: [] }, 1000 + 60_000)).toBe(false);
+    expect(due({ at: 1000, ollama: [] }, 1000 + DAY_MS)).toBe(true);
   });
 
   it('keeps the last good list when a pull fails', async () => {

@@ -30,7 +30,7 @@ export function fitLine(bytes, { freeDisk = Infinity, totalMem = os.totalmem() }
   return { fits: true, line: `${gb(bytes)} GB.` };
 }
 
-function freeDiskBytes() {
+export function freeDiskBytes() {
   try { const s = statfsSync(process.env.OLLAMA_MODELS || os.homedir()); return Number(s.bavail) * Number(s.bsize); } catch { return Infinity; }
 }
 
