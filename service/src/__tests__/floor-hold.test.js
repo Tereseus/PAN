@@ -40,3 +40,16 @@ describe('floor-hold', () => {
     expect(holding(DEV, 1)).toBe(false);
   });
 });
+
+describe('the newest held line for the HOLD rule (board 1252)', async () => {
+  const { holdNewest } = await import('../floor-hold.js');
+  it('names the newest line and how the phone heard it end', () => {
+    expect(holdNewest('do you think it works?', 3, false)).toBe('His newest line, the last of those: "do you think it works?" His phone heard it end, not break off.');
+    expect(holdNewest('and then the', 2, true)).toMatch(/break off mid-sentence/);
+    expect(holdNewest('typed line', 2)).toBe('His newest line, the last of those: "typed line"');
+  });
+  it('says nothing extra when the newest line is the only one', () => {
+    expect(holdNewest('only line', 1, false)).toBe('');
+    expect(holdNewest('only line', 1, true)).toMatch(/break off/);
+  });
+});

@@ -2975,7 +2975,7 @@ async function* holdTurn(text, context, withProsody) {
   if (!chain.length) { floorHold.release(dev); return all; }
   let extra = '';
   if (smart) { try { extra = await smartContext({ device: dev, line: all, owner: memoryTurn(context), turn: context }); } catch {} }
-  const prompt = smartMorePrompt('HOLD', all, voiceHistoryBlock(context.conversation_history), undefined, extra);
+  const prompt = smartMorePrompt('HOLD', all, voiceHistoryBlock(context.conversation_history), undefined, extra, floorHold.holdNewest(text, n, context.unfinished));
   try { recordTiming({ turn: context.turn_id, device: dev, stage: 'path', path: 'floor_hold' }); } catch {}
   const opts = { callerClass: 'voice', caller: 'router-floor-hold', _skipAnonymize: false, source: context.source, device_id: dev, signal: context.signal || null,
     maxTokens: 500, timeout: 60_000, chain, firstTokenMs: SMART_FIRST_MS, temperature: HUB_TEMPERATURE };

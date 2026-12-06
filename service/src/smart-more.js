@@ -26,7 +26,7 @@ import { get, run } from './db.js';
 import { labelSet, lineVector } from './meaning-gate.js';
 import { classScores } from './project-focus.js';
 import { cosineSimilarity } from './memory/embeddings.js';
-import { SAY_SIZED } from './reply-size.js';
+import { SAY_SIZED, SAY, SIZE } from './reply-size.js';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const PRIVATE = labelSet('private-label', join(HERE, 'private-labels.json'), { his: 'his', world: 'world', talk: 'talk' });
@@ -143,14 +143,16 @@ const RULES = {
   ASKED: 'He asked you to come up with something yourself: a joke, an idea, a story, your opinion, or a question for him. Do it now; never just agree and never ask what he would like.',
   WORLD: 'He asked something that needs real knowledge or judgment. Answer it correctly and plainly with the real figure, step or reason. If it may have changed since you learned it, say so in a few words. Never make up a number, a date or a name.',
   // floor-hold.js (board 1226): the line above is everything he said since he asked ΠAN to wait.
-  HOLD: 'He asked you to wait and not answer until he is done, and the line above is everything he has said since, in order. If his last words say he is done, ask you to answer now, or ask you something he wants answered right away, answer all of it as one: what he was getting at, then your answer. Otherwise reply with only [WAIT] and nothing else.',
+  // Board 1252 (Dec 5): it kept waiting through a plain question to it, until he complained. The end
+  // of the wait is his newest line being a finished thought meant for ΠAN, not only "I'm done".
+  HOLD: 'He asked you to wait and not answer until he is done, and the line above is everything he has said since, in order. Decide from his newest line. If it is a finished thought meant for you (he asks you something, asks you to do something, turns to you for your view, or says he is done or wants your answer), answer all of it as one: what he was getting at, then your answer. Reply with only [WAIT] and nothing else only while he is plainly still in the middle of it: his newest line breaks off, only sets up more to come, or is said to someone else.',
 };
 
 /**
  * The prompt for the smart model: the date, the last few lines of the talk, his line and the rule.
  * history: the talk as the router has it ("User: ..." / "PAN: ..." lines).
  */
-export function smartMorePrompt(kind, line, history = '', day = new Date().toDateString(), extra = '') {
+export function smartMorePrompt(kind, line, history = '', day = new Date().toDateString(), extra = '', after = '') {
   const last = String(history || '').split('\n').map((l) => l.trim()).filter((l) => l && l !== 'Recent conversation:').slice(-6).join('\n');
   return [
     `Today is ${day}. You are PAN, his own voice assistant and a friend. He is talking to you out loud.`,
@@ -158,9 +160,15 @@ export function smartMorePrompt(kind, line, history = '', day = new Date().toDat
     String(extra || '').trim(),
     last ? `The last lines of the talk:\n${last}` : '',
     `He just said: "${String(line || '').replace(/"/g, "'")}"`,
+    // What only that kind needs to see next to his line (HOLD: his newest line and how it ended).
+    String(after || '').trim(),
     RULES[kind] || RULES.THINK,
     // Sized by the kind of talk (reply-size.js, board 1219). Replay Dec 3: with more context the
     // replies grew, and a line asking for no reply got a whole explanation back.
-    SAY_SIZED,
+    // HOLD leaves out the general wait rule: its kept lines open with his ask to wait, and that rule,
+    // last in the prompt, kept the hold through a plain question to ΠAN (board 1252).
+    kind === 'HOLD' ? `${SAY}
+
+${SIZE}` : SAY_SIZED,
   ].filter(Boolean).join('\n\n');
 }

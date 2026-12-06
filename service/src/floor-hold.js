@@ -75,3 +75,16 @@ export function isWait(head) {
   if (close < 0) return t.length < 12 ? null : false;
   return t.slice(1, close).trim().toUpperCase() === 'WAIT';
 }
+
+/**
+ * Pure: his newest held line for the HOLD rule, and how the phone heard it end (board 1252). The
+ * model judges from it whether the wait is over; the phone's turn detector says whether the line
+ * broke off (app 0.4.55+ `unfinished`), and nothing is said when it is not known (typed lines).
+ */
+export function holdNewest(text, kept = 1, unfinished = undefined) {
+  if (kept <= 1) return unfinished === true ? 'His phone heard that line break off mid-sentence.' : '';
+  const t = String(text || '').replace(/"/g, "'").trim();
+  const how = unfinished === true ? ' His phone heard it break off mid-sentence.'
+    : unfinished === false ? ' His phone heard it end, not break off.' : '';
+  return `His newest line, the last of those: "${t}"${how}`;
+}

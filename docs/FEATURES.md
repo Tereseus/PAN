@@ -4356,6 +4356,21 @@ below are before / after on the same day.
   1.3 s each, and "I'm done, answer me" got one answer to all 7 kept lines, first words 4.1 s.
   **His 30 turns of Dec 3 and 4:** 24.1 words a reply before, 24.0 after, none silent, no hold
   started, first words p50 2.35 s both.
+  **A finished thought ends the wait (board 1252, Dec 5, hub Craft 252).** Held, ΠAN stayed silent through a plain
+  question to it until he complained ("that was clearly for you"). Two causes: the HOLD rule ended
+  the wait only when he said he was done or asked for the answer, and the general wait rule
+  (`reply-size.js WAIT`) came last in the hold prompt, where the kept lines open with his own ask to
+  wait, so it said `[WAIT]` again. Now the HOLD prompt leaves the general wait rule out
+  (`smartMorePrompt`, kind HOLD), names his newest line on its own (`floor-hold.js holdNewest`) with
+  what the phone's turn detector heard (`unfinished`: it broke off, or it ended), and the rule decides
+  from that line: a finished thought meant for ΠAN (a question or request to it, turning to it for
+  its view, saying he is done) ends the wait; a line that breaks off, only sets up more, or is said
+  to someone else keeps it. The model decides, no word list. **Hold-end bench** (dev hub, his smart
+  model, 10 cases in en and el, 23 graded lines, two of the cases his real Dec 5 lines): before
+  20 of 23 (missed a request, a finished point asking for help, and his real line), after 23 of 23,
+  no wait ended early; silent lines 2.9 s and answers 5.2 s median both before and after (the dev
+  copy started a fresh Claude program per line in both runs). His 30 turns of Dec 3 and 4 took no
+  hold road before or after, so they cannot change. Rollback: the `.pre-c252` copies, Craft swap.
 
 - **The screen report: say it short, show the rest (board 1230, Dec 5, the owner; `service/src/screen-report.js`,
   `reply-size.js SHOW`, `router.js plainAsReply` and `toScreen`/`withShow`, `routes/api.js` `can_report`;
