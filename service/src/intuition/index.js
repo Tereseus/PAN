@@ -35,6 +35,7 @@ import { readHim } from './reader.js';
 import { hisWords } from '../memory/things.js';
 import { hisZone, localHour } from './time.js';
 import { recentTriggers } from '../device-triggers.js';
+import { lastPlace, homePlace, placeName } from './place.js';
 
 // In-memory snapshot of last intuition verdict — used to compute deltas and
 // avoid restating the same conclusion every 60s. The intuition panel above
@@ -520,18 +521,22 @@ function buildSnapshot(trigger = 'heartbeat') {
   // If interacting via localhost dashboard → at the hub (desktop computer)
   // If last event was phone → the place the phone gave with his last voice turn, or mobile
   // Pendant GPS will override when available
+  // The phone's place by name, never its street (board 1259, Dec 5): "home" near the learned home,
+  // else how far from it (place.js placeName). No home learned yet: just "mobile".
+  let phonePlace = null;
+  try { phonePlace = placeName(lastPlace(30 * 60_000), homePlace()); } catch {}
   let where = null;
   if (lastDeviceSource === 'desktop') {
     where = 'at the hub';
   } else if (lastDeviceSource === 'phone') {
-    where = (newestVoice?.place && now - voiceTime < 30 * 60_000) ? newestVoice.place : 'mobile';
+    where = (phonePlace && now - voiceTime < 30 * 60_000) ? phonePlace : 'mobile';
   }
   // The devices' own presence rows (where.js, Nov 26): a computer he is typing on, the car, or the
   // phone, whichever showed him last. Overrides the guess above when it knows anything.
   let whereKind = null;
   try {
     const rows = db.prepare(`SELECT device_id, activity, platform, as_of, idle_s, in_car, speed_kmh FROM device_presence WHERE as_of > ?`).all(now - 3600_000);
-    const w = whereNow({ rows, voice: voiceTime ? { at: voiceTime, place: newestVoice?.place || null } : null, now });
+    const w = whereNow({ rows, voice: voiceTime ? { at: voiceTime, place: phonePlace } : null, now });
     if (w.kind) { where = w.label; whereKind = w.kind; lastDeviceSource = w.kind === 'computer' ? 'desktop' : w.kind; }
   } catch (e) { console.warn('[Intuition] where:', e.message); }
 

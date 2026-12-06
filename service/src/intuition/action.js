@@ -35,9 +35,12 @@ async function _pickInterjectionTarget(clients, snapshot) {
   if (!clients || !clients.length) return null;
 
   // Where does intuition think the user is right now?
+  // The device kind Intuition worked out (where.js), not words in the where line: that line now says
+  // "home" for the phone too (board 1259), which the old word match read as "at the hub".
+  const kind = snapshot?.signals?.where_kind || null;
   const where = String(snapshot?.now?.where || '').toLowerCase();
-  const isAtHub  = /(hub|desktop|computer|workstation|office|home)/.test(where);
-  const isMobile = /(mobile|car|outside|walking|away|gym|store)/.test(where);
+  const isAtHub  = kind ? kind === 'computer' : where.startsWith('at the');
+  const isMobile = kind ? kind === 'phone' || kind === 'car' : where === 'mobile';
 
   // What was the last input source? (recency beats inference)
   // Pull the most recent chat message metadata — its source tells us which

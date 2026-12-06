@@ -103,6 +103,39 @@ export function notePhonePlace(phone) {
   if (w) notePhoneGps({ ...w, via: 'wifi' });
 }
 
+// --- Home, by name (board 1259, Dec 5) ---------------------------------------------------------
+// Intuition's "where" showed the phone's street address on his screen. The owner: show something
+// like "home" instead. Home is learned, never typed in: the Wi-Fi place his phone has been fixed
+// at most often (a place that travels never counts). Near it, the place is "home"; elsewhere it is
+// how far from home, so no street is ever shown.
+const HOME_MIN_N = 3;          // fixes needed before a Wi-Fi place can be home
+const HOME_NEAR_KM = 0.3;      // this close counts as home (one building, a weak indoor fix)
+
+/** Pure: the learned Wi-Fi place seen most often, or null. */
+export function homeOf(map) {
+  let best = null;
+  for (const rec of Object.values(map || {})) {
+    if (!wifiPlaceOf(rec) || (rec.n || 0) < HOME_MIN_N) continue;
+    if (!best || rec.n > best.n) best = rec;
+  }
+  return best ? { lat: best.lat, lng: best.lng, n: best.n } : null;
+}
+export function homePlace() { return homeOf(wifiMap()); }
+
+export function kmBetween(a, b) {
+  const R = 6371, dLat = rad(b.lat - a.lat), dLng = rad(b.lng - a.lng);
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(dLng / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(h));
+}
+
+/** Pure: "home", "away, 3 km from home", or null when there is no place or no home yet. */
+export function placeName(p, home) {
+  if (!p || !home || !Number.isFinite(p.lat) || !Number.isFinite(p.lng)) return null;
+  const km = kmBetween(p, home);
+  if (km <= HOME_NEAR_KM) return 'home';
+  return `away, ${km < 10 ? km.toFixed(1) : Math.round(km)} km from home`;
+}
+
 /** The last known place, or null when there is none or it is older than maxAgeMs. */
 export function lastPlace(maxAgeMs = 12 * 60 * 60_000) {
   load();
