@@ -4432,6 +4432,11 @@ below are before / after on the same day.
   ran past 3 sentences and went to the screen. The first offer prompt offered on 5 of 8 cuts; the
   stricter one on 0 of 14. The decision itself takes under 1 ms; the repeat check runs beside the turn
   (0.16 to 0.8 s, under the first words); the judge takes 0.45 to 1.0 s after the spoken part.
+  Dec 5 late (Craft 251): the first evening live, a plain statement about not getting to a part of a
+  story was read as a repeat (again 0.60, other 0.57) and the last reply was said word for word. The
+  bar went from 0.025 to 0.035 and 8 made-up near lines of that shape joined `again-labels.json`. On
+  the bench (`evals/again/again_bench.mjs`, hub embedder): repeats caught 25 of 31 (was 26), wrong on
+  near lines 0 of 35 (was 1), wrong on his real lines 0 of 899 (was 2, the evening's line included).
 
 - **How to use ΠAN guide, second version (Nov 26; task 1081; `service/public/guide/`,
   `docs/GUIDE-SOURCES.md`).** Rewritten to lead with memory, people and groups, translating and

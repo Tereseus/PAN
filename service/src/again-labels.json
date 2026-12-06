@@ -162,7 +162,15 @@
         "you got that wrong",
         "that answer was too vague",
         "what are you talking about?",
-        "huh, why?"
+        "huh, why?",
+        "I did not get to the good part of the story yet",
+        "I never got to the part where it gets interesting",
+        "there was not really a funny part, I did not get that far",
+        "I have not finished telling you the rest of it",
+        "that part did not sound right when I said it",
+        "I did not get to say the main thing yet",
+        "we never got to the part about the money",
+        "it was not really a conversation, I was just telling you things"
       ]
     },
     "en_slang": {

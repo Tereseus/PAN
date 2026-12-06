@@ -28,8 +28,11 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const AGAIN = labelSet('again-label', [join(HERE, 'again-labels.json'), join(HERE, 'hold-labels.json'), join(HERE, 'private-labels.json')],
   { again: 'again', near: 'other', hold: 'other', his: 'other', world: 'other', talk: 'other' });
 
-// How far 'again' must beat everything else, over the K nearest lines of each.
-export const AGAIN_BAR = 0.025;
+// How far 'again' must beat everything else, over the K nearest lines of each. Dec 5: 0.025 let a
+// plain statement about not getting to a part of a story through (again 0.60, other 0.57) and the
+// last reply was said again. Now 0.035, with near lines of that shape added: on the bench, repeats
+// caught 25 of 31, wrong on near lines 0 of 35, wrong on his real lines 0 of 899.
+export const AGAIN_BAR = 0.035;
 export const AGAIN_K = 5;
 // The check waits this long at most for the line's meaning beside the turn (router.js repeatSoon; the
 // turn's events are held meanwhile, and its first words take a second or more), shared with the hold
