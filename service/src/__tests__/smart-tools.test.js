@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { grantSearch, turnRecord, turnOfKey, noteToolPrompt, withEffects, turnEffects, toolsDid, searchLine,
   SMART_TOOL_NAMES, SMART_TOOLS_ALLOWED, MEMORY_TOOL_ALLOWED, memoryMcpConfig } from '../memory-tool.js';
-import { TOOLS, gateFor, runTool, threadRows } from '../smart-tools.js';
+import { TOOLS, gateFor, runTool, threadRows, claudeMessageRows } from '../smart-tools.js';
 import { readyArgs } from '../smart-ready.js';
 import { sdkPlainOptions } from '../llm.js';
 import { carriesDeed, checkReceipt } from '../action-receipt.js';
@@ -140,5 +140,20 @@ describe('the receipt sees what a tool did', () => {
   it('a reply that says a note was kept is kept when a tool kept it', () => {
     expect(carriesDeed({ tools_done: [{ tool: 'send_to_thread' }] })).toBe(true);
     expect(checkReceipt('send it to the pan thread', { intent: 'query', response: 'Sent.', tools_done: [{ tool: 'send_to_thread' }] })).toBeNull();
+  });
+});
+
+describe('his own messages to his Claude threads (board 1244)', () => {
+  it('newest first, with when he sent each, the folder and his words; hook text left out', () => {
+    const rows = [
+      { data: JSON.stringify({ prompt: '<system-reminder>not his</system-reminder>' }), created_at: '2026-12-05 10:42:00' },
+      { data: JSON.stringify({ prompt: 'Make the garden planner show frost dates <pasted_content>a long page</pasted_content>', cwd: '/home/x/Garden' }), created_at: '2026-12-05 10:41:00' },
+      { data: JSON.stringify({ prompt: 'Older one' }), created_at: '2026-12-05 09:00:00' },
+    ];
+    const r = claudeMessageRows(rows, Date.parse('2026-12-05T10:44:00'), 1);
+    expect(r).toHaveLength(1);
+    expect(r[0].text).toBe('Make the garden planner show frost dates [pasted text]');
+    expect(r[0].folder).toBe('Garden');
+    expect(r[0].sent).toMatch(/Dec 5, 10:41.*3 min ago/);
   });
 });

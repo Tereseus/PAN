@@ -1,6 +1,6 @@
 import { ringing } from '../ringing.js';
 import { noteSeat, speakerFor } from '../car-seat.js';
-import { answererOf } from '../answered-by.js';
+import { answererOf, keptAsAnswered } from '../answered-by.js';
 import { recentSwaps } from '../mask.js';
 import express, { Router } from 'express';
 import { insert, all, get, run, db, logEvent, anonymize, anonymizeEventData, allScoped, getScoped, runScoped, insertScoped } from '../db.js';
@@ -442,7 +442,7 @@ function recordVoiceTurn(req, { text, result, deviceId, turnId, sensors, voice =
     // both to /capture, which records the finished turn. Keep the hub's words for it
     // (Parakeet, not the phone's text) for the /vision call that follows.
     if (result?.camera && !response) { _cameraAsk = { text, at: Date.now() }; return; }
-    const answered = intent !== 'ambient' && intent !== 'cancelled' && (!!response && response !== '[AMBIENT]' || !!result?.camera);
+    const answered = keptAsAnswered({ intent, response, camera: !!result?.camera });
     const orgId = req.org_id || 'org_personal';
     if (answered) {
       // Not his voice, refused, or a camera caption: kept with trust_origin other than 'self', so
@@ -2973,6 +2973,10 @@ router.post('/query/stream', async (req, res) => {
         report_user: person ? Number(person.id) : 1,
         // App 0.4.55+: he stopped mid-sentence and the phone's wait for the rest ran out.
         unfinished: !!req.body.unfinished,
+        // This handler stores the finished turn itself (recordVoiceTurn, below), so the router's
+        // own paths do not store an answered one again (router.js insertRouterEvent, board 1244:
+        // the same turn was kept twice, 14 times on Dec 5).
+        records_turn: !bench && !person && !forget,
         // App 0.4.105+: the assistant button (car steering wheel) was pressed, this line is for PAN.
         addressed_now: !!req.body.addressed_now,
         // App 0.4.106+: music is playing on that device's speakers (the car, Nov 14: PAN answered the lyrics).

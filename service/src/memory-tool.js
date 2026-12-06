@@ -28,7 +28,7 @@ export const MEMORY_TOOL = { name: 'search_memory', server: 'panmem', keyMs: 5 *
 export const MEMORY_TOOL_ALLOWED = `mcp__${MEMORY_TOOL.server}__${MEMORY_TOOL.name}`;
 // ΠAN's own acts and reads on the same endpoint, same key (smart-tools.js, board 1250): what the hub
 // already does from a voice line, so his smart model uses it instead of saying it can't.
-export const SMART_TOOL_NAMES = ['list_threads', 'thread_last_answer', 'send_to_thread', 'take_photo', 'last_photo',
+export const SMART_TOOL_NAMES = ['claude_messages', 'list_threads', 'thread_last_answer', 'send_to_thread', 'take_photo', 'last_photo',
   'set_timer', 'set_alarm', 'save_note', 'save_rule', 'list_rules', 'what_screens_show', 'home_list', 'home_switch'];
 /** Every tool on the endpoint, as the allowed-tools list writes them. */
 export const SMART_TOOLS_ALLOWED = [MEMORY_TOOL_ALLOWED, ...SMART_TOOL_NAMES.map((n) => `mcp__${MEMORY_TOOL.server}__${n}`)];

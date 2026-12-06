@@ -100,7 +100,46 @@ function findThread(tr, threads, name) {
   return { problem: m.reason === 'ambiguous' ? `More than one thread fits: ${names.join('; ')}. Ask him which.` : `No thread is called that.${names.length ? ` Closest: ${names.join('; ')}.` : ''} list_threads shows them all.` };
 }
 
+// His own messages to his Claude Code threads (board 1244, Dec 5): asked about his latest one, the
+// smart model answered from his spoken lines, and asked when it was sent, said it could not see one.
+// Every Claude session reports each prompt here (UserPromptSubmit), so ΠAN has them with their time.
+const CLAUDE_MSG_CHARS = 1500;
+/** Pure: the rows as the tool returns them, newest first. rows: { data, created_at } from events. */
+export function claudeMessageRows(rows, now = Date.now(), limit = 5) {
+  const msgs = [];
+  for (const r of rows || []) {
+    let d = {};
+    try { d = JSON.parse(r.data || '{}'); } catch { continue; }
+    const p = String(d.prompt || '');
+    // Not his words: a hook's or the app's own (scheduled tasks, commands, reminders).
+    if (!p.trim() || /<scheduled-task\b|<command-name>|<local-command|<task-notification|<system-reminder/i.test(p)) continue;
+    const text = p.replace(/<pasted_content\b[\s\S]*?<\/pasted_content>/gi, ' [pasted text] ').replace(/\s+/g, ' ').trim();
+    const at = Date.parse(String(r.created_at || '').replace(' ', 'T'));
+    const base = String(d.cwd || '').replace(/[\\/]+$/, '').split(/[\\/]/).pop() || '';
+    msgs.push({
+      // The whole date and the zone, so a "when exactly" needs no sums (dev, Dec 6: from "Sunday,
+      // 34 days ago" the model worked the date out itself and could not say the zone).
+      sent: Number.isFinite(at) ? `${new Date(at).toLocaleString('en-US', { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' })} (${ago(at, now)})` : 'unknown',
+      folder: base || undefined,
+      text: text.length > CLAUDE_MSG_CHARS ? `${text.slice(0, CLAUDE_MSG_CHARS)}…` : text,
+    });
+    if (msgs.length >= limit) break;
+  }
+  return msgs;
+}
+
 export const TOOLS = [
+  {
+    name: 'claude_messages', read: true,
+    about: 'His own latest messages to his Claude Code threads, newest first: when he sent each one, the project folder, and the words. Use it when he asks about a message he sent to Claude or to a thread. Say which one you read and when he sent it; if none fits, say so.',
+    args: {},
+    async run(rec) {
+      const { all } = await import('./db.js');
+      const rows = all(`SELECT data, created_at FROM events WHERE event_type = 'UserPromptSubmit' ORDER BY id DESC LIMIT 40`);
+      const messages = claudeMessageRows(rows);
+      return out(messages.length ? { messages } : 'No message to a Claude thread is on record.');
+    },
+  },
   {
     name: 'list_threads', read: true,
     about: 'His Claude Code threads on his computers that ΠAN can reach: title, computer, whether its relay is on, last active.',

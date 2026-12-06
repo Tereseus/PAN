@@ -41,7 +41,7 @@ import { smartMoreOn, smartMoreAll, lineKind, smartMorePrompt, SMART_FIRST_MS } 
 import { laterOn, laterDeferMs, answerLater, deliverWhenFree, sayLang, sayFor, envelope, replyText, LATER } from './later-answer.js';
 import { SIZE, SHOW } from './reply-size.js';
 import { REPORT_MAX, reportFrom, startsWithShow, spokenFromReport, sendReport } from './screen-report.js';
-import { noteAnswerer } from './answered-by.js';
+import { noteAnswerer, keptAsAnswered } from './answered-by.js';
 import { scrubLevel } from './scrub-level.js';
 import { smartContext, memoryTurn } from './smart-context.js';
 import { turnEffects, toolsDid } from './memory-tool.js';
@@ -3243,6 +3243,11 @@ async function route(text, context = {}) {
 }
 
 function insertRouterEvent(text, intent, response, context, result = null) {
+  // The voice handler stores the finished turn itself (routes/api.js recordVoiceTurn, with its
+  // turn id, voice and who answered): an answered turn is not stored a second time here (board
+  // 1244: the same turn kept twice in his memory, 14 times on Dec 5). Lines it does not keep
+  // (ambient, nothing said) are still stored here as before.
+  if (context?.records_turn && keptAsAnswered({ intent, response, camera: !!result?.camera })) return;
   // His own words, when his name for ΠAN was read as "Pan" for the turn (pan-name.js).
   if (context?.said_as) text = context.said_as;
   // A line that was not his own voice, not said to ΠAN, or refused by the safety gate is kept

@@ -11,3 +11,13 @@ test('who answered: the hub unless noted, the last note wins', () => {
   noteAnswerer('', 'smart');
   assert.equal(answererOf('').by, 'hub');
 });
+
+test('which turns are kept as answered, one rule for both stores (board 1244)', async () => {
+  const { keptAsAnswered } = await import('../answered-by.js');
+  assert.equal(keptAsAnswered({ intent: 'query', response: 'It is 42.' }), true);
+  assert.equal(keptAsAnswered({ intent: 'query', response: '', camera: true }), true);
+  assert.equal(keptAsAnswered({ intent: 'query', response: '[AMBIENT]' }), false);
+  assert.equal(keptAsAnswered({ intent: 'ambient', response: 'hi' }), false);
+  assert.equal(keptAsAnswered({ intent: 'cancelled', response: 'hi' }), false);
+  assert.equal(keptAsAnswered({ intent: 'query', response: '  ' }), false);
+});

@@ -17,3 +17,13 @@ export function noteAnswerer(turnId, by, model = '', scrubbed = false) {
 export function answererOf(turnId) {
   return BY.get(String(turnId || '')) || { by: 'hub', model: '', scrubbed: false };
 }
+
+/**
+ * Pure: whether a voice turn is kept as answered (routes/api.js recordVoiceTurn): something was said,
+ * or the camera answered. One rule for both places that store a turn, so a turn the voice handler
+ * keeps is never kept a second time by the router (board 1244).
+ */
+export function keptAsAnswered({ intent = 'query', response = '', camera = false } = {}) {
+  const r = String(response || '').trim();
+  return intent !== 'ambient' && intent !== 'cancelled' && ((!!r && r !== '[AMBIENT]') || !!camera);
+}
