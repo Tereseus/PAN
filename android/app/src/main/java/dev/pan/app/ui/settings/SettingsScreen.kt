@@ -138,7 +138,7 @@ fun SettingsScreen(
                 val lines = rememberPageLines(viewModel, deviceName, beepEnabled, vibrationEnabled, incognitoMode)
                 // Models is the owner's page: a person's device has no model to pick.
                 var ownerList by remember { mutableStateOf(false) }
-                LaunchedEffect(Unit) { ownerList = runCatching { viewModel.ownersDevice() }.getOrDefault(false) }
+                LaunchedEffect(Unit) { ownerList = runCatching { viewModel.ownersDevice() }.getOrDefault(false) || dev.pan.app.network.PanServerClient.ownerViewForTest }
                 SETTINGS_PAGES.filter { (it.key != "pan" || ownerList) && (it.key != "developer" || developerMode) }.forEach { entry ->
                     SettingsPageCard(entry.title, lines[entry.key] ?: entry.about, entry.icon) { page = entry.key }
                 }

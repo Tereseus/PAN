@@ -23,6 +23,9 @@ class PanServerClient @Inject constructor(
 ) {
     companion object {
         private const val TAG = "PanServer"
+        /** Debug builds only (TEST_OWNER_VIEW): show the owner's Models page on a test phone paired
+         *  for a person, to try the picker's screens. The hub still refuses what a person may not do. */
+        @Volatile var ownerViewForTest = false
         // How long a turn waits for the last pieces of its streamed sound to be answered before it
         // goes. They usually are already (the last one went at the pause); the hub waits for any
         // still on their way.

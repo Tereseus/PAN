@@ -3904,7 +3904,13 @@ below are before / after on the same day.
   library page, size estimates, fit lines, hub and download rows, per source search, the daily
   pull keeping the last library when the page fails), `model-catalog.test.js` (9); app
   `ModelPickerTest` (7), `ModelCatalogTest` (4). Checked on the real library page: 278 models, 466
-  download rows on a 28.9 GB hub. Not yet tried on a phone or through OpenRouter's sign in.
+  download rows on a 28.9 GB hub. Not yet tried through OpenRouter's sign in.
+  **Tried on the test Pixel (app 0.5.120, hub Craft 263, Dec 6):** the search, the groups, Grok and
+  Groq, and a download row's ask (size, fit, Cancel) all worked, no crash. A search that finds
+  nothing now tries each word one letter off the start of a name (`searchCatalog`, `oneOff`, words
+  of 4 letters or more): he typed "Quen" and got nothing; now it finds Qwen. The test phone is paired
+  for a person, so the debug only `TEST_OWNER_VIEW` service action (`PanServerClient.ownerViewForTest`)
+  shows the owner's Models page on it; the hub still refuses what a person may not do.
 
 - **Memory's drop down: Memory, Data dividend, Reports (app 0.5.63 / versionCode 192, hub Craft 110,
   Nov 27; tasks 1092, 1093, 1095).** The Memory title is a drop down once Memory is open (same lock;

@@ -63,6 +63,10 @@ describe('model catalog', () => {
     expect(searchCatalog(rows, 'GROK').map((r) => r.id)).toEqual(['openrouter:x-ai/grok-4.7']);
     expect(searchCatalog(rows, 'llama 70b').length).toBe(1);
     expect(searchCatalog(rows, 'nothing like this')).toEqual([]);
+    // One letter off finds it when nothing else does (he typed "Quen").
+    expect(searchCatalog(rows, 'Lama').map((r) => r.id)).toEqual(searchCatalog(rows, 'llama').map((r) => r.id));
+    expect(searchCatalog(rows, 'deepsek').length).toBeGreaterThan(0);
+    expect(searchCatalog(rows, 'xyzq')).toEqual([]);
     expect(rows.find((r) => r.id.includes('llama')).bench_text).toBe('Not tested by ΠAN yet.');
     const on = mergeCatalog(own, kept, { connected: true });
     expect(on.every((r) => r.ready)).toBe(true);

@@ -3827,6 +3827,11 @@ class PanForegroundService : Service() {
             mainHandler.post { tts.speak(t) }
             mainHandler.postDelayed({ tts.piper.remoteBuilder = null; dev.pan.app.tts.TetherVoice.testing = false; panLog("TEST_CABLE: done") }, 30_000)
         }
+        // TEST_OWNER_VIEW [--ez on false]: the owner's Models page on a test phone paired for a person.
+        if (dev.pan.app.BuildConfig.DEBUG && intent?.action == "TEST_OWNER_VIEW") {
+            dev.pan.app.network.PanServerClient.ownerViewForTest = intent.getBooleanExtra("on", true)
+            panLog("TEST_OWNER_VIEW: ${dev.pan.app.network.PanServerClient.ownerViewForTest}")
+        }
         if (dev.pan.app.BuildConfig.DEBUG && intent?.action == "TEST_SPEAK") {
             val t = intent.getStringExtra("text") ?: "This is a test of the PAN voice system."
             panLog("TEST_SPEAK: $t")

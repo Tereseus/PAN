@@ -65,7 +65,7 @@ internal fun ModelPicker(viewModel: SettingsViewModel, snackbar: SnackbarHostSta
     }
 
     LaunchedEffect(Unit) {
-        owner = viewModel.ownersDevice()
+        owner = viewModel.ownersDevice() || dev.pan.app.network.PanServerClient.ownerViewForTest
         // A download already running (started before this page opened) keeps showing.
         viewModel.hub("GET", "/api/v1/setup/smart-model/hub-models/pull")?.second?.optJSONObject("pull")?.let { p ->
             if (p.optString("status") == "pulling") pulling = RowAction.Download(p.optString("name"), thenPick = false)

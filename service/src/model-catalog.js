@@ -258,6 +258,16 @@ export function due(kept, now = Date.now()) {
   return !kept?.at || !kept.ollama || now - kept.at >= DAY_MS - 60 * 60_000;
 }
 
+/** Pure: whether two words are at most one letter apart (one changed, added or left out). */
+export function oneOff(a, b) {
+  if (a === b) return true;
+  if (Math.abs(a.length - b.length) > 1) return false;
+  let i = 0;
+  while (i < a.length && i < b.length && a[i] === b[i]) i++;
+  if (a.length === b.length) return a.slice(i + 1) === b.slice(i + 1);
+  return a.length > b.length ? a.slice(i + 1) === b.slice(i) : a.slice(i) === b.slice(i + 1);
+}
+
 const SOURCE_ORDER = { terminal: 0, local: 1, hub: 1, openrouter: 2, cerebras: 3, groq: 3, download: 4 };
 
 /**
@@ -268,7 +278,15 @@ const SOURCE_ORDER = { terminal: 0, local: 1, hub: 1, openrouter: 2, cerebras: 3
 export function searchCatalog(rows, q = '', { limit = 500, perSource = 0 } = {}) {
   const words = String(q || '').toLowerCase().split(/\s+/).filter(Boolean);
   const hay = (r) => `${r.name} ${r.id} ${r.maker || ''} ${r.source} ${r.chip || ''}`.toLowerCase();
-  const hit = (words.length ? rows.filter((r) => words.every((w) => hay(r).includes(w))) : [...rows]).map((r, i) => ({ ...r, _i: i }));
+  let found = words.length ? rows.filter((r) => words.every((w) => hay(r).includes(w))) : [...rows];
+  // Nothing found: a word one letter off the start of a name still finds it (the owner typed
+  // "Quen" for Qwen, Dec 6, and got nothing). Only words of 4 letters or more.
+  if (words.length && !found.length) {
+    const near = (w, r) => hay(r).includes(w) || (w.length >= 4 && hay(r).split(/[^\p{L}\p{N}]+/u)
+      .some((t) => t.length >= w.length - 1 && [w.length - 1, w.length, w.length + 1].some((n) => oneOff(w, t.slice(0, n)))));
+    found = rows.filter((r) => words.every((w) => near(w, r)));
+  }
+  const hit = found.map((r, i) => ({ ...r, _i: i }));
   // Groups: the person's own (sign ins, models at home), then cloud rows we have numbers for, then the rest.
   const group = (r) => ((SOURCE_ORDER[r.source] ?? 9) < 2 ? 0 : r.bench ? 1 : 2);
   const score = (r) => r.bench?.right_pct ?? -1;
