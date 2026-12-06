@@ -64,6 +64,8 @@ class DataRepository @Inject constructor(
 
     suspend fun addPanResponse(text: String, photo: String? = null, ms: Long? = null, detail: String? = null): Long {
         if (TestAudio.active || dev.pan.app.audio.ListenMode.forgetting()) return -1
+        // A reply filled in from the hub (talk/TalkSync.kt) while its own stream was stuck: this copy wins.
+        runCatching { conversationDao.dropSyncedPan(text, System.currentTimeMillis() - 5 * 60_000L) }
         return conversationDao.insert(ConversationEntity(role = "pan", text = text, photo = photo, ms = ms, detail = detail))
     }
 
@@ -104,6 +106,16 @@ class DataRepository @Inject constructor(
         if (md.isBlank() || TestAudio.active || dev.pan.app.audio.ListenMode.forgetting()) return -1
         val detail = turn?.takeIf { it.isNotBlank() }?.let { org.json.JSONObject().put("turn", it).toString() }
         return conversationDao.insert(ConversationEntity(role = "report", text = md, detail = detail))
+    }
+
+    // One talk across his devices (talk/TalkSync.kt, board 1269).
+    suspend fun hasTurnLine(role: String, turn: String): Boolean = turn.isNotBlank() && conversationDao.countTurnLines(role, turn) > 0
+    suspend fun panTextsSince(since: Long): List<String> = conversationDao.panTextsSince(since)
+
+    /** A line said on another of his devices (or a reply that never reached this one), at the hub's time. */
+    suspend fun addSyncedLine(role: String, text: String, at: Long, detail: String): Long {
+        if (text.isBlank() || TestAudio.active || dev.pan.app.audio.ListenMode.forgetting()) return -1
+        return conversationDao.insert(ConversationEntity(role = role, text = text, timestamp = at, detail = detail))
     }
 
     /** A small line on Home that nobody said: why PAN stayed out of the line above it. */

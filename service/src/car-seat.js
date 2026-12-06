@@ -128,4 +128,9 @@ export function speakerFor(person, device, now = Date.now()) {
   return me.speaker;
 }
 
+/** Whether this device of the person is a car's own screen (it says so with each ask; talk-sync.js labels). */
+export function isCarUnit(person, device) {
+  return !!seen.get(String(person))?.get(device)?.unit;
+}
+
 export function _resetSeats() { seen.clear(); keys.clear(); }

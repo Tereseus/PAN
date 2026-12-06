@@ -389,8 +389,10 @@ private fun TalkLine(line: ConversationEntity, developer: Boolean, topic: String
         // PAN's lines also say how long he waited for the first word (Developer options only).
         // A picture answer shows it to everyone (task 1064): a look takes longer, and the time says why the wait.
         val waited = line.ms?.takeIf { (developer || line.photo != null) && !mine && it > 0 }?.let { " · " + secs(it) }.orEmpty()
+        // Said on another of his devices (talk/TalkSync.kt, board 1269): which one.
+        val from = detail?.optString("from")?.takeIf { it.isNotBlank() }?.let { " · on $it" }.orEmpty()
         Row(modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(time + waited, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(time + waited + from, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             // The turn's topic, quiet, on his lines and ΠAN's alike (0.5.73). Nothing until the hub names it.
             topic?.let {
                 Text(" · $it", style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis,

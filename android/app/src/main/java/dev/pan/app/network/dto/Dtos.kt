@@ -213,7 +213,27 @@ data class SlackPendingResponse(
     @com.google.gson.annotations.SerializedName("voice_from") val voiceFrom: String? = null,
     @com.google.gson.annotations.SerializedName("voice_key") val voiceKey: String? = null,
     // This phone tethers by USB: the key a car screen sends with each line it asks for.
-    @com.google.gson.annotations.SerializedName("build_key") val buildKey: String? = null
+    @com.google.gson.annotations.SerializedName("build_key") val buildKey: String? = null,
+    // One talk across his devices (hub talk-sync.js, board 1269): the turns said on any of them since
+    // the cursor this device sent (talk_since). Null from an older hub.
+    val talk: TalkSyncDto? = null
+)
+
+/** The hub's turns of the current talk that this device has not seen (talk/TalkSync.kt). */
+data class TalkSyncDto(
+    val cursor: Long = 0,
+    val turns: List<TalkTurnDto> = emptyList()
+)
+
+/** One finished turn: his line, what ΠAN said ("" when it kept quiet), and the device it was on. */
+data class TalkTurnDto(
+    val id: Long = 0,
+    val at: Long = 0,
+    val turn: String? = null,
+    val his: String? = null,
+    val said: String? = null,
+    val from: String? = null,
+    val own: Boolean = false
 )
 
 // Tolerant of BOTH queue shapes. Slack items fill channelId/sender/text/…;

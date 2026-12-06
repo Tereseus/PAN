@@ -4843,6 +4843,30 @@ too, and updates itself.
   there (see "Things the phone does by itself", Battery).
 - **Sounds:** the reply sound was the unit's notification sound, which sounded like a system
   error; see "Sounds: only mute makes one".
+- **One talk across his devices (board 1269, Dec 6; hub `talk-sync.js`, `routes/api.js`
+  `/query/stream` and `GET /slack/pending`, `car-seat.js isCarUnit`; app `talk/TalkSync.kt`,
+  `PanForegroundService` poll, `DataRepository`, `Daos.kt`, Home).** In the car the phone app and
+  the car's screen showed different chats: each device kept only its own turns. Now the hub notes
+  every finished voice turn of a person (his line, what ΠAN said out loud or nothing, the device,
+  the turn id) at the turn's done event, in a `talk_turns` table kept a day (owner = person 1, a
+  person by their id; never bench, test device or "don't remember" turns, never a cancelled one).
+  Each device sends `talk_since=<cursor>` with its regular ask for notes and gets `talk: { cursor,
+  turns }`: the turns of the current talk after that cursor (the half hour rule, across all
+  devices: after the last half hour of quiet, while the newest is under half an hour old; at most
+  40), each with `own` when this device said it and `from` (a car's own screen is "the car",
+  others their model in words, a person's devices "your other device"). A person's device gets
+  only that person's talk. The app adds another device's turn to Home at the hub's time, with
+  "· on the car" (or the phone's name) beside the time, and to the history it sends with its next
+  turn, so ΠAN on one device knows what was said on the other. A turn already there (same hub
+  turn id on the line, or the same reply words) is not added twice. Its own turns come back too:
+  when its own reply never arrived (board 1268, the car's reply stream stayed open), the reply is
+  filled in once the turn is 20 s old (younger ones are asked again at the next poll, ones over
+  3 minutes old when first seen are left); when the device's own copy of that reply comes in later,
+  the filled in copy goes. An older app sends no cursor and gets nothing new. Tests:
+  `__tests__/talk-sync.test.js` (11: the talk window across devices, cursor, own marking, 40 at
+  most, labels, a person sees only their own, the store), app `TalkMergeTest` (10: another device's
+  turn in whole, no repeats, quiet turn, own reply filled in after the wait, already shown, Greek
+  and Japanese words, the detail). Not yet on the hub or a device.
 
 ---
 

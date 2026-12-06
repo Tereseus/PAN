@@ -1271,6 +1271,8 @@ class PanForegroundService : Service() {
     // High-water mark of the last Slack notify id we've already surfaced — the
     // server drains its queue on GET, but this guards against re-delivery on retry.
     @Volatile private var lastSlackId: Long = 0
+    // One talk across his devices (talk/TalkSync.kt, board 1269): what the others said comes with the notes.
+    private val talkSync by lazy { dev.pan.app.talk.TalkSync(dataRepository) { panLog(it) } }
 
     // Live intuition shown in the ongoing notification (lock-screen glance).
     @Volatile private var lastConnected: Boolean = false
@@ -1450,7 +1452,10 @@ class PanForegroundService : Service() {
                         unit = if (isCarScreen) "1" else null,
                         speechRatio = if (isCarScreen) dev.pan.app.tts.VoiceTiming.stats(this@PanForegroundService).ratio.takeIf { it > 0 } else null,
                         seatName = android.os.Build.MODEL,
-                        tether = cable)
+                        tether = cable,
+                        talkSince = talkSync.cursor)
+                    // His other devices' turns, into Home and into the history sent with the next turn.
+                    resp.body()?.talk?.let { t -> runCatching { talkSync.take(t) { role, text -> mainHandler.post { addToHistory(role, text) } } } }
                     if (isCarScreen) {
                         carSeat(resp.body()?.yieldToPhone == true, resp.body()?.yieldWhy, resp.body()?.carSpeaker)
                         carCable(resp.body()?.voiceFrom, resp.body()?.voiceKey, resp.body()?.yieldWhy)

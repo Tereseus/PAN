@@ -41,6 +41,18 @@ interface ConversationDao {
     @Query("SELECT * FROM conversations ORDER BY timestamp DESC LIMIT 100")
     fun getRecent(): Flow<List<ConversationEntity>>
 
+    // One talk across his devices (talk/TalkSync.kt): is a line of this hub turn already here.
+    @Query("SELECT COUNT(*) FROM conversations WHERE role = :role AND detail LIKE '%\"turn\":\"' || :turn || '\"%'")
+    suspend fun countTurnLines(role: String, turn: String): Int
+
+    // ΠAN's lines since a time, newest first (a reply already here under no turn id is not added twice).
+    @Query("SELECT text FROM conversations WHERE role = 'pan' AND timestamp >= :since ORDER BY timestamp DESC LIMIT 20")
+    suspend fun panTextsSince(since: Long): List<String>
+
+    // The device's own copy of a reply came after all: the synced copy of the same words goes.
+    @Query("DELETE FROM conversations WHERE role = 'pan' AND text = :text AND timestamp >= :since AND detail LIKE '%\"synced\":true%' AND detail NOT LIKE '%\"from\":%'")
+    suspend fun dropSyncedPan(text: String, since: Long)
+
     @Query("DELETE FROM conversations WHERE timestamp < :before")
     suspend fun cleanOld(before: Long)
 

@@ -1,5 +1,6 @@
 import { ringing } from '../ringing.js';
-import { noteSeat, speakerFor } from '../car-seat.js';
+import { noteSeat, speakerFor, isCarUnit } from '../car-seat.js';
+import { noteTalkTurn, talkSince, deviceLabel } from '../talk-sync.js';
 import { answererOf, keptAsAnswered } from '../answered-by.js';
 import { recentSwaps } from '../mask.js';
 import express, { Router } from 'express';
@@ -1225,7 +1226,13 @@ router.get('/slack/pending', (req, res) => {
   // Who talks in the car (car-seat.js): a slow car screen hands its voice to the phone.
   let seat = { yield: false };
   try { seat = noteSeat(person ? Number(person.id) : 1, key || dev.linkDevice, { ...req.query, name: req.query.seat_name || req.headers['x-device-name'] }); } catch {}
-  res.json({ ok: true, notifications, fast: fast || !!seat.speaks_for_car, voice, ...(stop_ringing ? { stop_ringing } : {}),
+  // One talk across this person's devices (talk-sync.js, board 1269): the turns said on any of them
+  // that this device has not seen, after the cursor it sends (app 0.5.115+; older apps send none).
+  let talk = null;
+  if (req.query.talk_since !== undefined) {
+    try { talk = talkSince({ person: person ? Number(person.id) : 1, since: Number(req.query.talk_since) || 0, device: streamDevice(req) || '' }); } catch {}
+  }
+  res.json({ ok: true, notifications, fast: fast || !!seat.speaks_for_car, voice, ...(stop_ringing ? { stop_ringing } : {}), ...(talk ? { talk } : {}),
     ...(seat.yield ? { yield_to_phone: true, yield_why: seat.why } : {}),
     ...(seat.speaker ? { car_speaker: seat.speaker, yield_why: seat.why } : {}),
     ...(seat.voice_from ? { voice_from: seat.voice_from, voice_key: seat.voice_key, yield_why: seat.why } : {}),
@@ -3059,6 +3066,18 @@ router.post('/query/stream', async (req, res) => {
             if (spoken && !spoken.startsWith('[') && !['ambient', 'cancelled'].includes(event.result?.intent)) noteSaid(tailKey, spoken);
           }
           if (!bench && !person && !forget) recordVoiceTurn(req, { text, result: event.result, deviceId, turnId, sensors: parsedSensors, voice: turnVoice });
+          // One talk across his devices (talk-sync.js, board 1269): the others show this turn too.
+          // Kept at the hub's done, so a reply that never reached this device (board 1268) still shows.
+          if (!bench && !forget && !voiceTestDevice(realId) && event.result?.intent !== 'cancelled') {
+            try {
+              const r = event.result || {};
+              const said = String(r.response || '').trim();
+              const spoke = !!said && !said.startsWith('[') && r.intent !== 'ambient' && !r.mute && !r.hold_ms;
+              const who = person ? Number(person.id) : 1;
+              noteTalkTurn({ person: who, device: realId, from: deviceLabel(realId, { car: isCarUnit(who, person ? String(req.panLinkDevice?.id || '') : realId) }),
+                turn: turnId, his: text, said: spoke ? said : '' });
+            } catch {}
+          }
           // A bench turn's own threads, in memory per bench device (talk-threads.js); never his.
           if (bench && !person && !forget && /-bench$/.test(String(deviceId || ''))) {
             const said = String(event.result?.response || '').trim();
