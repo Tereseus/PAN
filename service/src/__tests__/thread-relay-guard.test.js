@@ -58,13 +58,28 @@ await t('the background send resumes the thread with its own model, effort and m
   assert.deepEqual(b, ['-p', 'hi', '--resume', 'cc-1', '--output-format', 'json']);   // 'default' is not a program mode
 });
 
-await t('what the voice says, from the computer state', () => {
-  assert.equal(tr.sendAck('Garden', { alive: true }), 'Sent to Garden.');
-  assert.equal(tr.sendAck('Garden', { alive: true, background: true }), 'Claude on that computer is down, so I sent it to Garden in the background.');
-  assert.match(tr.sendAck('Garden', { alive: false, guard_alive: true }), /^Queued for Garden\. Claude on that computer is down/);
-  assert.equal(tr.sendAck('Garden', { alive: false, guard_alive: false }), 'Queued for Garden, but that computer looks off or asleep.');
-  assert.equal(tr.sendAck('Garden', undefined), 'Queued for Garden, but that computer looks off or asleep.');
+await t('what the voice says, from the computer state, in one voice (board 1254)', () => {
+  assert.equal(tr.sendAck('Garden', { alive: true }), "I'm on it.");
+  assert.equal(tr.sendAck('Garden', { alive: true }, { convo: true }), "I'm on it, with what we were just talking about.");
+  assert.equal(tr.sendAck('Garden', { alive: true, background: true }), "I'm on it. The app on that computer is closed, so I'm doing it in the background.");
+  assert.match(tr.sendAck('Garden', { alive: false, guard_alive: true }), /^I'm on it\. The app on that computer is closed/);
+  assert.equal(tr.sendAck('Garden', { alive: false, guard_alive: false }), "I'm on it, but that computer looks off or asleep, so it waits until it's back.");
+  assert.equal(tr.sendAck('Garden', undefined), "I'm on it, but that computer looks off or asleep, so it waits until it's back.");
   assert.equal(tr.sendAck('Garden', { alive: true }, { status: true }), 'Checking.');
+});
+
+await t('a thread answer is said in ΠAN\'s own first person, never as a quote from a thread', () => {
+  const now = 100 * MIN;
+  const job = { title: 'Garden Planner', status: 'replied', kind: 'send', reply: 'The **seed order** is ready.' };
+  assert.equal(tr.spokenOutcome(job), 'The seed order is ready.');
+  assert.equal(tr.spokenOutcome({ ...job, kind: 'status', reply: 'It is idle.' }), 'It is idle.');
+  assert.equal(tr.spokenOutcome({ ...job, reply: '' }), 'Done.');
+  assert.equal(tr.spokenOutcome({ ...job, status: 'failed', error: 'no answer after 45 minutes' }), "I couldn't get that done: no answer after 45 minutes.");
+  assert.equal(tr.waitingSpeech({ ...job, status: 'claimed', claimed_at: now - 3 * MIN }, now), "I'm still working on it, I started 3 minutes ago. I'll tell you when it's done.");
+  assert.match(tr.waitingSpeech({ ...job, status: 'queued', created_at: now - 2 * MIN }, now), /^Not yet\. I haven't been able to start on it in 2 minutes/);
+  for (const s of [tr.spokenOutcome(job), tr.waitingSpeech({ ...job, status: 'claimed', claimed_at: now }, now), tr.sendAck('Garden', { alive: true }), tr.toSpeech('word '.repeat(200))]) {
+    assert.doesNotMatch(s, /thread|Garden|says:/i, s);
+  }
 });
 
 await t('the guard heartbeat and its polls show in relayStatus; a held job goes back to the queue', async () => {

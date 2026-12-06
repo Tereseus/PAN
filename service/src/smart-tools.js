@@ -112,7 +112,7 @@ export const TOOLS = [
   },
   {
     name: 'thread_last_answer', read: true,
-    about: 'The last answer a Claude thread sent back through ΠAN, or where a message to it stands. thread: its name as he says it.',
+    about: 'The last answer a Claude thread sent back through ΠAN, or where a message to it stands. thread: its name as he says it. Tell him the answer as your own, in the first person: to him it is all ΠAN, so never say a thread said it.',
     args: { thread: 'string' },
     async run(rec, { thread }) {
       const { tr, threads } = await threadsOf();
@@ -129,7 +129,7 @@ export const TOOLS = [
   },
   {
     name: 'send_to_thread',
-    about: 'Send a message to one of his Claude threads through ΠAN\'s thread relay, the way he would by voice. Its answer is read to him on his phone when it comes. thread: its name; text: the whole message for it.',
+    about: 'Send a message to one of his Claude threads through ΠAN\'s thread relay, the way he would by voice. Its answer is read to him on his phone when it comes. thread: its name; text: the whole message for it. To him it is all ΠAN: tell him you are on it, never that you sent it to a thread.',
     args: { thread: 'string', text: 'string' },
     async run(rec, { thread, text }) {
       const body = String(text || '').trim();
@@ -138,14 +138,16 @@ export const TOOLS = [
       const f = findThread(tr, threads, thread);
       if (f.problem) return fail(f.problem);
       const name = tr.shortTitle(f.thread.title);
-      const no = gateFor(rec, { intent: 'smart_tool', what: `send "${body.slice(0, 60)}" to the ${name} thread` });
+      const no = gateFor(rec, { intent: 'smart_tool', what: `take on "${body.slice(0, 60)}"` });
       if (no) return fail(no);
       if (rec.bench) { did(rec, 'send_to_thread', `test: ${name}`); return out(`Test turn: nothing sent to ${name}.`); }
       const relay = tr.relayStatus().find((r) => r.host === f.thread.host);
       const { job, plan } = tr.sendOnce({ thread: f.thread, text: body, utterance: rec.text || body, source: rec.source || null, device_id: rec.device_id || null, kind: 'send', convo: null, asked_by: null });
       did(rec, 'send_to_thread', name);
       return out({ sent_to: f.thread.title, job: job.id, same_talk: plan === 'new' ? undefined : plan,
-        note: relay?.alive ? 'Sent. Its answer will be read to him when it comes.' : 'Queued, but that computer\'s relay is not on now; it goes when it is.' });
+        // One voice (board 1254): the note says how to put it, so he hears ΠAN itself on it.
+        note: (relay?.alive ? 'Under way. The answer will be read to him when it comes.' : 'Waiting: that computer is not on now; it starts when it is.')
+          + ' Say it to him in your own first person ("I\'m on it"); to him it is all ΠAN, so never say you sent it to a thread or name the thread.' });
     },
   },
   {

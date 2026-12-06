@@ -189,14 +189,17 @@ export function relayStatus() {
 /**
  * Pure: the first words of a voice send to a thread, from its computer's state.
  * relay: a relayStatus() row (or undefined). status: a "what is it doing" ask.
+ * One voice (board 1254, Dec 5): to him it is all ΠAN, so the ack says ΠAN is on it and never that
+ * something went to a thread. Only the words changed; the send underneath is the same. name is
+ * kept for callers, the spoken line no longer uses it.
  */
 export function sendAck(name, relay, { status = false, convo = false } = {}) {
   if (!relay?.alive) {
-    if (relay?.guard_alive) return `Queued for ${name}. Claude on that computer is down, so ΠAN will send it in the background in a minute or two.`;
-    return `Queued for ${name}, but that computer looks off or asleep.`;
+    if (relay?.guard_alive) return `I'm on it. The app on that computer is closed, so it will take a minute or two.`;
+    return `I'm on it, but that computer looks off or asleep, so it waits until it's back.`;
   }
   if (status) return `Checking.`;
-  const lead = relay.background ? `Claude on that computer is down, so I sent it to ${name} in the background` : `Sent to ${name}`;
+  const lead = relay.background ? `I'm on it. The app on that computer is closed, so I'm doing it in the background` : `I'm on it`;
   return convo ? `${lead}, with what we were just talking about.` : `${lead}.`;
 }
 
@@ -801,23 +804,25 @@ export function toSpeech(md, maxChars = 450) {
   if (s.length <= maxChars) return s;
   const cut = s.slice(0, maxChars);
   const end = Math.max(cut.lastIndexOf('. '), cut.lastIndexOf('? '), cut.lastIndexOf('! '));
-  return (end > 80 ? cut.slice(0, end + 1) : cut.replace(/\s+\S*$/, '') + '.') + ' The rest is in the thread.';
+  return (end > 80 ? cut.slice(0, end + 1) : cut.replace(/\s+\S*$/, '') + '.') + ' The rest is on your computer.';
 }
 
-/** Where a relayed message is, said plainly: not picked up, being worked on, or the answer. */
+/** Where a relayed message is, said plainly in ΠAN's own voice: not started, being worked on, or the answer. */
 export function waitingSpeech(job, now = Date.now()) {
-  const name = shortTitle(job.title);
   const mins = (t) => { const m = Math.max(0, Math.round((now - (t || now)) / 60_000)); return m < 1 ? 'under a minute' : m === 1 ? 'a minute' : `${m} minutes`; };
   if (job.status === 'replied' || job.status === 'failed') return spokenOutcome(job);
-  if (job.status === 'queued') return `Not yet. ${name} hasn't picked it up in ${mins(job.created_at)}, so the computer may be asleep or Claude isn't open there.`;
-  return `${name} got it ${mins(job.claimed_at || job.created_at)} ago and is still working on it. I'll read you the answer when it comes.`;
+  if (job.status === 'queued') return `Not yet. I haven't been able to start on it in ${mins(job.created_at)}, so that computer may be asleep or the app isn't open there.`;
+  return `I'm still working on it, I started ${mins(job.claimed_at || job.created_at)} ago. I'll tell you when it's done.`;
 }
 
+/**
+ * A thread's answer as ΠAN says it (board 1254): ΠAN's own first person, never "X says: ...".
+ * The words are still outside text: noteThreadSpoken marks them in the talk (outside-text.js) and
+ * the turn's row keeps trust 'thread' (turnTrust), so the prompt-injection wall is unchanged.
+ */
 export function spokenOutcome(job) {
-  const name = shortTitle(job.title);
-  if (job.status === 'failed') return `Couldn't get an answer from ${name}: ${job.error || 'it failed'}.`;
-  if (job.kind === 'status') return `${name}: ${toSpeech(job.reply)}`;
-  return `${name} says: ${toSpeech(job.reply)}`;
+  if (job.status === 'failed') return `I couldn't get that done: ${job.error || 'it failed'}.`;
+  return toSpeech(job.reply) || 'Done.';
 }
 
 // ── Voice parsing (deterministic, runs before the LLM) ───────────────────────
@@ -1177,7 +1182,7 @@ export async function* handleThreadCommand(cmd, utterance, context = {}, inlineW
     yield { type: 'chunk', text: say }; yield done(say); return;
   }
   if (cmd.kind === 'last') {
-    const say = cmd.job ? spokenOutcome(cmd.job) : `I haven't heard back from that thread yet.`;
+    const say = cmd.job ? spokenOutcome(cmd.job) : `I don't have an answer on that yet.`;
     if (cmd.job?.status === 'replied') noteThreadSpoken(say);
     yield { type: 'chunk', text: say }; yield done(say, cmd.job?.status === 'replied' ? { thread_reply: true } : {}); return;
   }
@@ -1234,7 +1239,7 @@ export async function* handleThreadCommand(cmd, utterance, context = {}, inlineW
     yield done(`${ack} ${say}`, { thread_job: job.id, thread: cmd.thread.title, ...(outcome.status === 'replied' ? { thread_reply: true } : {}) });
     return;
   }
-  const later = ` I'll read you the answer when it comes.`;
+  const later = ` I'll tell you when it's done.`;
   yield { type: 'chunk', text: later };
   yield done(ack + later, { thread_job: job.id, thread: cmd.thread.title });
 }

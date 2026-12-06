@@ -3038,8 +3038,8 @@ async function* _messageMode(text, context) {
       yield { type: 'done', result: { intent: 'ambient', response: '', addressed: 0.9, importance: 0.2, reason: 'still_talking', message_mode: true } };
       return;
     }
-    if (r.act === 'cancel') { yield* say(`Dropped. Nothing went to ${name}.`); return; }
-    if (r.act === 'empty_send') { yield* say(`You haven't said anything for ${name} yet. Go.`); return; }
+    if (r.act === 'cancel') { yield* say(`Dropped. Nothing was done with it.`); return; }
+    if (r.act === 'empty_send') { yield* say(`You haven't said anything yet. Go.`); return; }
     console.log(`[message-mode] sending ${r.size} to ${name}`);
     if (isTestTurn(context)) { yield* say(`[benchmark: message mode, ${r.size} for ${r.thread.title}, no thread touched]`, { thread_parse: { kind: 'message', title: r.thread.title, text: r.text } }); return; }
     const lead = `${r.size[0].toUpperCase()}${r.size.slice(1)}. `;

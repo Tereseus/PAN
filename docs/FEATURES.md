@@ -2209,6 +2209,20 @@ children can have adult-sounding voices and vice versa).
   inline. Later answers (and failures) go to the phone queue as `type:'speak'`
   (`enqueuePhoneNote` in `routes/api.js`); the app reads them aloud and leaves a
   notification (app 0.4.41+).
+- **One voice (Dec 5, board 1254, hub Craft 250):** to him it is all ΠAN, so nothing spoken says a line was sent
+  to a thread or that a thread said something. The ack is "I'm on it." (`sendAck`; "with what we
+  were just talking about" when the talk goes along; a computer that is off or has the app closed
+  is still said). A thread's answer is read as ΠAN's own words, with no "X says:" in front
+  (`spokenOutcome`); a failure is "I couldn't get that done: ...". The answer later line is "I'll
+  tell you when it's done.", the "is it done yet" line "I'm still working on it, I started 3
+  minutes ago." (`waitingSpeech`), a cut answer ends "The rest is on your computer." Message mode
+  drops the thread name from its spoken lines. His smart model's `send_to_thread` and
+  `thread_last_answer` tools tell it to say it in its own first person. Only the words changed:
+  the send, the job rows, and the outside-text marking of a thread's answer in the talk
+  (`noteThreadSpoken`, `markThreadLines`) and in its stored row (trust `thread`) are as before.
+  Asking for a thread by name ("which thread, A or B?", "no thread called X") still names it.
+  Replay of his 30 turns on dev: the one relay line now says "I'm on it ... I'll tell you when
+  it's done."; no other line takes these roads. Rollback: the `.pre-c250` copies, Craft swap.
 - **Hub API:** `routes/threads.js` at `/api/v1/threads` — `GET /` (registry + relay
   health), `GET /match?name=`, `POST /ask {target,text,wait_ms}`, `GET /jobs`,
   `GET /jobs/:id`; relay side `POST /report`, `GET /jobs/next?host=&wait=` (long-poll,
