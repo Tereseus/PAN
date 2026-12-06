@@ -2093,8 +2093,9 @@ class PanForegroundService : Service() {
     // after a question threw the question away: the answer was waiting for him to finish, the remark
     // went out as a new turn and PAN answered only the remark (owner, 2026-11-17).
     private val CARRY_ON_OPEN_MS = 20_000L
-    // 30 s of 16 kHz audio; past that the hub hears the phone's words instead.
-    private val CARRY_AUDIO_MAX = 30 * 16000
+    // 60 s of 16 kHz audio (30 s until Dec 6, when long car lines lost their sound); past that
+    // the hub hears the phone's words instead. About 1.3 MB sent with the turn at most.
+    private val CARRY_AUDIO_MAX = 60 * 16000
     // The turn the hub just called "not for ΠAN" (ambient). A long one stays open for what he says
     // next (TurnRules.keepsOpenAfterRoomVerdict), so a problem laid out over pauses reaches the hub
     // whole, with its question.
@@ -2883,9 +2884,11 @@ class PanForegroundService : Service() {
                     // how recall went to 0% (voicebench, 2026-11-02).
                     // On Home it gets one small line under his words saying why PAN stayed out of
                     // it, so silence does not look like a fault (owner, 2026-11-17).
-                    // The hub heard no words in a turn the device could not write down either:
-                    // nothing was said, so the "…" line goes from Home and from the talk.
-                    if (response?.reason == "nothing_heard") {
+                    // The hub heard no words, dropped the line as a short noise, or heard ΠAN's own
+                    // voice: nothing was said, so the line goes from Home and from the talk and is
+                    // kept only in the log (TurnRules.nothingSaid; car road noise, Dec 6).
+                    if (dev.pan.app.audio.TurnRules.nothingSaid(response?.reason)) {
+                        panLog("Not a line (${response?.reason}), kept out of the chat: ${text.take(60)}")
                         withContext(Dispatchers.Main) { if (conversationHistory.lastOrNull()?.second == text) conversationHistory.removeAt(conversationHistory.size - 1) }
                         runCatching { dataRepository.dropUserLine(text) }
                         return@launch

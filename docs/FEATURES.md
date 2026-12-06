@@ -3964,6 +3964,38 @@ below are before / after on the same day.
   `__tests__/report-thread.test.js` (7). Rollback: the hub's `.pre-c255` copies of his-reports.js,
   thread-relay.js and complaint-labels.json, delete report-thread.js, Craft swap.
 
+- **Second car drive, Dec 6 (13:58 to 14:03 UTC): long lines heard whole, read for complaints by
+  their parts, and road noise kept out of the chat (`his-reports.js` complaintPieces and
+  complaintOverPieces, `hub-asr.js` MAX_HEAR_S, `audio-stream.js` maxStreamBytes; app
+  `stt/SherpaStreamingStt.kt` UTT_AUDIO_MAX, `PanForegroundService` CARRY_AUDIO_MAX and the
+  ambient branch, `audio/TurnRules.kt` nothingSaid).** (1) **Long lines lost their sound.** His car
+  lines ran 25 to 30 s. The app kept a turn's sound up to 20 s; past that the start fell off, the
+  app dropped the sound the hub already had streamed whole ("dropped (phone dropped it)") and sent
+  the car's own words, so 3 of 10 lines that drive went to the reply model garbled. The hub also refused to hear more than 30 s and kept a stream to 40 s.
+  Now the app keeps 60 s (a joined line too, 30 to 60 s, about 1.3 MB with the turn at most), the
+  hub hears up to 60 s (`hearable`) and keeps a stream to 64 s. (2) **Complaints in long lines.**
+  A line over 300 characters was never read for a complaint, and both his long lines about faults
+  filed nothing (noise lines showing in the chat; a setting meant to switch on by itself that did
+  not, said inside praise). Now a long line is read by its sentences, and a long
+  run with no stops (the car's own words have none) in windows of 30 words, at most 8 parts; a
+  complaint when any part passes the same bar (0.55, 0.05 over other), the surest kind first. Bench
+  (`evals/projects/complaint_pieces_bench.mjs`, the held-out made-up set and his real lines of 14
+  days, long ones included): made-up complaints caught 216 of 426 and everyday lines called a
+  complaint 3 of 179, the same before and after; his real lines filed 35 of 497 before (51 of them
+  over 300 characters, none read), 41 by parts, 4 of the 6 new ones real complaints (the buzz
+  cutting ΠAN off, reply timing, the cable setting) and 2 false alarms, both long
+  run-on lines with no stops. Three shapes still read as other or too close: ΠAN not answering a
+  line that sits in the chat, a thing meant to happen by itself not working, and road noise
+  written down as his words. 25 made-up lines of those shapes (English, slang, Greek, Japanese,
+  Spanish, German; `no_answer` and `broken`) now catch all 5 of his car lines that drive, and 5 more
+  of his real lines, all real complaints; 46 of 497 filed in all. (3) **Road noise in the chat.** The hub dropped
+  three bits of road noise as short noise, but only a `nothing_heard` verdict took a line off the car's
+  Home and talk. Now every verdict that means nobody said anything (`nothing_heard`,
+  `short_noise`, `pan_own_voice`, `pan_echo`, `own_echo`) takes it off and leaves a line in the app
+  log ("Not a line (short_noise), kept out of the chat"); room talk (`other_voice`, not for ΠAN)
+  stays, since it was said. Tests: `__tests__/complaint-pieces.test.js` (6), `hub-asr-length.test.js`
+  (2), `audio-stream.test.js` (17), `his-reports.test.js` (17), app `TurnRulesTest` (4 new).
+
 - **Data Dividend: a buyer's question runs on the hub, his two yeses, the 99/1 ledger (Nov 28;
   tasks 1093, 1095; not on the hub yet, app not built).** Replaces the walk through example. The
   hub: `service/src/dividend.js` (the steps and the why in its header), routes in

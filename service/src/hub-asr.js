@@ -74,12 +74,15 @@ function load() {
 }
 
 // 16kHz mono PCM16 (base64) as floats, or null for a clip too short to be words or too long
-// (over 30 s) to be worth the wait on a voice turn.
+// (over MAX_HEAR_S) to be worth the wait on a voice turn. 30 s until Dec 6: his car lines ran 25
+// to 30 s and the longer ones went out with the car's own garbled words.
+export const MAX_HEAR_S = 60;
+export function hearable(n, sampleRate = 16000) { return n >= sampleRate * 0.3 && n <= sampleRate * MAX_HEAR_S; }
 function toSamples(b64, sampleRate) {
   if (!b64) return null;
   const buf = Buffer.from(b64, 'base64');
   const n = buf.length >> 1;
-  if (n < sampleRate * 0.3 || n > sampleRate * 30) return null;
+  if (!hearable(n, sampleRate)) return null;
   const samples = new Float32Array(n);
   for (let i = 0; i < n; i++) samples[i] = buf.readInt16LE(i * 2) / 32768;
   return samples;

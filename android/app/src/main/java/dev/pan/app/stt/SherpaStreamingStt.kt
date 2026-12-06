@@ -125,9 +125,12 @@ class SherpaStreamingStt @Inject constructor(
         // A turn with no words is sent to the hub only with this much sound (pre-roll and the
         // closing pause included): a short knock or a breath is not worth a trip.
         private const val UNHEARD_MIN_SAMPLES = SAMPLE_RATE * 6 / 5
-        // The whole turn is kept (up to the recogniser's own 20 s cap) so the hub can
-        // transcribe it again with Parakeet; a turn longer than this is not sent.
-        private const val UTT_AUDIO_MAX = 20 * SAMPLE_RATE
+        // The whole turn is kept so the hub can transcribe it again with Parakeet; a turn longer
+        // than this is not sent and the hub gets the ear's words only. Was 20 s: in the car (Dec 6)
+        // his lines ran 25 to 30 s, the start fell off, the app dropped the sound the hub already
+        // had streamed whole, and the car's garbled words were used for 3 of 10 lines. A turn's
+        // endpoints (the 20 s rule below) do not end the turn, so it can run longer than that.
+        private const val UTT_AUDIO_MAX = 60 * SAMPLE_RATE
         // Longest we wait for a verdict before deciding on the words alone. The
         // model takes tens of ms; this only fires if the phone is badly loaded,
         // and it is logged when it does, so a slow model can never go unnoticed

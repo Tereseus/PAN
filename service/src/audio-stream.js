@@ -39,7 +39,7 @@ export function audioStreams({
   transcribe,
   shouldTranscribe = () => true,
   maxAgeMs = 60_000,
-  maxStreamBytes = 40 * 32_000,       // 40 s of 16 kHz PCM16
+  maxStreamBytes = 64 * 32_000,       // 64 s of 16 kHz PCM16 (40 s until Dec 6; the hub hears up to 60 s)
   maxTotalBytes = 16 * 1024 * 1024,
   idleMs = 300,
   now = () => Date.now(),

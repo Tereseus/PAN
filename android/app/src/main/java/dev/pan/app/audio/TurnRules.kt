@@ -54,4 +54,13 @@ object TurnRules {
      */
     fun silentNoAnswer(stillWanted: Boolean, intent: String?): Boolean =
         !stillWanted || intent == "cancelled"
+
+    /**
+     * The hub's "ambient" verdicts that mean nobody said anything (routes/api.js /query/stream): no
+     * words at all, a short noise it dropped (the car, Dec 6: road noise came out as two or three
+     * made-up words in the car's chat), or ΠAN's own voice heard back. Such a line leaves Home and the
+     * talk and is kept only in the app log. Room talk (other_voice, not for ΠAN) stays: it was said.
+     */
+    fun nothingSaid(reason: String?): Boolean = reason in NOTHING_SAID
+    private val NOTHING_SAID = setOf("nothing_heard", "short_noise", "pan_own_voice", "pan_echo", "own_echo")
 }

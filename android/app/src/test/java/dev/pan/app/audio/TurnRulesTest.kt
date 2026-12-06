@@ -23,6 +23,12 @@ class TurnRulesTest {
     @Test fun aRealReplyPromotesTheTentativeTurn() = assertTrue(TurnRules.promotes("Sure."))
     @Test fun anEmptyChunkDoesNot() = assertFalse(TurnRules.promotes("  "))
 
+    // Dec 6, the car: road noise the hub dropped as short noise still showed as his lines.
+    @Test fun noiseTheHubDroppedIsNotALine() = assertTrue(TurnRules.nothingSaid("short_noise"))
+    @Test fun noWordsIsNotALine() = assertTrue(TurnRules.nothingSaid("nothing_heard"))
+    @Test fun panHeardBackIsNotALine() = assertTrue(TurnRules.nothingSaid("pan_own_voice") && TurnRules.nothingSaid("pan_echo") && TurnRules.nothingSaid("own_echo"))
+    @Test fun roomTalkStaysALine() = assertFalse(TurnRules.nothingSaid("other_voice") || TurnRules.nothingSaid("heard_elsewhere") || TurnRules.nothingSaid(null))
+
     @Test fun aCancelledTurnSaysNothing() = assertTrue(TurnRules.silentNoAnswer(stillWanted = false, intent = null))
     @Test fun aTurnTheHubDroppedAsLateSaysNothing() = assertTrue(TurnRules.silentNoAnswer(stillWanted = true, intent = "cancelled"))
     @Test fun aWantedTurnWithNoAnswerIsReported() = assertFalse(TurnRules.silentNoAnswer(stillWanted = true, intent = null))

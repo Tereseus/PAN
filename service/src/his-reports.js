@@ -292,15 +292,48 @@ export function complaintFromScores(classes, bar = COMPLAINT_BAR) {
   return top.s >= bar.at && top.s - other >= bar.over ? top.cls : null;
 }
 
+/**
+ * Pure: the parts of a line read for a complaint. A line of up to 300 characters is read whole;
+ * a longer one by its sentences, and a long run with no stops (the car's own words have none) in
+ * windows of 30 words. Until Dec 6 a line over 300 characters was never read: in the car both his
+ * long lines about faults (noise lines in the chat; a setting meant to switch on by itself, said
+ * inside praise) filed nothing. At most 8 parts, each of 4 words or more.
+ */
+export const PIECE_MAX = 300;
+export function complaintPieces(text, { max = 8 } = {}) {
+  const t = String(text || '').replace(/\s+/g, ' ').trim();
+  if (!t) return [];
+  if (t.length <= PIECE_MAX) return [t];
+  const words = (s) => s.split(' ').filter(Boolean);
+  const out = [];
+  for (const s of t.split(/(?<=[.!?。！？;])\s*/u).map((x) => x.trim()).filter(Boolean)) {
+    if (s.length <= PIECE_MAX) { if (words(s).length >= 4) out.push(s); continue; }
+    const w = words(s);
+    for (let i = 0; i < w.length; i += 20) { const p = w.slice(i, i + 30).join(' '); if (words(p).length >= 4) out.push(p); if (i + 30 >= w.length) break; }
+  }
+  return out.slice(0, max);
+}
+
+/** Pure: the kind found over a line's parts' class scores (each [{ cls, s }]), the surest first. */
+export function complaintOverPieces(scoresList, bar = COMPLAINT_BAR) {
+  let best = null;
+  for (const sc of scoresList || []) {
+    const k = complaintFromScores(sc, bar);
+    if (k && (!best || sc[0].s > best.s)) best = { k, s: sc[0].s };
+  }
+  return best?.k || null;
+}
+
 /** Is the line a complaint about ΠAN, by meaning; the patterns when meaning cannot be read. */
 export async function complaintFind(text) {
   const t = String(text || '').trim();
-  if (!t || t.length > 300) return null;
+  if (!t) return null;
+  const pieces = complaintPieces(t);
   const refs = COMPLAINT_LABELS.refs();
-  if (!refs) return complaintOf(t);
-  const v = await lineVector(t);
-  if (!v) return complaintOf(t);
-  return complaintFromScores(classScores(v, refs, { cos: cosineSimilarity }));
+  if (!refs) return pieces.map(complaintOf).find(Boolean) || null;
+  const vs = await Promise.all(pieces.map((p) => lineVector(p)));
+  if (vs.some((v) => !v)) return pieces.map(complaintOf).find(Boolean) || null;
+  return complaintOverPieces(vs.map((v) => classScores(v, refs, { cos: cosineSimilarity })));
 }
 
 // A rule decided the line was not his to ΠAN: no complaint can come from it.

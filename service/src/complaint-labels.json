@@ -53,7 +53,10 @@
     "Great, so I'm standing here talking to myself like an idiot. Wonderful.",
     "Look, I really do need this answered, so if you could grace me with a response sometime today.",
     "Was that too much to ask, or did you just decide not to bother?",
-    "It did it again — just stopped, no reply, nothing. Should've bought a different assistant."
+    "It did it again — just stopped, no reply, nothing. Should've bought a different assistant.",
+    "you skipped right over what I said and it is just sitting there in the chat with no reply",
+    "my line is on the screen but you never answered it",
+    "you heard me, it is in the chat, and you said nothing back"
    ],
    "slow": [
     "come on pan you're so slow today",
@@ -151,7 +154,14 @@
     "The history in your app is missing half of what we just talked about.",
     "Pan, your screen froze on an old message, nothing new is coming in.",
     "Something's off, your replies aren't appearing on the display even though I hear them.",
-    "The conversation with you on my laptop and on my phone don't match, one of them isn't syncing."
+    "The conversation with you on my laptop and on my phone don't match, one of them isn't syncing.",
+    "it is supposed to turn on by itself when I plug the phone in and it never does",
+    "that should happen on its own and I keep having to do it by hand, it does not work",
+    "the auto switch you were meant to do still is not working",
+    "one more thing that is broken: it was meant to connect automatically and it did not",
+    "random bits of road noise keep showing up as if I said them",
+    "I did not say any of that, it is just noise from the engine being written down as my words",
+    "you keep picking up words out of the background hum, I am not even talking"
    ],
    "other": [
     "You should have seen the motorway this morning, it took me nearly an hour just to get past the junction because of some accident further up.",
@@ -251,7 +261,8 @@
     "Great, it's doing the whole ghosting thing again. What are we, in a situationship or what?",
     "You know what, I don't even care, forget it. I'll just ask my wife when she's off her call.",
     "Sorry, was that too much for you? I only asked for the weather, it's not like I needed a bloody essay.",
-    "Hello? Hellooo? One job, PAN, one job, and you've gone and vanished on me."
+    "Hello? Hellooo? One job, PAN, one job, and you've gone and vanished on me.",
+    "bro my message is right there in the chat and you just ghosted it"
    ],
    "slow": [
     "ugh what took you so long",
@@ -341,7 +352,9 @@
     "I'm so tired of this yaar, the lookup thing just spins and spins and then says error, every single time, without fail.",
     "yo ur chat aint updating, i hear u but nothin on the screen",
     "bruh the car screen n my phone got totally diff chats with u",
-    "ur app's stuck again, still showin the old stuff"
+    "ur app's stuck again, still showin the old stuff",
+    "it is meant to kick in on its own the second I plug in and nah, nothing",
+    "yo stop turning the car noise into fake lines from me"
    ],
    "other": [
     "ugh the traffic's mental today",
@@ -438,7 +451,8 @@
     "Οκάτζελο θέμα, ε; Στείλε μου message να μιλήσουμε.",
     "Να μην στο λέω άλλο, επειδή δεν με ακούς; Πες μου αν δουλεύεις.",
     "Τελικά, αν δεν με ακούς, να σου κρατάω τη γραμμή; Πες μου.",
-    "Πρόσεξες καθόλου το λέω; Ανησυχώ μήπως κάτι δεν πάει καλά με την υγεία σου."
+    "Πρόσεξες καθόλου το λέω; Ανησυχώ μήπως κάτι δεν πάει καλά με την υγεία σου.",
+    "αυτό που είπα φαίνεται στη συνομιλία αλλά δεν απάντησες"
    ],
    "slow": [
     "ρε παναπού είσαι αργείς κιόλας",
@@ -530,7 +544,9 @@
     "Σε ακούω να απαντάς αλλά τίποτα δεν εμφανίζεται στη συνομιλία.",
     "Η οθόνη στο αυτοκίνητο και το κινητό δείχνουν άλλη συζήτηση μαζί σου, δεν συγχρονίζονται.",
     "Η εφαρμογή σου δεν ενημερώνεται, δείχνει ακόμα τα παλιά.",
-    "Αυτό που μόλις είπες δεν φαίνεται πουθενά στην οθόνη."
+    "Αυτό που μόλις είπες δεν φαίνεται πουθενά στην οθόνη.",
+    "υποτίθεται ότι ανοίγει μόνο του όταν συνδέω το κινητό και δεν δουλεύει",
+    "ο θόρυβος του δρόμου γράφεται σαν να μίλησα εγώ"
    ],
    "other": [
     "παν σε ακούω καθαρά τώρα καλά δουλεύεις",
@@ -629,7 +645,8 @@
     "はぁ、つながんない。この前もそうだったのに、ほんと勘弁して。",
     "おいおい、無視はひどくない?まじめに頼んでるのに、こっちちはね。",
     "生きてる?生きてるなら「はい」って一回言うだけでいいから、お願い。",
-    "もういいや、話すのやめた。返ってこない相手にしゃべり続けるほど暇じゃないし。"
+    "もういいや、話すのやめた。返ってこない相手にしゃべり続けるほど暇じゃないし。",
+    "私の言ったことはチャットに出ているのに返事がない"
    ],
    "slow": [
     "えらくかかったな",
@@ -721,7 +738,9 @@
     "声は聞こえるけど、チャットに何も表示されないよ。",
     "車の画面とスマホで、君との会話が違うんだけど。同期してないみたい。",
     "君のアプリ、更新されてない。古いメッセージのままだ。",
-    "今言ったこと、画面に出てこないよ。"
+    "今言ったこと、画面に出てこないよ。",
+    "スマホを挿したら自動でつながるはずなのに動かない",
+    "車の雑音が私の言葉として書かれている、何も言っていない"
    ],
    "other": [
     "渋滞ひどいなぁ もう一時間も動いてない",
@@ -820,7 +839,8 @@
     "Te pregunté algo hace un minuto y sigues muda como una piedra, cansada ya de esto.",
     "¿Hola? Hola... pues nada, sigo hablando sola entonces, como siempre con este aparato.",
     "Caballero, le hablo respetuosamente y me deja plantado en la calle, qué manera de hacer.",
-    "Es que me da la impresión de que se ha bloqueado otra vez, ¿no? Porque yo sigo esperando contestación."
+    "Es que me da la impresión de que se ha bloqueado otra vez, ¿no? Porque yo sigo esperando contestación.",
+    "lo que dije aparece en el chat pero no me respondiste"
    ],
    "slow": [
     "oye PAN tómaste siglos en responder",
@@ -910,7 +930,9 @@
     "Ayer funcionaba y hoy no, no sé qué habré tocado, pero el modo coche está muerto del todo.",
     "Uf, qué pereza me da esto... otra vez el mismo error con el proyecto, y justo cuando tengo prisa.",
     "Te oigo responder pero en la pantalla del chat no aparece nada.",
-    "El chat contigo en el coche y en el móvil no coinciden."
+    "El chat contigo en el coche y en el móvil no coinciden.",
+    "se supone que se activa solo al conectar el móvil y no funciona",
+    "el ruido del coche aparece como si yo hubiera hablado"
    ],
    "other": [
     "Oye PAN, se me está haciendo eterno el trayecto, hay un atasco terrible en la autopista y llevo cuarenta minutos sin moverme.",
@@ -1008,7 +1030,8 @@
     "Warst du gerade abgestürzt oder ignorierst du mich bewusst? Nur damit ich weiß, ob ich weiterrede wie ein Vollidiot.",
     "Ich frage ja nur, weil es gerade regnet und ich dringend wissen muss, ob ich das Fahrrad mitnehmen soll, aber wenn's dich nicht interessiert, auch egal.",
     "PAN? Hallo? Ich habe kein Reden gehört, nur so ein leises Zischen, war das dein Abschiedswort oder was war das?",
-    "Ich hab heute Morgen schon alle Nerven verloren, also bitte, mach mir nicht auch noch das Ding kaputt, wenn du schon nicht antwortest."
+    "Ich hab heute Morgen schon alle Nerven verloren, also bitte, mach mir nicht auch noch das Ding kaputt, wenn du schon nicht antwortest.",
+    "mein Satz steht im Chat, aber du hast nicht geantwortet"
    ],
    "slow": [
     "na jetzt aber, ich wart hier schon seit einer minute",
@@ -1098,7 +1121,9 @@
     "Weißt du was, PAN, ich geb's auf – erst klappt die Verbindung nicht, dann bleibt der Bildschirm schwarz, ich glaub, das Ding braucht einfach mal wieder ein Update oder was auch immer.",
     "Entschuldige die Frage, aber hast du eigentlich bemerkt, dass dein Mikrofon mich gar nicht mehr richtig versteht? Ich spreche ganz normal und du spuckst mir nur irgendwelchen Unsinn aus – langsam zweifle ich an dir.",
     "Ich höre deine Antworten, aber im Chat taucht nichts auf.",
-    "Im Auto und auf dem Handy zeigt deine App ein anderes Gespräch."
+    "Im Auto und auf dem Handy zeigt deine App ein anderes Gespräch.",
+    "das soll sich beim Einstecken von selbst einschalten und tut es nicht",
+    "das Fahrgeräusch wird als meine Worte aufgeschrieben, ich sage gar nichts"
    ],
    "other": [
     "der stau ist heute wieder unmöglich",
