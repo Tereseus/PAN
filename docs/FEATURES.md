@@ -4357,6 +4357,58 @@ below are before / after on the same day.
   (paired median +0.15 s, spread both ways), p90 5.1 and 6.1 s. Two made-up lines were slow once (8 s,
   a cold Claude program); run again they took 0.9 to 1.4 s with reports on, 0.8 to 1.8 s off.
 
+- **How much is said, decided by the situation; "say that again" said the way the moment needs (Dec 5,
+  board 1262 step 2 and board 1260, the owner: nothing about how much ΠAN says is a fixed rule,
+  "everything has a variance"; `service/src/intuition/say-share.js`, `service/src/say-again.js`,
+  `again-labels.json`, `router.js` `plainAsReply(…, share)` and the turn's `shareCut`; tests
+  `__tests__/say-share.test.js`).** Until now every spoken reply on the model roads stopped after
+  three sentences (`HUB_SENTENCES`) wherever he was, and anything after the third sentence was lost.
+  Now Intuition decides once per turn, by code, before anything is said (`readSituation`, `shareFor`):
+  in the car (the phone's car mode or GPS speed, else Intuition's where) up to 6 sentences, since he
+  cannot read a screen; on a device that can show the rest (`can_report`) 3, one less at his computer
+  (Intuition's where), one less with people around (room voices in the last 2 minutes, or not his
+  voice), one less with something playing, never under 1; with no screen 3, never under 2. A bench
+  device reads only its own turn. The rest of a longer reply goes to his screen as the turn's report
+  (screen-report.js), joined with the model's own [SHOW] report when there is one; the hub keeps the
+  whole reply. Only then a small model judges whether to offer the rest in a few words (`offerPrompt`,
+  `smallWords`: his own smart model's kept-open program when it is free and every line goes to his
+  Claude, else the hub's own model; 2.5 s at most, no offer when it does not answer). It leans to no
+  offer: more detail, steps or the rest being on the screen are never a reason; only a warning, a
+  deadline, a cost or a number he must act on. The done event waits for the rest and the judge (the
+  spoken part is already out). The prompts on a screen device also get
+  one line about the moment (`shareLine`: driving, at his computer, people around).
+  **Say that again** (`say-again.js`, rebuilt from the set-aside board 1260 build): his line is read
+  by meaning against labelled lines in 8 languages (`again-labels.json`, the hold and private labels
+  as other; K=5, bar 0.025), sharing the turn's one embedding, beside the turn (`routeStream`
+  `repeatSoon`): the turn starts at once and its events are held until the check is in (15 to 320 ms);
+  a repeat drops the turn, and a turn that already ended (a quiet line, a mode) keeps its answer. Not
+  for another voice, a guest, a listening mode, interpreting, a held floor, a message being taken or a
+  line said to someone else by name. The labels' vectors load 5 s after
+  boot from `again-label-vectors.*` beside the database, and a repeat asked before that waits for them
+  (up to 1.2 s, beside the turn) instead of being missed. What was said comes from the hub's own copy of the last
+  reply (whole, what was spoken of it and whether the rest went to the screen; the phone cuts history
+  lines at 200 characters) or a late answer (later-answer.js), else the phone's line. How it is said
+  again is the situation's call (`againHow`): the same words he heard; only the spoken part when the
+  rest is on a screen he can read; the first part with the whole on the screen when a long reply is
+  asked for again where less is said; all of it in the car; and when he asks again right after a
+  repeat, a small model says it more simply (3.5 s at most, else the same words). "Say it in Greek",
+  "more simply", "what did you say about X" are not repeats and go to the model as before. Logged per
+  turn in voice-timing (stages `say_share`, `say_share_cut`, `say_again`).
+  **Dev (Dec 5, Sonnet 5.5 kept open), made-up lines:** a long "how does it work" answer on a phone
+  with a screen: 3 sentences said, the rest (about 270 characters) on the screen, no offer; "say that
+  again": those 3 sentences again, by code in 0.06 to 0.27 s; asked once more: put more simply in 2
+  sentences by his Claude in 1.3 s; with something playing 2 sentences; an old app with no screen 3,
+  the rest not said, a repeat the same words; in the car 5 to 6 sentences, all said, and a repeat the
+  same words. The computer case is unit tested only (dev's Intuition does not tick). **Repeat bench**
+  (evals/again, hub embedder): 48 of 55 held-out repeat asks (both of his real ones), wrong on 1 of 61
+  near misses and 3 of his 1,213 real lines. **Reply shape bench** (bench devices, no situation): 21 of
+  30 before, 23 of 30 after. **His 30 real turns of Dec 3 and 4** replayed with a screen: none read as
+  a repeat; first words p50 3.06 s before, 3.07 s after (paired median +0.06 s, 14 faster, 16 slower);
+  words 28.4 before, 32.0 after (the before run had three more 12-word "still on it" lines); 10 replies
+  ran past 3 sentences and went to the screen. The first offer prompt offered on 5 of 8 cuts; the
+  stricter one on 0 of 14. The decision itself takes under 1 ms; the repeat check runs beside the turn
+  (0.16 to 0.8 s, under the first words); the judge takes 0.45 to 1.0 s after the spoken part.
+
 - **How to use ΠAN guide, second version (Nov 26; task 1081; `service/public/guide/`,
   `docs/GUIDE-SOURCES.md`).** Rewritten to lead with memory, people and groups, translating and
   privacy; no small tricks, no "assistant", no Coming labels; a picture on every page; about a third

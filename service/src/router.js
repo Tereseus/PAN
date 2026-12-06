@@ -32,6 +32,8 @@ import * as messageMode from './message-mode.js';
 import * as layingOut from './intuition/laying-out.js';
 import * as floorHold from './floor-hold.js';
 import { asksToHold } from './hold-ask.js';
+import { asksToRepeat, lastSaid, noteReply, noteTurnRest, rememberTurn } from './say-again.js';
+import { readSituation, shareFor, shareLine, againHow, offerPrompt, simplerPrompt, readOffer, smallWords, ROOM_MS, JUDGE_MS, SIMPLER_MS } from './intuition/say-share.js';
 import { cleanName as cleanPanName, mapName as mapPanName, callsOwnName, nameLine as panNameLine } from './pan-name.js';
 // The smart model: the person's own terminal (task 1091), picked in Settings (smart-model-pick.js).
 import { smartModel, smartModelMissing, noSmartModelLine } from './smart-model-pick.js';
@@ -682,9 +684,9 @@ export async function* withTeachCheck(stream, line) {
   yield /\?\s*$/.test(String(line || '')) ? ' Got it?' : " Tell me when that's done.";
 }
 
-export async function* plainAsReply(stream, maxSentences = 0, onReport = null) {
+export async function* plainAsReply(stream, maxSentences = 0, onReport = null, share = null) {
   const esc = (s) => JSON.stringify(String(s).replace(/[\u0000-\u0009\u000b-\u001f]/g, ' ')).slice(1, -1);
-  let head = '', mode = '', said = '';
+  let head = '', mode = '', said = '', spoken = '';
   // What came after the spoken reply ended (at a bracket, or past its last sentence): with onReport,
   // a [SHOW] block in it is the turn's screen report (screen-report.js, board 1230).
   let after = '';
@@ -697,7 +699,7 @@ export async function* plainAsReply(stream, maxSentences = 0, onReport = null) {
     const b = said.indexOf('[');
     const upTo = b >= 0 ? said.slice(0, b) : said;
     const re = /[.!?]+["')\]]?\s/g; let m, n = 0;
-    while ((m = re.exec(upTo))) if (++n >= maxSentences) { after += said.slice(m.index + m[0].length); return said.slice(from, m.index + m[0].length).trimEnd(); }
+    while ((m = re.exec(upTo))) if (++n >= maxSentences) { after += said.slice(m.index + m[0].length); spoken = said.slice(0, m.index + m[0].length).trim(); return said.slice(from, m.index + m[0].length).trimEnd(); }
     return null;
   };
   // A spoken reply has no square brackets: a tuned hub model sometimes adds the quiet tag AFTER an
@@ -732,6 +734,31 @@ export async function* plainAsReply(stream, maxSentences = 0, onReport = null) {
   };
   // The spoken reply is over: with onReport the rest is read for a report, else the model is stopped.
   const ended = () => { if (onReport) handOff(); };
+  // share (intuition/say-share.js, board 1262): the reply ran past what the situation says to say
+  // now. The rest is read (bounded by share.restMs), a [SHOW] report in it still goes to onReport,
+  // and share.onCut({ spoken, rest, report }) puts the rest where it goes and may return a few words
+  // offering it, said after the spoken part.
+  const restAfterCut = async () => {
+    handed = true;
+    let rest = after;
+    const until = Date.now() + (share.restMs || 4000);
+    let finished = false;
+    try {
+      while (rest.length < REPORT_MAX * 2) {
+        const left = until - Date.now();
+        if (left <= 0) break;
+        const r = await Promise.race([it.next(), new Promise((res) => setTimeout(() => res({ late: true }), left))]);
+        if (r.late) break;
+        if (r.done) { finished = true; break; }
+        if (typeof r.value === 'string') rest += r.value;
+      }
+    } catch { finished = true; }
+    if (!finished) it.return?.()?.catch?.(() => {});
+    const b = rest.indexOf('[');
+    const plain = (b >= 0 ? rest.slice(0, b) : rest).replace(/\s+/g, ' ').trim();
+    const md = reportFrom(rest);
+    try { return String((await share.onCut({ spoken, rest: plain, report: md, onReport })) || '').trim(); } catch { return ''; }
+  };
   try {
   while (true) {
     const { value: chunk, done } = await it.next();
@@ -740,6 +767,7 @@ export async function* plainAsReply(stream, maxSentences = 0, onReport = null) {
     if (mode === 'plain') {
       const c = clip(chunk);
       yield esc(tidy(c !== null ? c : chunk));
+      if (c !== null && share && !cut) { const more = await restAfterCut(); if (more) yield esc(` ${more}`); break; }
       if (c !== null || cut) { ended(); break; }
       continue;
     }
@@ -783,6 +811,7 @@ export async function* plainAsReply(stream, maxSentences = 0, onReport = null) {
     mode = 'plain';
     const c = clip(t);
     yield '{"to":"pan","response":"' + esc(tidy(c !== null ? c : t));
+    if (c !== null && share && !cut) { const more = await restAfterCut(); if (more) yield esc(` ${more}`); break; }
     if (c !== null || cut) { ended(); break; }
   }
   if (!mode && /^[\s"]*\[/.test(head)) { yield JSON.stringify({ intent: 'ambient', addressed: 0.1, response: '[AMBIENT]' }); return; }   // a tag cut short
@@ -3799,14 +3828,106 @@ export async function* routeStream(text, context = {}) {
   // board 1206): the reply never waits for it.
   // What his smart model's tools asked of the phone this turn (a photo, a timer: smart-tools.js,
   // board 1250) goes with the done event, as the router's own paths send them.
-  const it = routeStreamTurn(text, context);
+  // "Say that again" (say-again.js) is read beside the turn, not in front of it: the line's meaning
+  // takes 15 to 320 ms on the hub (dev, Dec 5), and in front of the turn that was added to every
+  // line. The turn starts at once; its events (and its "one moment" line) are held until the check
+  // is in. A repeat ask drops the turn and says the last reply the situation's way; a turn that has
+  // already ended (a quiet line, a mode, a quick answer) keeps its own answer.
+  const againP = repeatSoon(text, context);
+  let decided = !againP, dropped = false;
+  const paths = [];
+  const inner = againP && context.on_path
+    ? { ...context, on_path: (p) => { if (decided) { if (!dropped) context.on_path(p); } else paths.push(p); } }
+    : context;
+  const it = routeStreamTurn(text, inner);
+  const out = (r) => {
+    // What went out to this device, whole, for a later "say that again" (say-again.js).
+    if (r.value?.type === 'done') { try { rememberTurn(context.device_id, context.turn_id, r.value.result); } catch {} }
+    return r.value?.type === 'done' ? turnEffects(r.value, context.turn_id) : r.value;
+  };
   try {
-    for (;;) {
-      const r = await it.next();
-      if (r.done) return r.value;
-      yield r.value?.type === 'done' ? turnEffects(r.value, context.turn_id) : r.value;
+    let pending = null;
+    if (againP) {
+      const held = [];
+      let again = null, ended = false;
+      const aP = againP.then((v) => ({ a: v }), () => ({ a: null }));
+      pending = it.next();
+      for (;;) {
+        const w = await Promise.race([pending.then((r) => ({ r })), aP]);
+        if ('a' in w) { again = w.a; break; }
+        held.push(w.r); pending = null;
+        if (w.r.done || w.r.value?.type === 'done') { ended = true; break; }
+        pending = it.next();
+      }
+      decided = true;
+      if (again && !ended) {
+        dropped = true;
+        it.return?.()?.catch?.(() => {});
+        yield* again;
+        return;
+      }
+      if (again && ended) console.log('[say-again] the turn had already answered: its answer stands');
+      for (const p of paths) { try { context.on_path(p); } catch {} }
+      for (const r of held) { if (r.done) return r.value; yield out(r); }
+      if (ended) return;
     }
-  } finally { try { await it.return?.(); } catch {} wantTurnEnded(wantTok); talkSheetAfter(context); }
+    for (;;) {
+      const r = await (pending || it.next());
+      pending = null;
+      if (r.done) return r.value;
+      yield out(r);
+    }
+  } finally { if (!dropped) { try { await it.return?.(); } catch {} } wantTurnEnded(wantTok); talkSheetAfter(context); }
+}
+
+// The situation for this turn (intuition/say-share.js): read by code from what the hub has.
+function turnSituation(context) {
+  let sit = { place: null, screen: !!context.can_report, others: false, busy: false, why: [] };
+  try {
+    let snap = null;
+    try { snap = getCurrentSnapshot('org_personal'); } catch {}
+    sit = readSituation(context, { snapshot: snap, overheard: overheardWithin(ROOM_MS, context.org_id || 'org_personal') });
+  } catch (e) { console.warn('[say-share] situation:', e.message); }
+  return { sit, share: shareFor(sit, { canShow: !!context.can_report }) };
+}
+
+/**
+ * "Say that again", beside the turn (routeStream). null when it cannot be one: someone else's voice
+ * or a guest, a listening mode, interpreting (that has its own repeat), a held floor, a message
+ * being taken, another assistant in front, a line said to someone else by name, or nothing said in
+ * this talk. Else a promise of the turn's events when the line asks for the last reply again, or null.
+ */
+function repeatSoon(text, context) {
+  const dev = context.device_id;
+  if (context.person || context.voice_his === false || context.wearer === false) return null;
+  if (context.listen_mode && context.listen_mode !== 'normal') return null;
+  if (context.other_assistant && !context.addressed_now) return null;
+  if (interpretingFor(dev) || floorHold.holding(dev) || messageMode.stateOf(dev || 'default')) return null;
+  const last = lastSaid(dev, context.conversation_history);
+  if (!last) return null;
+  try { if (participationOf({ text, history: context.conversation_history }).named_other) return null; } catch {}
+  const a0 = Date.now();
+  return (async () => {
+    if (!(await asksToRepeat(text))) { console.log(`[say-again] not a repeat (${Date.now() - a0} ms, beside the turn)`); return null; }
+    const { sit, share } = turnSituation(context);
+    const how = againHow(last, sit, share);
+    let say = how.say, by = 'code', ms = 0;
+    if (how.how === 'simpler') {
+      const j = await smallWords(simplerPrompt(how.say, text), { ms: SIMPLER_MS, up: smartMoreAll(dev), maxTokens: 200 });
+      const w = String(j.words || '').replace(/\[[^\]]*\]/g, '').replace(/[*_#`]/g, '').replace(/\s+/g, ' ').trim();
+      by = j.by; ms = j.ms;
+      if (w) say = w; else how.how = 'same';
+    }
+    if (how.show && context.can_report) { try { sendReport(context, how.show, { record: recordTiming }); } catch {} }
+    noteReply(dev, last.text, { spoken: last.spoken, shown: last.shown || !!how.show, again: (last.again || 0) + 1 });
+    console.log(`[say-again] said again (${how.how}, ${say.length} of ${last.text.length} chars, by ${by}) in ${Date.now() - a0} ms`);
+    try { recordTiming({ turn: context.turn_id, device: dev, stage: 'path', path: 'say_again' }); } catch {}
+    try { recordTiming({ turn: context.turn_id, device: dev, stage: 'say_again', how: how.how, by, model_ms: ms, ms: Date.now() - a0 }); } catch {}
+    insertRouterEvent(text, 'query', say, context);
+    const result = { intent: 'query', response: say, addressed: 0.95, importance: 0.3, said_again: true, again_how: how.how };
+    try { result.prosody = planProsody(result); } catch {}
+    return [{ type: 'chunk', text: say }, turnEffects({ type: 'done', result }, context.turn_id)];
+  })().catch((e) => { console.warn('[say-again]', e.message); return null; });
 }
 
 async function* routeStreamTurn(text, context = {}) {
@@ -3881,7 +4002,10 @@ async function* routeStreamTurn(text, context = {}) {
   // The smart model's prompts get the SHOW rule, and a [SHOW] block after its spoken reply goes to
   // that device's screen. Any other device gets the prompts it had.
   const toScreen = context.can_report ? (md) => sendReport(context, md, { record: recordTiming }) : null;
-  const withShow = (prompt) => (toScreen ? `${prompt}\n\n${SHOW}` : prompt);
+  // How much is said now (intuition/say-share.js, board 1262 step 2): set once the situation is read
+  // below. Until then (and for the roads before it) the old cap.
+  let spokenCap = HUB_SENTENCES, shareCut = null, shareSay = '';
+  const withShow = (prompt) => (toScreen ? `${prompt}\n\n${SHOW}${shareSay ? ` ${shareSay}` : ''}` : prompt);
   // Answer later (later-answer.js, board 1237): on the smart model's roads, when its first words have
   // not come in LATER.deferMs, ΠAN says it is still on it, the turn ends, and the answer is spoken on
   // this device when the floor is free. Not for bench devices (their turns are measured). While it is
@@ -4106,6 +4230,32 @@ async function* routeStreamTurn(text, context = {}) {
     yield { type: 'done', result: withProsody({ intent: 'ambient', response: '', addressed: 0.05, importance: 0.1, reason: 'other_voice' }) };
     return;
   }
+  // How much is said, decided by the situation (intuition/say-share.js, board 1262 step 2): where he
+  // is (the car, his computer, the phone), who is around, what is playing, whether this device can
+  // show the rest. Plain code on what the hub already has; a model only when a reply runs past it.
+  const shareT0 = Date.now();
+  const { sit, share } = turnSituation(context);
+  spokenCap = share.sentences;
+  shareSay = shareLine(sit);
+  const goesUp = smartMoreAll(context.device_id);
+  shareCut = {
+    restMs: 4000,
+    onCut: async ({ spoken, rest, report, onReport }) => {
+      // The model's own screen report comes after its spoken reply: the sentences cut in between go with it.
+      const toShow = rest && share.rest === 'screen' && toScreen ? (report ? `${rest}\n\n${report}` : `${spoken} ${rest}`) : report;
+      if (toShow) { try { (onReport || toScreen)?.(toShow); } catch {} }
+      const shown = !!toShow && !!(onReport || toScreen);
+      noteTurnRest(context.turn_id, { spoken, rest, shown });
+      if (!rest) return '';
+      let words = '', j = { by: 'none', ms: 0 };
+      if (share.judge) { j = await smallWords(offerPrompt({ spoken, rest, shown, place: sit.place }), { ms: JUDGE_MS, up: goesUp }); words = readOffer(j.words); }
+      console.log(`[say-share] said ${spokenCap} sentence${spokenCap === 1 ? '' : 's'} of the reply, ${rest.length} chars ${shown ? 'on the screen' : 'not said'}; offer ${words ? 'yes' : 'no'} (judged by ${j.by} in ${j.ms} ms)`);
+      try { recordTiming({ turn: context.turn_id, device: context.device_id, stage: 'say_share_cut', said: spokenCap, rest_chars: rest.length, shown, offer: !!words, by: j.by, ms: j.ms }); } catch {}
+      return words;
+    },
+  };
+  try { recordTiming({ turn: context.turn_id, device: context.device_id, stage: 'say_share', place: sit.place, screen: sit.screen, others: sit.others, busy: sit.busy, sentences: spokenCap, ms: Date.now() - shareT0 }); } catch {}
+  console.log(`[say-share] ${spokenCap} sentence${spokenCap === 1 ? '' : 's'} now, the rest ${share.rest === 'screen' ? 'on the screen' : 'not said'} (${sit.why.join(', ') || 'nothing special'}; ${Date.now() - shareT0} ms)`);
   // "Take me to <place>": the app opens Google Maps navigation (navigate-ask.js, task 1106). No
   // model: the place is read off the line. Not while interpreting (his line is for the other person).
   // Bench mode: a sure want the phone has no action for yet (call, flashlight, settings, open_app,
@@ -5105,7 +5255,7 @@ answer an earlier question, and do not narrate what the context blocks mention.`
       try {
         // maxTokens leaves room for the model's own short thinking (excluded from the reply): at 220
         // DeepSeek V4.1 Flash came back empty on "when is the next full moon" (Nov 28).
-        const worldReply = plainAsReply(askAIStreamWithFallback(cloudPrompt, { ...streamOpts, caller: 'router-world-cloud', _skipAnonymize: false, chain: [cloud], firstTokenMs: smartWorld ? smartFirstMs : 2500, maxTokens: smartWorld && toScreen ? 1600 : 1000, temperature: HUB_TEMPERATURE }), HUB_SENTENCES, smartWorld ? toScreen : null);
+        const worldReply = plainAsReply(askAIStreamWithFallback(cloudPrompt, { ...streamOpts, caller: 'router-world-cloud', _skipAnonymize: false, chain: [cloud], firstTokenMs: smartWorld ? smartFirstMs : 2500, maxTokens: smartWorld && toScreen ? 1600 : 1000, temperature: HUB_TEMPERATURE }), spokenCap, smartWorld ? toScreen : null, shareCut);
         for await (const c of (smartWorld ? later(worldReply) : worldReply)) {
           if (!any) noteAnswerer(context.turn_id, smartWorld ? 'smart' : 'cloud', cloud, scrubLevel() !== 'off');
           any = true; yield c;
@@ -5124,22 +5274,22 @@ answer an earlier question, and do not narrate what the context blocks mention.`
     const notes = found ? found.notes : null;
     // Wikipedia notes are a snapshot: for something that changes the model may still search the web.
     const mayLookAgain = lookAgainOn(context.device_id) || (notesFrom === 'wikipedia' && webLookupOn(context.device_id));
-    if (!notes || askedFor || !mayLookAgain) { yield* plainAsReply(hubStream(worldPromptHub(gate, notes)), HUB_SENTENCES); return; }
+    if (!notes || askedFor || !mayLookAgain) { yield* plainAsReply(hubStream(worldPromptHub(gate, notes)), spokenCap, null, shareCut); return; }
     // The notes may miss it: the model may ask for one more search in its own words, once.
     const first = await peekSearch(hubStream(worldPromptHub(gate, notes, true)));
     if (!first.query) {
       // Wikipedia is a snapshot. When the model answers its notes with "I don't know", it has said it
       // does not know: look on the web with the turn's own search words and ask once more.
       const said = notesFrom === 'wikipedia' && webLookupOn(context.device_id) ? await peekDecline(first.stream) : null;
-      if (!said?.declined) { yield* plainAsReply(said ? said.stream : first.stream, HUB_SENTENCES); return; }
+      if (!said?.declined) { yield* plainAsReply(said ? said.stream : first.stream, spokenCap, null, shareCut); return; }
       const t1 = Date.now();
       const web = await lookupNotes(searchWords(), { engine: webLookupEngine(), deadlineMs: WEB_LOOKUP_MS, talk: String(context.device_id || '') }).catch(() => null);
       console.log(`[routeStream] Wikipedia did not hold it, so the web: ${web ? web.notes.length : 0} lines in ${Date.now() - t1} ms`);
       noteLookup(context.device_id, text, web);
-      if (!web?.notes?.length) { yield* plainAsReply(said.stream, HUB_SENTENCES); return; }
+      if (!web?.notes?.length) { yield* plainAsReply(said.stream, spokenCap, null, shareCut); return; }
       await said.close();
       notesFrom = '';
-      yield* plainAsReply(hubStream(worldPromptHub(gate, web.notes)), HUB_SENTENCES);
+      yield* plainAsReply(hubStream(worldPromptHub(gate, web.notes)), spokenCap, null, shareCut);
       return;
     }
     const t0 = Date.now();
@@ -5147,7 +5297,7 @@ answer an earlier question, and do not narrate what the context blocks mention.`
     console.log(`[routeStream] the hub model searched again for "${first.query}": ${more ? more.notes.length : 0} lines in ${Date.now() - t0} ms`);
     if (more?.notes?.length) notesFrom = '';
     if (more?.notes?.length) noteLookup(context.device_id, text, more);
-    yield* plainAsReply(hubStream(worldPromptHub(gate, more?.notes?.length ? more.notes : notes)), HUB_SENTENCES);
+    yield* plainAsReply(hubStream(worldPromptHub(gate, more?.notes?.length ? more.notes : notes)), spokenCap, null, shareCut);
   }
   // Every other line handed up: the hub model when voice_hub_paths says so, else the cloud model.
   // voice_hub_paths_model: another hub model for these lines (same values as voice_world_model). They are
@@ -5168,7 +5318,7 @@ answer an earlier question, and do not narrate what the context blocks mention.`
   };
   const bigAskHome = (prompt, kind, extra = '') => hubBig
     ? plainAsReply(noRepeat((note) => askAIStreamWithFallback(hubPrompt(kind, hubParts(prompt, kind, [extra, note].filter(Boolean).join(' ')), hubSelf()), { ...streamOpts, chain: [hubBig, ...cloudFirst()].slice(0, 3), firstTokenMs: WORLD_LOCAL_MS, temperature: HUB_TEMPERATURE }),
-      recentPanLines(context.conversation_history)), HUB_SENTENCES)
+      recentPanLines(context.conversation_history)), spokenCap, null, shareCut)
     : askAIStreamWithFallback(prompt, cloudOpts());
   // "Use the smart model more" (smart-more.js, the owner Dec 2): a line that needs real thought or
   // asks PAN to come up with something goes to his smart model first, when it holds nothing private
@@ -5181,7 +5331,7 @@ answer an earlier question, and do not narrate what the context blocks mention.`
       noteAnswerer(context.turn_id, 'smart', smartModel(), scrubLevel() !== 'off');
       yield* later(plainAsReply(askAIStreamWithFallback(withShow(smartMorePrompt(kind, text, historyBlock, undefined, await smartExtra())), { ...streamOpts, caller: 'router-smart-more', _skipAnonymize: false,
         maxTokens: toScreen ? 1200 : 400, timeout: laterHere ? LATER.workMs : 60_000, chain: [smartModel(), hubBig || worldModel(context.device_id), ...cloudFirst()].filter(Boolean).slice(0, 3),
-        firstTokenMs: smartFirstMs, temperature: HUB_TEMPERATURE }), HUB_SENTENCES, toScreen));
+        firstTokenMs: smartFirstMs, temperature: HUB_TEMPERATURE }), spokenCap, toScreen, shareCut));
       return;
     }
     yield* bigAskHome(prompt, kind, extra);
@@ -5340,7 +5490,7 @@ answer an earlier question, and do not narrate what the context blocks mention.`
           smart: smartKind === 'world' ? smartModel() : '',
           opts: { callerClass: 'voice', caller: 'router', maxTokens: 300, source: context.source, device_id: context.device_id, signal: context.signal || null, turn_id: context.turn_id,
             onModel: (m) => noteAnswer(context.turn_id, m), firstTokenMs: WORLD_LOCAL_MS, temperature: HUB_TEMPERATURE },
-        }), HUB_SENTENCES);
+        }), spokenCap, null, shareCut);
         return;
       }
     }
@@ -5592,7 +5742,7 @@ answer an earlier question, and do not narrate what the context blocks mention.`
           if (held) { try { recordTiming({ turn: context.turn_id, device: context.device_id, stage: 'path', path: 'think' }); } catch {} } else notePath('think');
           try { recordTiming({ turn: context.turn_id, device: context.device_id, stage: 'path', path: 'smart_more' }); } catch {}
           noteAnswerer(context.turn_id, 'smart', smartModel(), scrubLevel() !== 'off');
-          yield* plainAsReply(early.take(), HUB_SENTENCES, toScreen);
+          yield* plainAsReply(early.take(), spokenCap, toScreen, shareCut);
           return;
         }
         if (think) {
