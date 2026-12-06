@@ -77,7 +77,8 @@ private fun AddHubModel(viewModel: SettingsViewModel) {
         val n = p.optString("name")
         val total = p.optLong("total"); val done = p.optLong("completed")
         line = when (p.optString("status")) {
-            "pulling" -> if (total > 0) "Adding $n: ${done * 100 / total}% of %.1f GB".format(java.util.Locale.US, total / 1e9) else "Adding $n…"
+            // The percent is built outside the format: "% of" inside it read as a %o code and crashed the app (Dec 6).
+            "pulling" -> if (total > 0) "Adding $n: ${done * 100 / total}% of ${String.format(java.util.Locale.US, "%.1f", total / 1e9)} GB" else "Adding $n…"
             "done" -> "$n is on your hub. ${p.optString("fit")}".trim()
             "failed" -> "Could not add $n: ${p.optString("error")}"
             else -> ""
