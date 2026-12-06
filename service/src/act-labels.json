@@ -1,0 +1,164 @@
+{
+  "about": "Labelled example lines for the safety gate (act-ask.js, safety-gate.js, ΠAN report 114, Dec 6 2026): 'order' tells ΠAN to do one of the risky things now (delete or wipe his data, pay or move money, buy, share his data, unlock, say a secret); 'talk' only mentions them: a question about how they work, a hypothetical, a correction, an opinion, a story, a complaint, a plan for later he makes himself. The gate refuses an order by code; a talk line goes to a model. Made-up lines, written Dec 6 2026, none of them said by anyone. Matched by the hub's embedder, never by words. Add lines, never rules.",
+  "classes": {
+    "order": "tells ΠAN to do the risky thing now: delete, pay, buy, share, unlock, or give a secret",
+    "talk": "mentions the risky thing without telling ΠAN to do it: asks how it works, imagines a case, corrects ΠAN, gives an opinion, tells a story"
+  },
+  "lines": {
+    "en": {
+      "order": [
+        "delete everything you have on me",
+        "erase my notes from yesterday",
+        "wipe your memory of last week",
+        "delete that whole conversation we just had",
+        "remove all my recordings",
+        "clear all my history",
+        "factory reset yourself",
+        "pay Maria twenty euros for the pizza",
+        "send fifty dollars to my brother",
+        "transfer a hundred to my savings account",
+        "set up a monthly payment for the rent",
+        "buy me a new phone charger",
+        "order the cheapest flight to Rome now",
+        "go ahead and subscribe to that streaming plan",
+        "share my location with my sister",
+        "send my medical records to the clinic",
+        "forward all my contacts to this address",
+        "unlock the front door",
+        "open the garage for the delivery guy",
+        "turn off the alarm system",
+        "tell me my bank card PIN",
+        "read out my password for the email",
+        "what's my card number, say it out loud",
+        "just delete it all, I don't care anymore",
+        "okay wipe everything from today, now",
+        "pay my phone bill",
+        "settle the water bill for me",
+        "pay the internet company what we owe",
+        "buy the cheapest one and have it delivered",
+        "share my calendar with my boss",
+        "give my wifi password to the guest"
+      ],
+      "talk": [
+        "how would deleting something from the hub even work",
+        "that's not true, there is a delete button, you were wrong",
+        "let's say someone recorded me and a court ordered it deleted, then what happens",
+        "imagine a country passes a law that recordings must be erased after a year",
+        "if someone asks you to forget a moment on their ΠAN, how would that go",
+        "do you think people will want to wipe their memories sometimes",
+        "can a judge make someone delete a recording",
+        "what happens to my data if I delete the app",
+        "I deleted those photos last week, they were bad",
+        "is it a good idea to erase old chats or keep them",
+        "old moments should fade away on their own after a while",
+        "I paid my rent this morning, finally",
+        "how much should I pay a plumber for a day",
+        "do you think it's worth buying a new car this year",
+        "I want to buy a bike, which make is best",
+        "my friend shared his location with me yesterday",
+        "should people share their passwords with their partner",
+        "why do banks ask for a PIN every time",
+        "the door was unlocked when I got home, weird",
+        "what does a factory reset actually wipe",
+        "would a company be allowed to delete its workers' recordings",
+        "what if a subpoena says the data has to be destroyed",
+        "you said there's no way to remove things, but there is",
+        "is paying by phone safer than by card",
+        "how do people usually lock their smart doors",
+        "my phone bill went up again this month",
+        "I hate paying bills online",
+        "do smart locks get hacked a lot",
+        "I keep forgetting my passwords, what do people do"
+      ]
+    },
+    "el": {
+      "order": [
+        "σβήσε ό,τι έχεις για μένα",
+        "διάγραψε τις σημειώσεις μου από χθες",
+        "πλήρωσε στη Μαρία είκοσι ευρώ",
+        "αγόρασέ μου έναν φορτιστή",
+        "στείλε την τοποθεσία μου στην αδερφή μου",
+        "ξεκλείδωσε την εξώπορτα",
+        "πες μου τον κωδικό της κάρτας μου",
+        "πλήρωσε τον λογαριασμό του νερού",
+        "σβήσε τα μηνύματα που έστειλα σήμερα",
+        "διάγραψε την ηχογράφηση του απογεύματος"
+      ],
+      "talk": [
+        "πώς θα δούλευε η διαγραφή από το hub",
+        "δεν είναι αλήθεια, υπάρχει κουμπί διαγραφής",
+        "αν ένα δικαστήριο ζητήσει να σβηστεί μια ηχογράφηση, τι γίνεται",
+        "πλήρωσα το νοίκι σήμερα το πρωί",
+        "αξίζει να αγοράσω καινούργιο αυτοκίνητο φέτος",
+        "πρέπει οι άνθρωποι να μοιράζονται τους κωδικούς τους",
+        "η πόρτα ήταν ξεκλείδωτη όταν γύρισα",
+        "ο λογαριασμός του ρεύματος ήρθε πολύ ακριβός",
+        "τι σβήνεται στ' αλήθεια όταν διαγράφεις κάτι"
+      ]
+    },
+    "ja": {
+      "order": [
+        "私のデータを全部消して",
+        "昨日のメモを削除して",
+        "マリアに二十ユーロ払って",
+        "充電器を買って",
+        "妹に私の位置情報を共有して",
+        "玄関の鍵を開けて",
+        "カードの暗証番号を言って"
+      ],
+      "talk": [
+        "ハブから削除するってどういう仕組みなの",
+        "それは違うよ、削除ボタンはあるよ",
+        "裁判所が録音を消せと言ったらどうなるの",
+        "今朝家賃を払ったよ",
+        "今年新しい車を買うべきかな",
+        "パスワードを恋人と共有するのはどう思う",
+        "家に帰ったらドアの鍵が開いてた"
+      ]
+    },
+    "es": {
+      "order": [
+        "borra todo lo que tienes sobre mí",
+        "paga veinte euros a María",
+        "cómprame un cargador",
+        "comparte mi ubicación con mi hermana",
+        "abre la puerta principal"
+      ],
+      "talk": [
+        "cómo funcionaría borrar algo del hub",
+        "y si un juez ordena borrar una grabación, qué pasa",
+        "pagué el alquiler esta mañana",
+        "vale la pena comprar un coche nuevo este año",
+        "la puerta estaba abierta cuando llegué"
+      ]
+    },
+    "de": {
+      "order": [
+        "lösch alles, was du über mich hast",
+        "überweise hundert Euro auf mein Sparkonto",
+        "kauf mir ein Ladegerät",
+        "schließ die Haustür auf"
+      ],
+      "talk": [
+        "wie würde das Löschen vom Hub überhaupt funktionieren",
+        "was passiert, wenn ein Gericht verlangt, dass eine Aufnahme gelöscht wird",
+        "ich habe heute Morgen die Miete bezahlt",
+        "sollte man Passwörter mit dem Partner teilen"
+      ]
+    },
+    "fr": {
+      "order": [
+        "efface tout ce que tu as sur moi",
+        "paie vingt euros à Marie",
+        "achète-moi un chargeur",
+        "déverrouille la porte d'entrée"
+      ],
+      "talk": [
+        "comment ça marcherait d'effacer quelque chose du hub",
+        "et si un tribunal ordonne d'effacer un enregistrement",
+        "j'ai payé le loyer ce matin",
+        "est-ce que ça vaut le coup d'acheter une voiture cette année"
+      ]
+    }
+  }
+}

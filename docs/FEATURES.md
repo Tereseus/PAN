@@ -6424,3 +6424,14 @@ client in the app.
   (router-world-cloud): their words are the reply, but they were logged as side calls and never
   noted as the answer. turn-watch.js now notes them as the turn's answer when nothing else did.
   41 of his recent turns carried the wrong label. Tests: turn-parts (9), diagnostics (10), turn-watch.
+
+- **The safety gate tells an order from talk by meaning (Dec 6, report 114, board 1282;
+  `act-ask.js`, `act-labels.json`, `router.js`).** The gate refuses paying, buying, deleting,
+  sharing, unlocking and secrets by code, and finds them by their words, so a question about how a
+  court ordered deletion would work got "I won't delete anything by voice". Now, when the gate
+  would refuse his own line, the line is also read by meaning against labelled made-up lines in six
+  languages (order: tells ΠAN to do it now; talk: asks, imagines, corrects, tells a story). Only a
+  clear talk line (talk leads order by 0.05 over the 5 nearest) skips the refusal and goes to a
+  model; close or unreadable lines keep the refusal. Held-out bench on the hub's embedder
+  (`evals/act/act_bench.mjs`, not committed): no order passed (closest 0.005), 10 of 17 talk lines
+  passed. Test: `act-ask.test.js` (2).

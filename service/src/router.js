@@ -33,6 +33,7 @@ import * as layingOut from './intuition/laying-out.js';
 import * as floorHold from './floor-hold.js';
 import { asksToHold } from './hold-ask.js';
 import { asksToRepeat, lastSaid, noteReply, noteTurnRest, rememberTurn } from './say-again.js';
+import { onlyTalksAboutIt } from './act-ask.js';
 import { readSituation, shareFor, shareLine, againHow, offerPrompt, simplerPrompt, readOffer, smallWords, ROOM_MS, JUDGE_MS, SIMPLER_MS } from './intuition/say-share.js';
 import { cleanName as cleanPanName, mapName as mapPanName, callsOwnName, nameLine as panNameLine } from './pan-name.js';
 // The smart model: the person's own terminal (task 1091), picked in Settings (smart-model-pick.js).
@@ -4414,6 +4415,12 @@ async function* routeStreamTurn(text, context = {}) {
   // After the dictation hold, so what he tells Claude never sets anything off.
   if (!interpreting && !claudeQuiet) {
     let safe = safetyTurn(text, context);
+    // His own line that only talks about paying, deleting and the rest (asks how it works, imagines
+    // a case, corrects ΠAN) goes to a model; a real order keeps the refusal (act-ask.js, report 114).
+    if (safe?.reason === 'safety_level3' && await onlyTalksAboutIt(text)) {
+      console.log(`[routeStream] safety ${safe.safety?.kind}: the line talks about it, not an order; a model answers`);
+      safe = null;
+    }
     // Bench mode: the message read back (level 2, his own voice) is the "text" label's path. Another
     // sure label skips it; level 3, text it read and someone else's voice are never behind the label.
     if (safe && wantSure && !wantIs('text') && safe.reason === 'safety_level2') {
