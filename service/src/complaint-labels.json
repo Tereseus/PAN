@@ -141,7 +141,17 @@
     "Look, I don't want to sound like a jerk, but the project lookup has been completely useless all week, maybe something's wrong on the server side?",
     "It did it again. Froze right in the middle. I swear this thing breaks whenever I actually need it.",
     "Hmm, that's weird, the volume was all the way up but I barely heard you — did the audio drop or is it just me?",
-    "Fucking hell, not this again. It worked fine this morning and now every single feature is just... dead."
+    "Fucking hell, not this again. It worked fine this morning and now every single feature is just... dead.",
+    "Your answers come through on the speaker but the chat on the screen just stays empty.",
+    "The car screen and the phone show two different conversations with you, they're not in sync at all.",
+    "I can hear what you're saying but none of it shows up in the app.",
+    "Your app on the tablet still shows yesterday's talk, it never updates.",
+    "Hey, what you just said isn't in the chat, the screen didn't update.",
+    "Why does your app on my phone show something different from what you told me in the car?",
+    "The history in your app is missing half of what we just talked about.",
+    "Pan, your screen froze on an old message, nothing new is coming in.",
+    "Something's off, your replies aren't appearing on the display even though I hear them.",
+    "The conversation with you on my laptop and on my phone don't match, one of them isn't syncing."
    ],
    "other": [
     "You should have seen the motorway this morning, it took me nearly an hour just to get past the junction because of some accident further up.",
@@ -193,7 +203,10 @@
     "pan call dad",
     "claude just gave me a totally wrong answer weird",
     "nice weather today isn't it",
-    "pan thanks that's exactly what i needed"
+    "pan thanks that's exactly what i needed",
+    "WhatsApp on my laptop and my phone show different messages again, their sync is awful.",
+    "My email on the tablet hasn't updated since this morning, it still shows yesterday's inbox.",
+    "The family group chat isn't loading the new photos on my phone for some reason."
    ]
   },
   "en_slang": {
@@ -325,7 +338,10 @@
     "Mate, the car mode's broken again, I swear every single morning it's the same bloody thing.",
     "It keeps failing, like it loads and then just freezes, and I don't know if it's the app or my phone or what, this is so frustrating.",
     "Okay so, and I say this with love, your sound is all crackly and weird right now, can you hear yourself? Because I can't really hear you.",
-    "I'm so tired of this yaar, the lookup thing just spins and spins and then says error, every single time, without fail."
+    "I'm so tired of this yaar, the lookup thing just spins and spins and then says error, every single time, without fail.",
+    "yo ur chat aint updating, i hear u but nothin on the screen",
+    "bruh the car screen n my phone got totally diff chats with u",
+    "ur app's stuck again, still showin the old stuff"
    ],
    "other": [
     "ugh the traffic's mental today",
@@ -510,7 +526,11 @@
     "Καλημέρα σου φίλε, μόνο που τρίτη μέρα δεν δουλεύει η αναζήτηση. Μήπως να τονίσω το προφίλ ή κάτι;",
     "Πόσο ακόμα; Ρωτάω χαμηλοφώνως γιατί είμαι στο δρόμο και με ακούνε όλοι, αλλά ΕΣΥ δεν με ακούς εμένα.",
     "Δεν φταίω εγώ ρε μεγάλε, έβαλα car mode πριν ξεκινήσω, εσύ τον ξέχασες μόνος σου.",
-    "Μα τί λες τώρα... του είπα πριν από δέκα λεπτά το ίδιο πράγμα και μου απάντησε κανονικά. Τώρα τίποτα. Φανταστικό."
+    "Μα τί λες τώρα... του είπα πριν από δέκα λεπτά το ίδιο πράγμα και μου απάντησε κανονικά. Τώρα τίποτα. Φανταστικό.",
+    "Σε ακούω να απαντάς αλλά τίποτα δεν εμφανίζεται στη συνομιλία.",
+    "Η οθόνη στο αυτοκίνητο και το κινητό δείχνουν άλλη συζήτηση μαζί σου, δεν συγχρονίζονται.",
+    "Η εφαρμογή σου δεν ενημερώνεται, δείχνει ακόμα τα παλιά.",
+    "Αυτό που μόλις είπες δεν φαίνεται πουθενά στην οθόνη."
    ],
    "other": [
     "παν σε ακούω καθαρά τώρα καλά δουλεύεις",
@@ -562,7 +582,8 @@
     "Τα σούπερ μάρκετ της γειτονιάς πια δεν έχουν φρέσκο ψωμί μετά τις έντεκα, πρέπει να σηκωθώ νωρίτερα.",
     "Πόσες ώρες έχει η πτήση για Μιλάνο με την Aegean, το ψάχνω μισή ώρα και δεν το βρίσκω.",
     "Ο γιατρός μου είπε να μην βαδίζω πολύ αυτή την εβδομάδα, οπότε τα πεζά θα τα κάνουμε λίγο πιο ήρεμα.",
-    "Ευχαριστώ, αυτό ήταν ακριβώς που έλεγα, τα λέμε αύριο λοιπόν."
+    "Ευχαριστώ, αυτό ήταν ακριβώς που έλεγα, τα λέμε αύριο λοιπόν.",
+    "Το Viber στο λάπτοπ δεν δείχνει τα ίδια μηνύματα με το κινητό."
    ]
   },
   "ja": {
@@ -696,7 +717,11 @@
     "いや待って、まだ直ってないの？さっき直したって言ってたじゃん、嘘でしょ",
     "悪いけどもう一度だけ試してみてもらえる？なんか音が出ないみたいでさ",
     "あのー、カーナビ的なやつが全然起動しないんですけど、故障ですかねこれ",
-    "何度言っても聞き取られなくて疲れた、もう今日はあきらめようかな"
+    "何度言っても聞き取られなくて疲れた、もう今日はあきらめようかな",
+    "声は聞こえるけど、チャットに何も表示されないよ。",
+    "車の画面とスマホで、君との会話が違うんだけど。同期してないみたい。",
+    "君のアプリ、更新されてない。古いメッセージのままだ。",
+    "今言ったこと、画面に出てこないよ。"
    ],
    "other": [
     "渋滞ひどいなぁ もう一時間も動いてない",
@@ -748,7 +773,8 @@
     "SerieSの配信が終わったのに続けてくれないんだよね、電球つけっぱなしにしといてほしかったんだけど",
     "ドラッグストアのレジのおばちゃん、値段間違えて二重に押してきてさ、言いにくかったけど訂正してもらったよ",
     "完璧、その調子で続けてくれるとすごくありがたい",
-    "そういえば昨日、バスの中で懐かしい人に会ったんだよね、十年ぶりくらいかな、びっくりしたよ"
+    "そういえば昨日、バスの中で懐かしい人に会ったんだよね、十年ぶりくらいかな、びっくりしたよ",
+    "LINEのパソコン版とスマホで、メッセージが違って表示される。"
    ]
   },
   "es": {
@@ -882,7 +908,9 @@
     "Otra vez lo mismo, joder, le doy y le doy y no responde nada, no entiendo qué pasa.",
     "Perdona, ¿me lo puedes repetir más alto? Es que se te escucha entrecortado desde hace un rato.",
     "Ayer funcionaba y hoy no, no sé qué habré tocado, pero el modo coche está muerto del todo.",
-    "Uf, qué pereza me da esto... otra vez el mismo error con el proyecto, y justo cuando tengo prisa."
+    "Uf, qué pereza me da esto... otra vez el mismo error con el proyecto, y justo cuando tengo prisa.",
+    "Te oigo responder pero en la pantalla del chat no aparece nada.",
+    "El chat contigo en el coche y en el móvil no coinciden."
    ],
    "other": [
     "Oye PAN, se me está haciendo eterno el trayecto, hay un atasco terrible en la autopista y llevo cuarenta minutos sin moverme.",
@@ -1068,7 +1096,9 @@
     "Verdammt nochmal, ich habe dir doch gerade erst gesagt, dass du das Suchergebnis vorlesen sollst, und du wiederholst die ganze Zeit nur, dass etwas nicht funktioniert hat – super Hilfe, wirklich.",
     "Ich war den ganzen Tag schon auf den Beinen und jetzt das: PAN stürzt bei jedem Versuch, die Notizen zu öffnen, einfach ab. Ich hab ehrlich gesagt null Energie mehr für so einen Mist.",
     "Weißt du was, PAN, ich geb's auf – erst klappt die Verbindung nicht, dann bleibt der Bildschirm schwarz, ich glaub, das Ding braucht einfach mal wieder ein Update oder was auch immer.",
-    "Entschuldige die Frage, aber hast du eigentlich bemerkt, dass dein Mikrofon mich gar nicht mehr richtig versteht? Ich spreche ganz normal und du spuckst mir nur irgendwelchen Unsinn aus – langsam zweifle ich an dir."
+    "Entschuldige die Frage, aber hast du eigentlich bemerkt, dass dein Mikrofon mich gar nicht mehr richtig versteht? Ich spreche ganz normal und du spuckst mir nur irgendwelchen Unsinn aus – langsam zweifle ich an dir.",
+    "Ich höre deine Antworten, aber im Chat taucht nichts auf.",
+    "Im Auto und auf dem Handy zeigt deine App ein anderes Gespräch."
    ],
    "other": [
     "der stau ist heute wieder unmöglich",

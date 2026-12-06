@@ -27,6 +27,10 @@ import { classScores } from './project-focus.js';
 import { cosineSimilarity } from './memory/embeddings.js';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
+import { startReportThread } from './report-thread.js';
+
+// New reports go to the ΠAN thread by themselves (report-thread.js, board 1270).
+if (!process.env.VITEST) startReportThread();
 
 // ── Voice: what he asked to keep ────────────────────────────────────────────────────────────────
 
@@ -326,7 +330,8 @@ export function fileComplaint({ text, kind, deviceId, turns, now = Date.now() })
   const words = String(text || '').trim();
   if (lastAuto && now - lastAuto.at < AUTO_MS) {
     const row = getReport(lastAuto.id);
-    if (row) {
+    // One already passed to the ΠAN thread (report-thread.js) is not added to: the new line is its own report.
+    if (row && !row.sent_at) {
       const merged = `${row.his_words || ''} / ${words}`.slice(0, 2000);
       updateReport(row.id, { his_words: merged, turns, last_at: now, times: (row.times || 1) + 1, diagnosis: null, diagnosis_model: null, diagnosis_at: null });
       console.log(`[his-reports] complaint (${kind}) merged into #${row.id}`);

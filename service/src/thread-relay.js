@@ -631,6 +631,8 @@ export function listJobs({ host = null, status = null, limit = 50 } = {}) {
 // The text the target thread receives. It names the request id so the relay
 // can find this exact turn in the thread's transcript.
 export function composeMessage(job, { fromOwner = false } = {}) {
+  // His reports, sent by ΠAN itself (report-thread.js): the text is the whole message, nobody hears the answer.
+  if (job.source === 'report') return `[PAN report · req ${job.id}] ${job.text}`;
   // fromOwner: the thread is on a person's computer and the one asking is the owner of this ΠAN.
   const who = fromOwner
     ? `The owner of this ΠAN, who is in charge of this computer, is talking to you by voice through PAN. This is not the person who uses this computer.`
@@ -731,7 +733,8 @@ async function finish(job) {
   }
   // Sent from a computer (the /ask API: one thread to another), never asked out loud: no phone is
   // waiting for it. A handoff to the Mint thread was queued to be read out on his phone (Nov 26).
-  if (job.source === 'api' && !job.device_id) {
+  // His reports (report-thread.js) the same: they go to the thread to be fixed, not to his phone.
+  if ((job.source === 'api' || job.source === 'report') && !job.device_id) {
     run(`UPDATE thread_relay_jobs SET spoken = 1 WHERE id = :id`, { ':id': job.id });
     return { ok: true, delivered_to: 'none', job };
   }

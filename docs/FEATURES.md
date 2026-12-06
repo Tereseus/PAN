@@ -3932,6 +3932,36 @@ below are before / after on the same day.
   after 75 s", "All 2 backup voice models failed" with each in the detail. Tests:
   `__tests__/his-reports.test.js` (15), `__tests__/voice-saves.test.js` (6).
 
+- **His reports go to the ΠAN thread by themselves (hub Craft 255, Dec 6, board 1270;
+  `service/src/report-thread.js`, `his-reports.js`, `thread-relay.js`, `complaint-labels.json`).**
+  The owner, in the car: when he says something is broken it should reach the thread that works on
+  ΠAN without him asking. Reports were kept on the hub and sent nowhere (`sent_at` empty on all of
+  them). Now every new complaint, voice report and app report (kinds `complaint`, `his_report`,
+  `app`; ΠAN's own counted `fault` rows stay with the nightly Forge) is passed through the thread
+  relay to the thread `reports_thread` names (default `pan`, which resolves to the ΠΑΝ thread) as a
+  job with source `report`: his words, how many lines, the device, app and Craft, the last 6 turns
+  before it (time, path, seconds, what he said, what ΠAN said) and the diagnosis. It waits a minute
+  after the report's last line (a complaint merges more lines for 3 minutes) and for the diagnosis,
+  3 minutes at most; at most one message every 5 minutes, holding up to 6 reports, so a bad drive
+  is one message. `sent_at` is set when it goes, and a complaint is no longer merged into one that
+  was already sent (the new line is its own report). The relay frames it as a report (`[PAN report
+  · req <id>] ...`), never as words to read aloud, and its answer goes to no phone. Only reports
+  from Dec 6 13:00 UTC on are sent (`SINCE`). Off with setting `reports_to_thread` = `off`; the dev
+  hub never sends. The thread is his own Claude on his own computer; nothing goes to an outside
+  model. **The catch:** his two complaints in the car that day (the car's chat not showing replies he
+  heard, and the phone and the car showing different talks) scored broken 0.607 against other 0.602,
+  and other first, so nothing was filed. 22
+  made-up lines of that shape (a reply heard but not on the screen, two devices showing different
+  talks, the app not updating) were added to `broken` in English, slang, Greek, Japanese, Spanish
+  and German, with 5 near misses about other apps' sync in `other`. Bench
+  (`evals/projects/complaint_bench.mjs`, held-out made-up set, bar 0.55 over 0.05): complaints
+  caught 215 to 216 of 426, everyday lines called a complaint 3 of 179 before and after, his real
+  lines filed 18 to 21 of 356, the 3 new ones all real complaints about the chat (his two car lines
+  now broken 0.795 over 0.631 and 0.718 over 0.645). A line that never gets a done event (the hub
+  hung or the turn was cut) is still not read for a complaint. Test:
+  `__tests__/report-thread.test.js` (7). Rollback: the hub's `.pre-c255` copies of his-reports.js,
+  thread-relay.js and complaint-labels.json, delete report-thread.js, Craft swap.
+
 - **Data Dividend: a buyer's question runs on the hub, his two yeses, the 99/1 ledger (Nov 28;
   tasks 1093, 1095; not on the hub yet, app not built).** Replaces the walk through example. The
   hub: `service/src/dividend.js` (the steps and the why in its header), routes in
