@@ -22,8 +22,15 @@ import (
 	"golang.org/x/crypto/curve25519"
 )
 
-// MTU leaves room for WireGuard's overhead on mobile networks.
-const MTU = 1280
+// MTU leaves room for WireGuard's overhead on the smallest path the link rides. Each packet goes out
+// as MTU + 80 bytes (IPv6 40, UDP 8, WireGuard 32). Over Tailscale's own IPv6 addresses (MTU 1280)
+// anything bigger needs fragments, and those never arrived on the car unit: from the hub, a 1200
+// byte ping to its fd7a address came back and a 1300 byte one was lost, while IPv4 passed both
+// (Dec 6, board 1268). At 1280 every full sized TCP segment from the hub was lost, so a reply that
+// filled one (a Claude answer's done event) never reached the car and its turn never ended.
+// 1200 + 80 = 1280 fits every IPv6 path. The netstack sizes its own segments by this MTU and
+// advertises an MSS from it, so a hub at 1200 fixes both directions even for a device still at 1280.
+const MTU = 1200
 
 // Peer is one device the link will talk to.
 type Peer struct {
@@ -42,6 +49,7 @@ type Config struct {
 	Peers      []Peer
 	Bind       conn.Bind // nil means real UDP sockets; tests pass an in-memory bind
 	Verbose    bool
+	mtu        int // the tunnel's MTU; 0 is MTU (tests set a device's to the old 1280)
 
 	stun *STUNBind // already inside Bind (startSpray); nil: Start wraps Bind in one
 }
@@ -166,7 +174,11 @@ func Start(cfg Config) (*Link, error) {
 	if err != nil {
 		return nil, err
 	}
-	tunDev, tnet, err := netstack.CreateNetTUN([]netip.Addr{cfg.TunnelIP}, nil, MTU)
+	mtu := cfg.mtu
+	if mtu <= 0 {
+		mtu = MTU
+	}
+	tunDev, tnet, err := netstack.CreateNetTUN([]netip.Addr{cfg.TunnelIP}, nil, mtu)
 	if err != nil {
 		return nil, err
 	}
