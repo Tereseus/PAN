@@ -2223,6 +2223,15 @@ children can have adult-sounding voices and vice versa).
   Asking for a thread by name ("which thread, A or B?", "no thread called X") still names it.
   Replay of his 30 turns on dev: the one relay line now says "I'm on it ... I'll tell you when
   it's done."; no other line takes these roads. Rollback: the `.pre-c250` copies, Craft swap.
+- **A late answer never cuts ΠAN off (Dec 5, board 1253, app 0.5.114; `audio/BuzzHold.kt`,
+  `PanForegroundService` `alertAfterSpeech`, test `BuzzHoldTest.kt`).** A thread's answer that came
+  while ΠAN was speaking made the phone buzz, and the speech stopped mid-sentence. The phone's log
+  showed why: right after each "Alert notify ... type=speak" came "held: a voice over PAN" and
+  "carrying on after 1.4 to 1.5 s": the microphone heard the buzz as a voice over ΠAN and the
+  barge-in hold paused the speech. The note's own words never cut anything (they queue behind what
+  is being said), and the hub's later-answer floor check is not on this road. Now a spoken note's
+  notification waits until ΠAN has stopped speaking, its own line included, plus 0.6 s, at most
+  2 minutes; muted (nothing said) it shows and buzzes at once. A ringing call is not held.
 - **Hub API:** `routes/threads.js` at `/api/v1/threads` — `GET /` (registry + relay
   health), `GET /match?name=`, `POST /ask {target,text,wait_ms}`, `GET /jobs`,
   `GET /jobs/:id`; relay side `POST /report`, `GET /jobs/next?host=&wait=` (long-poll,

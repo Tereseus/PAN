@@ -1512,9 +1512,19 @@ class PanForegroundService : Service() {
                             // closed (thread relay). Say it, and leave it on
                             // screen in case it was missed or muted.
                             val say = note.body?.trim().orEmpty()
-                            if (say.isNotEmpty()) mainHandler.post { panSpeak(say) }
                             // Someone on this ΠAN is calling: it rings, and can be answered right there.
-                            if (callNote(note) == "ring") showCallNotification(note) else showAlertNotification(note)
+                            if (callNote(note) == "ring") {
+                                if (say.isNotEmpty()) mainHandler.post { panSpeak(say) }
+                                showCallNotification(note)
+                            } else {
+                                // The buzz waits until ΠAN has stopped speaking, this line included:
+                                // the mic heard it as a voice over ΠAN and held the speech mid-sentence
+                                // (board 1253, BuzzHold). Muted, nothing is said and it buzzes at once.
+                                mainHandler.post {
+                                    if (say.isNotEmpty()) panSpeak(say)
+                                    alertAfterSpeech(note, expectSpeech = say.isNotEmpty() && !isMuted)
+                                }
+                            }
                         } else {
                             // Everything else is shown and not read out: a meeting, or a message
                             // from someone here when this person chose "show only". A line of a
@@ -1698,6 +1708,27 @@ class PanForegroundService : Service() {
             .build()
         notificationManager?.notify(CALL_NOTIF_ID, notification)
         panLog("Call from user $from ('$name') -> notification, ${if (ringing) "ringing" else "vibrating, PAN says it"}")
+    }
+
+    /** A spoken note's notification, posted once ΠAN has finished speaking (BuzzHold, board 1253). */
+    private fun alertAfterSpeech(note: dev.pan.app.network.dto.SlackNotify, expectSpeech: Boolean) {
+        serviceScope.launch {
+            val start = android.os.SystemClock.elapsedRealtime()
+            var quietSince = start
+            var held = false
+            while (true) {
+                val now = android.os.SystemClock.elapsedRealtime()
+                val speaking = tts.isSpeaking
+                if (speaking) { quietSince = now; held = true }
+                // Not speaking yet: a line about to start gets the settle time to begin, nothing else waits.
+                val quiet = if (held) now - quietSince else if (expectSpeech) now - start else Long.MAX_VALUE
+                if (!dev.pan.app.audio.BuzzHold.waits(speaking, quiet, now - start)) break
+                delay(dev.pan.app.audio.BuzzHold.STEP_MS)
+            }
+            val waited = android.os.SystemClock.elapsedRealtime() - start
+            if (held) panLog("Alert #${note.id}: buzz held ${waited} ms until ΠAN stopped speaking")
+            mainHandler.post { showAlertNotification(note) }
+        }
     }
 
     private fun showAlertNotification(note: dev.pan.app.network.dto.SlackNotify) {
