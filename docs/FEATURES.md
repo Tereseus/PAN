@@ -4082,7 +4082,7 @@ below are before / after on the same day.
   built every line itself at 2.2 to 3.5 s a sentence. Now a phone tethering by USB (an up `rndis`,
   `ncm` or `usb` interface with a private IPv4 address) listens on that address only, port 7796, and
   reports it with its ask (`tether`); the hub gives it a key (`build_key`, new at each hub start). A
-  slow car screen of the same person (ratio over 1,000, any `car_seat_mode` but 'off') is answered
+  slow car screen of the same person (ratio over 1,000, any `car_seat_mode` but 'alone' since Dec 6) is answered
   `voice_from` (http://address:port) and `voice_key`, before 'split', since it needs no Bluetooth.
   The screen keeps its own mic, speakers, queue and timing; at each piece's build it asks the phone
   (POST /build, header X-Pan-Key, body text, lang, sid; answer 16 bit PCM, rate in X-Rate) and plays
@@ -4094,6 +4094,16 @@ below are before / after on the same day.
   Debug action `TEST_CABLE` (the builder on 127.0.0.1, fetching its own lines): Pixel 6 Pro, three
   pieces built by the builder in 1.36 to 1.45 s and here 6 to 11 ms later, played in order; a wrong
   key refused (403) and the piece built locally. Not yet tried on a real cable.
+  **Dec 6: also over the phone's hotspot, and in 'off' (app 0.5.115, board 1225).** On the Dec 6
+  drive the car was on the phone's Wi-Fi hotspot, not the cable, and `car_seat_mode` was 'off' (set
+  Dec 5 because 'split' played his replies on the phone), so the phone built nothing and each
+  sentence waited 2.3 s on the car's chip with 1.6 to 1.9 s gaps. `TetherVoice.cableAddress` now
+  takes the USB cable first, else any up interface with a private IPv4 address that carries none of
+  the phone's own networks (ConnectivityManager: Wi-Fi it joined, mobile data, its VPN; never tun,
+  rmnet, clat and such), which is a network the phone hands out: its hotspot. In `car-seat.js` 'off'
+  now stops only the hand over to the phone (split, phone); the phone may still build the lines,
+  since they play on the car's own speakers. New mode 'alone' is the old 'off': the car does
+  everything itself. Tests: `car-seat.test.js` (12). Not yet tried in the car.
 
 - **The car listens, the phone speaks (app 0.5.99, hub Craft 225, Dec 4, board 1217;
   `car-seat.js` setting `car_seat_mode`, `routes/api.js` POST /api/v1/car/say).** The owner: "it

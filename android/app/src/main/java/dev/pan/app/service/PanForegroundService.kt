@@ -1441,8 +1441,8 @@ class PanForegroundService : Service() {
                 while (android.os.SystemClock.elapsedRealtime() < waitUntil && dev.pan.app.audio.Ringing.changes == ringSeen) delay(250)
                 try {
                     val ringingNow = dev.pan.app.audio.Ringing.now
-                    // A phone tethering a car screen by USB builds its lines over the cable (TetherVoice, board 1225).
-                    val cable = if (isCarScreen) null else withContext(Dispatchers.IO) { dev.pan.app.tts.TetherVoice.keepServing(tts.piper) { panLog(it) } }
+                    // A phone sharing its network with a car screen (USB cable or its hotspot) builds its lines there (TetherVoice, board 1225).
+                    val cable = if (isCarScreen) null else withContext(Dispatchers.IO) { dev.pan.app.tts.TetherVoice.keepServing(tts.piper, this@PanForegroundService) { panLog(it) } }
                     val resp = serverClient.api.getSlackPending(getPanDeviceId(),
                         ringing = if (ringingNow) "1" else null, name = if (ringingNow) android.os.Build.MODEL else null,
                         car = if (isCarScreen) null else accessoryHub.car.value,

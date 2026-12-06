@@ -18,7 +18,10 @@
 //     the phone as a note, and the phone asks every second while it speaks for the car.
 //   'phone': the unit turns its own mic off and the phone listens and talks (only when the phone's
 //     mic is on).
-//   'off': the unit does everything, as before.
+//   'off': no hand-off: the unit keeps its own mic and speakers (Dec 5: in 'split' his replies came
+//     out of the phone, not the car). Its lines may still be built on a phone that shares its
+//     network with the unit (below), since they play on the car's own speakers.
+//   'alone': the unit does everything itself, as before any of this.
 // Either way only when the unit cannot keep up and one of the same person's phones is in a car and
 // was heard from in the last 20 s. When the phone leaves the unit takes back over: slow beats
 // nothing. The hub never turns a phone's mic on.
@@ -29,7 +32,8 @@
 // person is then told to fetch each line's sound from the phone (voice_from, voice_token) and play
 // it itself: the phone builds a line in about 0.5 s, the unit took 2.2 to 3.5 s. Its own mic and
 // speakers stay; when the phone does not answer, the unit builds the line itself. This comes before
-// 'split' (it needs no Bluetooth) and holds in every mode but 'off'.
+// 'split' (it needs no Bluetooth) and holds in every mode but 'alone'. Dec 6: also over the phone's
+// Wi-Fi hotspot (the car was on it, not the cable), and in 'off', which had shut it out too.
 
 import { randomBytes } from 'crypto';
 import { get } from './db.js';
@@ -50,7 +54,7 @@ export function tetherKey(person) {
 export function seatMode() {
   try {
     const v = String(get("SELECT value FROM settings WHERE key = 'car_seat_mode'")?.value || '').replace(/^"|"$/g, '').trim().toLowerCase();
-    return ['split', 'phone', 'off'].includes(v) ? v : 'split';
+    return ['split', 'phone', 'off', 'alone'].includes(v) ? v : 'split';
   } catch { return 'split'; }
 }
 
@@ -60,12 +64,14 @@ export function seatMode() {
  * phone's device key that says its lines (mode 'split'). For anything else { yield: false }.
  */
 export function shouldYield(me, others, now = Date.now(), mode = 'split') {
-  if (!me?.unit || mode === 'off') return { yield: false };
+  if (!me?.unit || mode === 'alone') return { yield: false };
   if (!(Number(me.ratio) > SLOW_RATIO)) return { yield: false, why: me.ratio ? 'this screen keeps up' : 'no speed yet' };
   const slow = `this screen takes ${(me.ratio / 1000).toFixed(1)} s to say 1 s`;
-  // A phone tethering by USB builds the lines and this screen plays them (no Bluetooth needed).
+  // A phone sharing its network with this screen (USB cable or its hotspot) builds the lines and
+  // this screen plays them (no Bluetooth needed).
   const cable = (others || []).find(([, o]) => !o.unit && o.tether && now - o.at <= FRESH_MS);
-  if (cable) return { yield: false, voice_from: `http://${cable[1].tether}`, why: `${slow}; ${cable[1].name || 'the phone'} builds its lines over the cable` };
+  if (cable) return { yield: false, voice_from: `http://${cable[1].tether}`, why: `${slow}; ${cable[1].name || 'the phone'} builds its lines over its shared network` };
+  if (mode === 'off') return { yield: false, why: `${slow}; no hand-off (car_seat_mode off)` };
   const inCar = (others || []).filter(([, o]) => !o.unit && o.car && now - o.at <= FRESH_MS);
   if (mode === 'phone') {
     const p = inCar.find(([, o]) => o.listening);

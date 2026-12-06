@@ -27,8 +27,11 @@ describe('car-seat shouldYield, split (the default)', () => {
     expect(shouldYield(unit(2347), [['car2', { ...phone()[1], unit: true }]], now).speaker).toBeUndefined();
     expect(shouldYield(phone()[1], [['car', unit(2347)]], now).yield).toBe(false);
   });
-  it('off: the screen does everything', () => {
-    expect(shouldYield(unit(2347), [phone()], now, 'off')).toEqual({ yield: false });
+  it('off: no hand-off to a phone in the car; alone: the screen does everything', () => {
+    const r = shouldYield(unit(2347), [phone()], now, 'off');
+    expect(r.yield).toBe(false);
+    expect(r.speaker).toBeUndefined();
+    expect(shouldYield(unit(2347), [phone()], now, 'alone')).toEqual({ yield: false });
   });
 });
 
@@ -69,11 +72,12 @@ describe('car-seat over the cable (USB tethering, board 1225)', () => {
     expect(r.voice_key).toBe(tetherKey(1));
     expect(r.speaker).toBeUndefined();
   });
-  it('the cable comes before split, and holds in phone mode; off is off', () => {
+  it('the cable comes before split, and holds in phone and off modes; alone is alone', () => {
     const both = ['pixel', { unit: false, car: 'Joying', tether: AT, listening: true, at: now }];
     expect(shouldYield(unit(2347), [both], now, 'split').voice_from).toBe(`http://${AT}`);
     expect(shouldYield(unit(2347), [both], now, 'phone').voice_from).toBe(`http://${AT}`);
-    expect(shouldYield(unit(2347), [both], now, 'off').voice_from).toBeUndefined();
+    expect(shouldYield(unit(2347), [both], now, 'off').voice_from).toBe(`http://${AT}`);
+    expect(shouldYield(unit(2347), [both], now, 'alone').voice_from).toBeUndefined();
   });
   it('a quick screen, a stale phone, another person or a public address get nothing', () => {
     const cable = ['pixel', { unit: false, tether: AT, at: now }];

@@ -1,5 +1,7 @@
 package dev.pan.app.tts
 
+import android.content.Context
+import android.net.ConnectivityManager
 import android.os.SystemClock
 import android.util.Log
 import com.k2fsa.sherpa.onnx.GeneratedAudio
@@ -42,17 +44,31 @@ object TetherVoice {
 
     // ── Phone side ────────────────────────────────────────────────────────────
 
-    /** This phone's IPv4 address on a USB tethering cable, or null when it is not tethering by USB. */
-    fun cableAddress(): Inet4Address? = try {
-        NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
-            .filter { it.isUp && !it.isLoopback && USB_IFACE.containsMatchIn(it.name) }
-            .flatMap { it.inetAddresses.toList() }
-            .filterIsInstance<Inet4Address>()
-            .firstOrNull { it.isSiteLocalAddress }
+    /**
+     * This phone's IPv4 address on a network it shares out to a car screen, or null. The USB cable
+     * first; else a network the phone hosts itself, its Wi-Fi hotspot (Dec 6: the car was on the
+     * phone's hotspot, not the cable, so the phone built nothing and every sentence waited 2.3 s on
+     * the car's chip). A hosted network is an up interface with a private address that carries none
+     * of the phone's own networks (Wi-Fi it joined, mobile data, its VPN): what Android hands out by
+     * tethering. Never Wi-Fi the phone joined or mobile data.
+     */
+    fun cableAddress(ctx: Context? = null): Inet4Address? = try {
+        val up = NetworkInterface.getNetworkInterfaces()?.toList().orEmpty().filter { it.isUp && !it.isLoopback }
+        fun privateV4(i: NetworkInterface) = i.inetAddresses.toList().filterIsInstance<Inet4Address>().firstOrNull { it.isSiteLocalAddress }
+        up.filter { USB_IFACE.containsMatchIn(it.name) }.firstNotNullOfOrNull { privateV4(it) }
+            ?: ctx?.let { c ->
+                val cm = c.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                @Suppress("DEPRECATION")
+                val own: Set<String> = cm?.allNetworks.orEmpty().mapNotNull { n -> cm?.getLinkProperties(n)?.interfaceName }.toSet()
+                if (cm == null) null
+                else up.filter { it.name !in own && !it.isVirtual && !it.isPointToPoint && !NOT_SHARED.containsMatchIn(it.name) }.firstNotNullOfOrNull { privateV4(it) }
+            }
     } catch (_: Exception) { null }
 
     // rndis0 (older phones), ncm0 / usb0 (newer ones, the Pixel's tethering is NCM).
     private val USB_IFACE = Regex("^(rndis|ncm|usb)\\d")
+    // Interfaces that are the phone's own plumbing, never a network it hands out.
+    private val NOT_SHARED = Regex("^(tun|dummy|rmnet|ccmni|ifb|ip6tnl|sit|clat|v4-)")
 
     @Volatile private var server: ServerSocket? = null
     @Volatile private var serverAddr: InetAddress? = null
@@ -62,12 +78,12 @@ object TetherVoice {
      * Keep the line builder listening on the cable while there is one, and closed when there is
      * not. Called with every ask to the hub. Returns "address:port" to report, or null.
      */
-    fun keepServing(piper: PiperTtsEngine, log: (String) -> Unit): String? {
+    fun keepServing(piper: PiperTtsEngine, ctx: Context? = null, log: (String) -> Unit): String? {
         if (testing) return null
-        val addr = cableAddress()
+        val addr = cableAddress(ctx)
         val open = server
         if (addr == null) {
-            if (open != null) { runCatching { open.close() }; server = null; serverAddr = null; log("Car cable: not tethering by USB now, the line builder is closed") }
+            if (open != null) { runCatching { open.close() }; server = null; serverAddr = null; log("Car cable: no cable or hotspot shared now, the line builder is closed") }
             return null
         }
         if (open != null && !open.isClosed && serverAddr == addr) return "${addr.hostAddress}:$PORT"
