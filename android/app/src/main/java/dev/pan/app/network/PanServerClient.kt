@@ -135,12 +135,16 @@ class PanServerClient @Inject constructor(
         }
     }
 
-    suspend fun analyzeImage(imageBase64: String, question: String): String? {
+    suspend fun analyzeImage(imageBase64: String, question: String): String? = analyzeImageFrom(imageBase64, question)?.description
+
+    /** The hub's answer and what it looked at: "phone_back", "pendant", or "screenshot" when it
+     *  answered from the screenshot he just took (board 1262). */
+    suspend fun analyzeImageFrom(imageBase64: String, question: String): VisionResponse? {
         return try {
             val response = api.vision(VisionRequest(imageBase64, question,
                 bench = if (dev.pan.app.audio.ListenMode.forgetting()) true else null))
             if (response.isSuccessful) {
-                response.body()?.description
+                response.body()
             } else {
                 Log.e(TAG, "Vision API failed: ${response.code()}")
                 null
@@ -148,6 +152,50 @@ class PanServerClient @Inject constructor(
         } catch (e: Exception) {
             Log.e(TAG, "Vision request failed: ${e.message}")
             null
+        }
+    }
+
+    /**
+     * Something that happened on this phone, for Intuition on the hub (board 1262): kind is one of
+     * the hub's device-triggers.js kinds ("screenshot", "app_opened"). A screenshot carries its JPEG.
+     * Never throws; true when the hub took it.
+     */
+    suspend fun sendTrigger(kind: String, atMs: Long = System.currentTimeMillis(), image: ByteArray? = null): Boolean = withContext(Dispatchers.IO) {
+        try {
+            val body = JSONObject().apply {
+                put("kind", kind)
+                put("at", atMs)
+                put("device_id", android.os.Build.MODEL.lowercase().replace(" ", "-"))
+                if (image != null) put("image_base64", android.util.Base64.encodeToString(image, android.util.Base64.NO_WRAP))
+            }.toString().toRequestBody("application/json".toMediaType())
+            val request = Request.Builder()
+                .url("${Constants.PLACEHOLDER_BASE_URL}/api/v1/triggers")
+                .post(body)
+                .build()
+            okHttpClient.newCall(request).execute().use { r ->
+                if (!r.isSuccessful) Log.w(TAG, "Trigger $kind not taken: HTTP ${r.code}")
+                r.isSuccessful
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Trigger $kind failed: ${e.message}")
+            false
+        }
+    }
+
+    /** The look was at a screenshot the hub already keeps: only the finished turn goes up, no picture. */
+    suspend fun recordScreenshotTurn(caption: String, question: String) = withContext(Dispatchers.IO) {
+        if (dev.pan.app.audio.ListenMode.forgetting()) return@withContext
+        try {
+            val body = JSONObject().apply {
+                put("source", "screenshot")
+                put("caption", caption)
+                put("question", question)
+                put("device_id", android.os.Build.MODEL.lowercase().replace(" ", "-"))
+            }.toString().toRequestBody("application/json".toMediaType())
+            val request = Request.Builder().url("${Constants.PLACEHOLDER_BASE_URL}/api/v1/capture").post(body).build()
+            okHttpClient.newCall(request).execute().use { r -> if (!r.isSuccessful) Log.w("Capture", "Screenshot turn not kept: ${r.code}") }
+        } catch (e: Exception) {
+            Log.w("Capture", "Screenshot turn not kept: ${e.message}")
         }
     }
 

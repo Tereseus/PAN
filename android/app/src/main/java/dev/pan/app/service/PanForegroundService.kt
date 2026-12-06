@@ -163,6 +163,7 @@ class PanForegroundService : Service() {
     @Volatile private var micForegroundActive = false
 
     private val serviceScope = CoroutineScope(Dispatchers.Default + SupervisorJob())
+    private var screenshotWatcher: ScreenshotWatcher? = null
     private val mainHandler = Handler(Looper.getMainLooper())
     private var wakeLock: PowerManager.WakeLock? = null
     private var notificationManager: NotificationManager? = null
@@ -793,6 +794,8 @@ class PanForegroundService : Service() {
         LoadWidget.loop(this, serviceScope, serverClient)
         // This phone signs what it sends, once a minute, with a key in its security chip (board 1245).
         dev.pan.app.security.DeviceProof.loop(this, serviceScope, serverClient) { panLog(it) }
+        // New screenshots go to the hub, for a look and for Intuition (board 1262).
+        screenshotWatcher = ScreenshotWatcher(this, serviceScope, serverClient) { panLog(it) }.also { it.start() }
         // ΠAN's own shell (board 1233): asks the hub for shell actions only when switched on and its server runs.
         dev.pan.app.shell.ShellClient.loop(this, serviceScope, PanAccessibilityService.hubDeviceId, dev.pan.app.di.DeviceNameHolder.name)
 
@@ -3129,8 +3132,12 @@ class PanForegroundService : Service() {
                 // anyone under 18, so it was taken out (0.5.5). No hub answer = say so, below.
                 val base64 = android.util.Base64.encodeToString(photoBytes, android.util.Base64.NO_WRAP)
                 panLog("Base64 encoded: ${base64.length} chars")
-                val description: String? = serverClient.analyzeImage(base64, question)?.takeIf { it.isNotBlank() }
+                val vision = serverClient.analyzeImageFrom(base64, question)
+                val description: String? = vision?.description?.takeIf { it.isNotBlank() }
                 val analyzedOnDevice = false
+                // The hub answered from the screenshot he just took (board 1262): that picture goes
+                // beside the answer on Home, and the camera's photo is not sent anywhere.
+                val shot = if (vision?.source == "screenshot") ScreenshotWatcher.last else null
 
                 // Snapshot into a val so it smart-casts and can be captured by the
                 // panSpeak closure (description is a reassigned var above).
@@ -3141,7 +3148,9 @@ class PanForegroundService : Service() {
                 // file the desktop Claude can open + attached to the Π thread.
                 // Best-effort, launched non-blocking so it never delays the reply.
                 serviceScope.launch {
-                    serverClient.uploadCapture(photoBytes, finalDescription, question, analyzedOnDevice)
+                    if (vision?.source == "screenshot") {
+                        if (finalDescription != null) serverClient.recordScreenshotTurn(finalDescription, question)
+                    } else serverClient.uploadCapture(photoBytes, finalDescription, question, analyzedOnDevice)
                 }
 
                 if (finalDescription != null && finalDescription.isNotBlank()) {
@@ -3155,7 +3164,7 @@ class PanForegroundService : Service() {
                     val photoPath = runCatching {
                         val dir = java.io.File(filesDir, "talk-photos").apply { mkdirs() }
                         dir.listFiles()?.sortedBy { it.lastModified() }?.dropLast(60)?.forEach { it.delete() }
-                        java.io.File(dir, "${System.currentTimeMillis()}.jpg").apply { writeBytes(photoBytes) }.absolutePath
+                        java.io.File(dir, "${System.currentTimeMillis()}.jpg").apply { writeBytes(shot ?: photoBytes) }.absolutePath
                     }.getOrNull()
                     dataRepository.addPanResponse(finalDescription, photoPath)
                     // Surface to PanThinkingCard before speaking.
@@ -3666,6 +3675,11 @@ class PanForegroundService : Service() {
                 panLog("Call ${if (answer) "answered" else "declined"} from the notification -> ${r?.first}")
                 dev.pan.app.ui.people.PeopleSignal.bump()
             }
+        }
+        // Screenshots were just allowed (MainActivity): watched again, now that they can be read.
+        if (intent?.action == ScreenshotWatcher.ACTION_ALLOWED) {
+            screenshotWatcher?.let { it.stop(); it.start() }
+            return START_STICKY
         }
         if (intent?.action == "STOP_TTS") {
             tts.stop()
@@ -4200,6 +4214,7 @@ class PanForegroundService : Service() {
         syncManager.stop()
         logShipper.stop()
         sensorContext.stop()
+        screenshotWatcher?.stop()
         try { unregisterReceiver(screenOffReceiver) } catch (_: Exception) {}
         releaseWakeLock()
         super.onDestroy()

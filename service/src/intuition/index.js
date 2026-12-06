@@ -34,6 +34,7 @@ import { getConversationState, panSpokeWithin, dictatingToClaude, overheardWithi
 import { readHim } from './reader.js';
 import { hisWords } from '../memory/things.js';
 import { hisZone, localHour } from './time.js';
+import { recentTriggers } from '../device-triggers.js';
 
 // In-memory snapshot of last intuition verdict — used to compute deltas and
 // avoid restating the same conclusion every 60s. The intuition panel above
@@ -864,6 +865,9 @@ function buildSnapshot(trigger = 'heartbeat') {
       world_context: worldCtx
         ? { description: worldCtx.description, age_ms: now - worldCtx.ts, image_file: worldCtx.image_file, source: worldCtx.source }
         : null,
+      // What just happened on his devices (device-triggers.js, board 1262): a screenshot he took,
+      // the ΠAN app opened. Only the kind, the device and how long ago, never what a picture shows.
+      device_triggers: recentTriggers(now).map((t) => ({ kind: t.kind, device: t.device, age_ms: now - t.at })),
       // Identity/webcam is OPT-IN (PAN_ENABLE_IDENTITY=1). When off — the
       // default — getWebcamContext() returns null and webcam_context is simply
       // absent from the snapshot. Intuition does NOT depend on it: presence is

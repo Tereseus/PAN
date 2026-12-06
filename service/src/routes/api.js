@@ -26,7 +26,7 @@ import { turnParts, answeredBy } from '../turn-parts.js';
 import { buildDiagnostics } from '../diagnostics.js';
 import { setPhoneTimeZone } from '../intuition/time.js';
 import { followUpOf, historyLines } from '../intuition/conversation.js';
-import { plainLook, spokenLook } from '../camera-ask.js';
+import { plainLook, spokenLook, namesCamera } from '../camera-ask.js';
 import { withSource, screenLookFrom, asksWhatHeSees } from '../looks.js';
 import { noteSaid, dropOwnTail } from '../own-tail.js';
 import { scopeFor, may, refusal } from '../people.js';
@@ -686,6 +686,79 @@ router.post('/photo', async (req, res) => {
   }
 });
 
+// DEVICE TRIGGERS (board 1262, the owner Dec 5): every action or trigger on his devices reaches
+// Intuition, the file itself or just the fact it happened. One intake for every kind
+// (device-triggers.js TRIGGER_KINDS); a later kind is one row there. Only his own devices: a
+// person's device is refused. A screenshot is kept on the hub in data/screenshots (not a served
+// folder), read once by the hub's own photo reader, and judged for money or identity details by the
+// hub's own text model (readScreenshot). Nothing here leaves the hub.
+const SCREENSHOTS_DIR = join(__dirname, '..', 'data', 'screenshots');
+const MAX_SCREENSHOT_B64 = 8 * 1024 * 1024;
+router.post('/triggers', async (req, res) => {
+  if (req.user?.person) return res.status(403).json({ ok: false, error: 'not open to this person' });
+  const { kind, at, device_id, image_base64 } = req.body || {};
+  const { isTriggerKind, TRIGGER_KINDS, noteTrigger, keepScreenshot } = await import('../device-triggers.js');
+  if (!isTriggerKind(kind)) return res.status(400).json({ ok: false, error: 'unknown kind', kinds: Object.keys(TRIGGER_KINDS) });
+  const device = String(device_id || req.headers['x-device-id'] || '').slice(0, 60) || null;
+  const b64 = String(image_base64 || '').replace(/^data:image\/\w+;base64,/, '');
+  if (TRIGGER_KINDS[kind].image && !b64) return res.status(400).json({ ok: false, error: 'missing image_base64' });
+  if (b64.length > MAX_SCREENSHOT_B64) return res.status(413).json({ ok: false, error: 'image too large' });
+  const t = noteTrigger({ kind, at, device });
+  if (!TRIGGER_KINDS[kind].image) {
+    try { insertEvent(req, 'DeviceTrigger', JSON.stringify({ kind, at: t.at, device_id: device }), req.user?.id); } catch {}
+    console.log(`[PAN Trigger] ${kind} from ${device || 'a device'}`);
+    return res.json({ ok: true, kind });
+  }
+  const file = `screenshot-${t.at}.${b64.startsWith('iVBOR') ? 'png' : 'jpg'}`;
+  try {
+    if (!existsSync(SCREENSHOTS_DIR)) mkdirSync(SCREENSHOTS_DIR, { recursive: true });
+    writeFileSync(join(SCREENSHOTS_DIR, file), Buffer.from(b64, 'base64'));
+  } catch (e) {
+    console.error(`[PAN Trigger] could not keep ${file}: ${e.message}`);
+    return res.status(500).json({ ok: false, error: 'not kept' });
+  }
+  const shot = keepScreenshot({ at: t.at, device, image_base64: b64, file });
+  // Read now, while he has not asked yet: a look a few seconds later waits for this instead of
+  // reading the same picture a second time.
+  shot.ready = readScreenshot(shot).then(() => {
+    try {
+      insertEvent(req, 'DeviceTrigger', JSON.stringify({ kind, at: t.at, device_id: device, image_file: file, sensitive: shot.sensitive,
+        description: shot.sensitive ? null : String(shot.description || '').slice(0, 500) }), req.user?.id);
+    } catch (e) { console.warn(`[PAN Trigger] event not written: ${e.message}`); }
+  });
+  console.log(`[PAN Trigger] screenshot from ${device || 'a device'} kept as ${file} (${b64.length} b64 chars)`);
+  res.json({ ok: true, kind, image_file: file });
+});
+
+/** The hub's own reader on a screenshot: its description, then whether it shows money or identity
+ *  details (device-triggers.js judgeSensitive, the hub's own text model). Never throws; an error
+ *  leaves it sensitive, so it stays on the hub. */
+async function readScreenshot(shot) {
+  const t0 = Date.now();
+  let verdict = '';
+  try {
+    const { analyzeImage, askAI } = await import('../llm.js');
+    const { judgeSensitive } = await import('../device-triggers.js');
+    shot.description = String(await analyzeImage(DESCRIBE_PHOTO, shot.image_base64, { caller: 'vision', model: PHOTO_DESCRIBER, maxTokens: LOOK_TOKENS }) || '').trim();
+    const model = await photoAnswerer();
+    const said = [];
+    shot.sensitive = await judgeSensitive(shot.description, async (p) => {
+      const a = String(await askAI(p, { model, maxTokens: 8, temperature: 0, timeout: 20000, caller: 'vision-answer', _skipAnonymize: true }) || '');
+      said.push(JSON.stringify(a.trim().slice(0, 12)));
+      return a;
+    });
+    if (said.length) verdict = `${model} said ${said.join(' then ')}`;
+  } catch (e) {
+    console.warn(`[PAN Trigger] screenshot read failed (${e.message}): kept on the hub only`);
+    shot.sensitive = true;
+  }
+  console.log(`[PAN Trigger] screenshot read in ${Date.now() - t0} ms (${String(shot.description || '').length} chars), ${verdict || 'no model asked'}: ${shot.sensitive ? 'kept on the hub' : 'may go to his smart model'}`);
+}
+
+// When ΠAN last looked through a camera (the phone's or the pendant's): a screenshot older than that
+// is no longer what "what is that?" means (device-triggers.js screenshotForLook).
+let _lastCameraLookAt = 0;
+
 // The camera hand-off turn as the hub heard it (set in recordVoiceTurn).
 let _cameraAsk = null;
 
@@ -776,9 +849,11 @@ function photoSubject(q) {
   return m ? (m[1] || m[2] || m[3]) : '';
 }
 
-async function answerFromLook(look, asked, askAI) {
+async function answerFromLook(look, asked, askAI, what = 'photo') {
   const prompt = [
-    'You are PAN, his voice assistant. He just took this photo with his phone camera.',
+    what === 'screenshot'
+      ? 'You are PAN, his voice assistant. He just took this screenshot of his phone\'s screen.'
+      : 'You are PAN, his voice assistant. He just took this photo with his phone camera.',
     // A photo can hold a sign's words: marked as someone else's text (outside-text.js).
     `What the photo shows: ${wrapOutside(look, 'camera')}`,
     `He asked: "${asked}"`,
@@ -801,10 +876,12 @@ async function answerFromLook(look, asked, askAI) {
 const PLAIN_LOOK_TOKENS = 64;
 const LOOK_TOKENS = 120;
 
-async function lookAndAnswer(image, asked, remember = true) {
+// known: a description the reader already wrote for this picture (a screenshot is read when it
+// arrives, readScreenshot), so it is not read twice. what: 'screenshot' or 'photo'.
+async function lookAndAnswer(image, asked, remember = true, { known = '', what = 'photo' } = {}) {
   const { analyzeImage, askAI } = await import('../llm.js');
   if (plainLook(asked)) {
-    const look = String(await analyzeImage(DESCRIBE_PHOTO, image, { caller: 'vision', model: PHOTO_DESCRIBER, maxTokens: PLAIN_LOOK_TOKENS })
+    const look = known || String(await analyzeImage(DESCRIBE_PHOTO, image, { caller: 'vision', model: PHOTO_DESCRIBER, maxTokens: PLAIN_LOOK_TOKENS })
       .catch((e) => { console.warn(`[PAN Vision] plain look failed (${e.message})`); return ''; }) || '').trim();
     const said = spokenLook(look);
     if (said) {
@@ -812,22 +889,24 @@ async function lookAndAnswer(image, asked, remember = true) {
       return said;
     }
   }
-  let look = '';
-  try {
-    look = String(await analyzeImage(DESCRIBE_PHOTO, image, { caller: 'vision', model: PHOTO_DESCRIBER, maxTokens: LOOK_TOKENS }) || '').trim();
-  } catch (e) {
-    console.warn(`[PAN Vision] ${PHOTO_DESCRIBER} failed (${e.message}) - asking the vision model the question directly`);
+  let look = String(known || '').trim();
+  if (!look) {
+    try {
+      look = String(await analyzeImage(DESCRIBE_PHOTO, image, { caller: 'vision', model: PHOTO_DESCRIBER, maxTokens: LOOK_TOKENS }) || '').trim();
+    } catch (e) {
+      console.warn(`[PAN Vision] ${PHOTO_DESCRIBER} failed (${e.message}) - asking the vision model the question directly`);
+    }
   }
   // No description at all: the one-model path, asked the question itself.
   if (!look) return analyzeImage(`Answer the question about this photo in one or two short sentences of plain speech, no lists. Question: ${asked}`, image, { caller: 'vision' });
-  let answer = await answerFromLook(look, asked, askAI);
+  let answer = await answerFromLook(look, asked, askAI, what);
   const subject = photoSubject(asked);
   if (subject && CANT_SPOT.test(answer)) {
     const closer = String(await analyzeImage(`Describe the ${subject} in this image.`, image, { caller: 'vision', model: PHOTO_DESCRIBER, maxTokens: LOOK_TOKENS }).catch(() => '') || '').trim();
     console.log(`[PAN Vision] second look for "${subject}": ${closer.slice(0, 100)}`);
     if (closer) {
       look = `${look} ${closer}`;
-      answer = await answerFromLook(look, asked, askAI);
+      answer = await answerFromLook(look, asked, askAI, what);
     }
   }
   if (remember) _lastLook = { look, at: Date.now() };
@@ -852,21 +931,36 @@ router.post('/vision', async (req, res) => {
   try {
     const { getConversationBuffer } = await import('../conv-state-watcher.js');
     const asked = bench ? String(question || 'What is in this photo?') : visionQuestion(question, getConversationBuffer(req.org_id || 'org_personal'));
+    // A screenshot he just took (board 1262, device-triggers.js): "what is that?" means it while it
+    // is fresh and newer than the last camera photo, unless his line names the camera. Never on a
+    // bench or for a person: it is the owner's.
+    const { lastScreenshot, screenshotForLook, screenshotReady } = await import('../device-triggers.js');
+    const shot = bench ? null : lastScreenshot();
+    const useShot = !!shot && screenshotForLook(shot, { lastCameraAt: _lastCameraLookAt, namedCamera: namesCamera(asked) });
     // A bench photo is the picture under test, so it is never swapped for the pendant's frame.
-    const pick = req.body.bench ? { image: image_base64, source: phoneSource || 'phone_back', frameAgeMs: 0 } : pickLookImage(image_base64, asked, phoneSource);
+    const pick = req.body.bench ? { image: image_base64, source: phoneSource || 'phone_back', frameAgeMs: 0 }
+      : useShot ? { image: shot.image_base64, source: 'screenshot', frameAgeMs: Date.now() - shot.at }
+      : pickLookImage(image_base64, asked, phoneSource);
     const image = pick.image;
-    console.log(`[PAN Vision] Analyzing image (${image.length} chars) from ${pick.source}${pick.source === 'pendant' ? ` (frame ${Math.round(pick.frameAgeMs / 1000)} s old)` : ''}${bench ? ' [bench]' : ''}, question: "${asked.slice(0, 80)}"${asked !== question ? ` (phone heard "${String(question || '').slice(0, 60)}")` : ''}`);
+    console.log(`[PAN Vision] Analyzing image (${image.length} chars) from ${pick.source}${pick.source === 'pendant' || useShot ? ` (${Math.round(pick.frameAgeMs / 1000)} s old)` : ''}${bench ? ' [bench]' : ''}, question: "${asked.slice(0, 80)}"${asked !== question ? ` (phone heard "${String(question || '').slice(0, 60)}")` : ''}`);
 
     const t0 = Date.now();
+    // The screenshot's own reading, started when it arrived: waited for, not done twice. Until it is
+    // done and says no money or identity details, the screenshot never leaves the hub.
+    const shotRead = useShot ? await screenshotReady(shot, 20_000) : false;
+    const mayGoOut = !useShot || (shotRead && shot.sensitive === false);
+    const keepNothing = bench || (useShot && !mayGoOut);   // a sensitive screenshot: no follow-up context either
     // "Send everything to my smart model" on (photo-smart.js): the photo goes to his own smart model
     // first; the local reader answers when it is off, not ready or fails. Never a bench or someone else's photo.
     let smartSaid = '';
-    if (!bench) {
+    if (!bench && mayGoOut) {
       const { photoToSmart } = await import('../photo-smart.js');
-      smartSaid = await photoToSmart(image, asked);
+      smartSaid = await photoToSmart(image, asked, { what: useShot ? 'screenshot' : 'photo' });
       if (smartSaid) _lastLook = { look: smartSaid, at: Date.now() };
     }
-    const answer = spokenVision(smartSaid || await lookAndAnswer(image, asked, !bench));
+    const answer = spokenVision(smartSaid || await lookAndAnswer(image, asked, !keepNothing,
+      useShot ? { known: shotRead ? shot.description : '', what: 'screenshot' } : {}));
+    if (!bench && !useShot) _lastCameraLookAt = Date.now();
     // Said with its source (looks.js): on 2026-11-08 he could not tell which camera, if any, was used.
     // Not on a bench run: the bench scores the answer itself.
     const description = req.body.bench ? answer : withSource(answer, pick.source, pick.frameAgeMs);
@@ -876,8 +970,21 @@ router.post('/vision', async (req, res) => {
     // The look joins the conversation state, so "which camera did you use?" gets the truth.
     try {
       const { noteLook } = await import('../conv-state-watcher.js');
-      noteLook(req.org_id || 'org_personal', { source: pick.source, question: asked, said: answer.slice(0, 300), description: String(_lastLook?.look || answer).slice(0, 300), at: Date.now() - pick.frameAgeMs });
+      // A screenshot carries whether it may leave the hub: a sensitive one is never in the situation
+      // line nor the smart model's last_photo (router.js, smart-tools.js).
+      const seenText = useShot ? (shotRead && shot.description) || answer : _lastLook?.look || answer;
+      noteLook(req.org_id || 'org_personal', { source: pick.source, question: asked, said: answer.slice(0, 300), description: String(seenText).slice(0, 300), at: Date.now() - pick.frameAgeMs,
+        ...(useShot ? { sensitive: !mayGoOut, image_file: shot.file } : {}) });
     } catch {}
+
+    // A screenshot is already kept (data/screenshots, /triggers). Its look is not a VisionAnalysis:
+    // that is what the camera saw (Intuition's world_context). A sensitive one keeps no words.
+    if (useShot) {
+      try {
+        insertEvent(req, 'ScreenshotLook', JSON.stringify({ question: asked, answer: mayGoOut ? description.slice(0, 500) : null, image_file: shot.file, sensitive: !mayGoOut, timestamp: Date.now() }), req.user?.id);
+      } catch {}
+      return res.json({ description, source: pick.source });
+    }
 
     // Save the image to disk
     const photoId = `vision-${Date.now()}`;
@@ -916,7 +1023,18 @@ router.post('/vision', async (req, res) => {
 // capture must not break the voice reply the phone already spoke.
 router.post('/capture', async (req, res) => {
   try {
-    const { image_base64, caption, question, device_id, on_device } = req.body || {};
+    const { image_base64, caption, question, device_id, on_device, source } = req.body || {};
+    // The look was at a screenshot he took (board 1262): the hub already keeps it, out of the served
+    // captures folder, so only the finished turn joins his voice history (app 0.5.113+).
+    if (source === 'screenshot') {
+      if (question && caption) {
+        recordVoiceTurn(req, {
+          text: String(question), result: { intent: 'query', response: String(caption), camera: true },
+          deviceId: device_id || req.headers['x-device-id'] || null, turnId: null, sensors: null,
+        });
+      }
+      return res.json({ ok: true, kept: 'screenshot' });
+    }
     if (!image_base64) return res.status(400).json({ error: 'missing image_base64' });
 
     // service/src/routes → ../../public/captures = service/public/captures,

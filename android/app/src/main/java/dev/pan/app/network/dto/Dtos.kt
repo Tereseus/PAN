@@ -133,7 +133,9 @@ data class VisionRequest(
 )
 
 data class VisionResponse(
-    val description: String
+    val description: String,
+    // What the hub looked at: "phone_back", "pendant", or "screenshot" (board 1262). Older hubs leave it out.
+    val source: String? = null
 )
 
 data class ConversationSearchResponse(

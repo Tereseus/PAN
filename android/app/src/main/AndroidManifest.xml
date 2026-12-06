@@ -36,6 +36,10 @@
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
     <uses-permission android:name="android.permission.FLASHLIGHT" />
+    <!-- New screenshots go to his hub (service/ScreenshotWatcher.kt, board 1262): asked once, with
+         the reason, on the owner's own device. "Allow all" is needed; "Select photos" sees none. -->
+    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
+    <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
 
     <uses-feature android:name="android.hardware.bluetooth_le" android:required="false" />

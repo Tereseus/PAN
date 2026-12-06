@@ -48,6 +48,14 @@ const A_THREAD = /\b(?:thread|threads|session|conversation|conversations)\b/;
 // for a line asking ΠAN to look the reason up (Dec 1, board 1186).
 const LOOK_UP = /\blook(?:ing)? (?:(?:it|that|this|them|those) )?up\b|\blook(?:ing)? into\b|\b(?:search|google)\b/;
 
+/** True when the line names the camera itself: asks to look with it ("look through my phone's
+ *  camera") or to take a photo ("take a picture"). From the lists above; a fresh screenshot is not
+ *  used for such a line (device-triggers.js screenshotForLook). */
+export function namesCamera(text) {
+  const t = normalizeHeard(text);
+  return WITH_CAMERA.test(t) || PHRASES.some((p) => /^(?:take|snap) /.test(p) && t.includes(p));
+}
+
 export function asksForCamera(text) {
   const t = normalizeHeard(text);
   if (PHRASES.some((p) => t.includes(p))) return true;

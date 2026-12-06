@@ -31,6 +31,7 @@ const CAMERA_NAMES = {
 export function sourceName(look) {
   if (!look) return '';
   if (look.source === 'screen') return `your ${look.device || 'computer'}'s window title`;
+  if (look.source === 'screenshot') return 'your screenshot';
   return CAMERA_NAMES[look.source] || 'a camera';
 }
 
@@ -41,13 +42,15 @@ function ago(ms) {
   return min === 1 ? 'a minute ago' : `${min} minutes ago`;
 }
 
-const ALREADY_SOURCED = /^from your (?:pendant camera|phone'?s (?:back|front) camera)\b/i;
+const ALREADY_SOURCED = /^from your (?:pendant camera|phone'?s (?:back|front) camera|screenshot)\b/i;
 
 /** The answer with its source in front: "From your pendant camera a few seconds ago: ...".
  *  frameAgeMs is how old the picture was when he asked (the pendant's frame is not taken on
  *  the spot); the phone's photo is taken for the question, so it needs no age. */
 export function withSource(said, source, frameAgeMs = 0) {
   const text = String(said || '').trim();
+  // A screenshot he took (device-triggers.js, board 1262): said with its age, like the pendant's frame.
+  if (text && source === 'screenshot' && !ALREADY_SOURCED.test(text)) return `From your screenshot ${ago(frameAgeMs)}: ${text}`;
   if (!text || ALREADY_SOURCED.test(text) || !CAMERA_NAMES[source]) return text;
   const name = CAMERA_NAMES[source];
   const head = source === 'pendant' ? `From ${name} ${ago(frameAgeMs)}` : `From ${name}`;
@@ -57,7 +60,7 @@ export function withSource(said, source, frameAgeMs = 0) {
 // A look named in PAN's own words in the history: the source prefix above, kept by the phone
 // ("PAN: From your pendant camera a few seconds ago: ..."). Covers a hub restart, when the
 // conversation state is empty but the phone still has the talk.
-const SOURCE_IN_HISTORY = /^from your (pendant camera|phone'?s back camera|phone'?s front camera)[^:]{0,40}:\s*(.*)$/i;
+const SOURCE_IN_HISTORY = /^from your (pendant camera|phone'?s back camera|phone'?s front camera|screenshot)[^:]{0,40}:\s*(.*)$/i;
 function lookFromHistory(history) {
   const lines = historyLines(history);
   for (let i = lines.length - 1; i >= 0 && i >= lines.length - 8; i--) {
@@ -65,7 +68,7 @@ function lookFromHistory(history) {
     const m = lines[i].text.match(SOURCE_IN_HISTORY);
     if (m) {
       const kind = m[1].toLowerCase();
-      return { source: kind.startsWith('pendant') ? 'pendant' : kind.includes('front') ? 'phone_front' : 'phone_back', said: m[2], at: null };
+      return { source: kind.startsWith('pendant') ? 'pendant' : kind === 'screenshot' ? 'screenshot' : kind.includes('front') ? 'phone_front' : 'phone_back', said: m[2], at: null };
     }
   }
   return null;
@@ -137,6 +140,10 @@ function cameraAnswer(look, t, now) {
   return `${head}. I took the photo${look.at ? ` ${ago(now - look.at)}` : ' when you asked'}.`;
 }
 
+function screenshotAnswer(look, now) {
+  return `I didn't use a camera. I looked at the screenshot you took${look.at ? ` ${ago(now - look.at)}` : ''}.`;
+}
+
 function screenAnswer(look) {
   return `I didn't use a camera. I read it off ${sourceName(look)}, which says "${look.title}".`;
 }
@@ -162,6 +169,7 @@ export function sourceAnswer(text, { look = null, history = '', screens = [], no
     // window he has up. Anything else (a thing from his notes, a lookup) is the model's.
     if (thing) {
       if (seen && mentions(lookText(seen), thing)) {
+        if (seen.source === 'screenshot') return screenshotAnswer(seen, now);
         return seen.source === 'screen' ? screenAnswer(seen) : `I saw it through ${sourceName(seen)}.`;
       }
       const win = screens.find((s) => mentions(s.title, thing));
@@ -169,12 +177,14 @@ export function sourceAnswer(text, { look = null, history = '', screens = [], no
       return '';
     }
     if (!seen) return '';
+    if (seen.source === 'screenshot') return screenshotAnswer(seen, now);
     return seen.source === 'screen' ? screenAnswer(seen) : `I saw it through ${sourceName(seen)}.`;
   }
 
   // Which camera, or whether one was used.
   if (!seen) return "I didn't use a camera just now.";
   if (seen.source === 'screen') return screenAnswer(seen);
+  if (seen.source === 'screenshot') return screenshotAnswer(seen, now);
   return cameraAnswer(seen, t, now);
 }
 

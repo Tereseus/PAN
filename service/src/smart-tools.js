@@ -67,6 +67,20 @@ function phoneProblem(rec) {
   return null;
 }
 
+// A screenshot the hub judged to show money or identity details (device-triggers.js judgeSensitive).
+const KEPT_HOME = 'It shows money, account or identity details, so it stays on his hub and is not described here. Tell him to ask about it out loud: ΠAN answers it on the hub.';
+
+/** last_photo's answer for a screenshot he took: the hub's own reading, waited for a little when it
+ *  is still being read, and nothing of it when it is sensitive or not read. */
+async function screenshotResult(rec, s, trig) {
+  const read = await trig.screenshotReady(s, 10_000);
+  const base = { source: 'screenshot', from: 'the screenshot he took on his phone', taken: ago(s.at) };
+  if (!read) return { ...base, shows: undefined, note: 'It is still being read on his hub. Try again in a few seconds.' };
+  if (s.sensitive !== false) return { ...base, shows: undefined, note: KEPT_HOME };
+  rec.outside = true;   // a screenshot holds other people's words (outside-text.js)
+  return { ...base, shows: String(s.description || '').slice(0, 1500) };
+}
+
 // ---- the tools ----
 
 async function threadsOf() {
@@ -151,15 +165,20 @@ export const TOOLS = [
   },
   {
     name: 'last_photo', read: true,
-    about: 'What the last photo ΠAN took showed (or the last window it read), where it came from and how long ago, for a question about it.',
+    about: 'What the last photo ΠAN took showed, the last screenshot he took on his phone, or the last window it read: what it shows, where it came from (source) and how long ago, for a question about it.',
     args: {},
     async run(rec) {
-      const [{ lastLook }, { sourceName }] = await Promise.all([import('./conv-state-watcher.js'), import('./looks.js')]);
+      const [{ lastLook }, { sourceName }, trig] = await Promise.all([import('./conv-state-watcher.js'), import('./looks.js'), import('./device-triggers.js')]);
       const l = lastLook();
-      if (!l) return out({ photo: null, note: 'No photo or window read in the last 15 minutes. take_photo takes one.' });
+      // A screenshot he took after the last look (board 1262): the hub's own reading of it.
+      const s = trig.lastScreenshot();
+      if (s && (!l || s.at > l.at + 1000)) return out(await screenshotResult(rec, s, trig));
+      if (!l) return out({ photo: null, note: 'No photo, screenshot or window read in the last 15 minutes. take_photo takes one.' });
       rec.outside = true;   // a photo can hold a sign's words (outside-text.js)
+      // A screenshot judged to show money or identity details stays on the hub: not described here.
+      if (l.sensitive) return out({ source: l.source, from: sourceName(l), taken: ago(l.at), shows: undefined, note: KEPT_HOME });
       // The same source rule as every look (looks.js): say where it came from.
-      return out({ from: sourceName(l), taken: ago(l.at), question: l.question || undefined, shows: String(l.description || l.said || '').slice(0, 1500), said_then: l.said ? String(l.said).slice(0, 600) : undefined });
+      return out({ source: l.source, from: sourceName(l), taken: ago(l.at), question: l.question || undefined, shows: String(l.description || l.said || '').slice(0, 1500), said_then: l.said ? String(l.said).slice(0, 600) : undefined });
     },
   },
   {

@@ -19,10 +19,12 @@ export function imageBlock(b64) {
   return { type: 'image', source: { type: 'base64', media_type: media, data } };
 }
 
-/** Pure: the words that go with the photo. */
-export function photoPrompt(asked) {
+/** Pure: the words that go with the photo. what: 'screenshot' for a screenshot he took (board 1262). */
+export function photoPrompt(asked, what = 'photo') {
   return [
-    'He just took this photo with his phone camera and asked you about it out loud.',
+    what === 'screenshot'
+      ? 'He just took this screenshot of his phone\'s screen and asked you about it out loud.'
+      : 'He just took this photo with his phone camera and asked you about it out loud.',
     `He asked: "${String(asked || 'What is in this photo?').replace(/"/g, "'")}"`,
     'Answer him in one or two short spoken sentences, talking to him as "you": what it is and what it looks like, as specifically as the photo allows. If words are written in it, say what they say in a few words. Never guess a brand or a name you cannot see. No markdown, no lists.',
   ].join('\n\n');
@@ -32,7 +34,7 @@ export function photoPrompt(asked) {
  * The smart model's answer about the photo, or '' when it is not used or fails (the caller then
  * asks the local reader). Never throws.
  */
-export async function photoToSmart(image, asked, { timeoutMs = 20_000 } = {}) {
+export async function photoToSmart(image, asked, { timeoutMs = 20_000, what = 'photo' } = {}) {
   try {
     const { smartMoreAll } = await import('./smart-more.js');
     if (!smartMoreAll('')) return '';
@@ -48,7 +50,7 @@ export async function photoToSmart(image, asked, { timeoutMs = 20_000 } = {}) {
     const timer = setTimeout(() => ac.abort(), timeoutMs);
     let text = '';
     try {
-      for await (const piece of kept.ask([imageBlock(image), { type: 'text', text: photoPrompt(asked) }], { signal: ac.signal })) text += piece;
+      for await (const piece of kept.ask([imageBlock(image), { type: 'text', text: photoPrompt(asked, what) }], { signal: ac.signal })) text += piece;
     } finally { clearTimeout(timer); }
     text = text.trim();
     console.log(`[photo-smart] the smart model answered in ${Date.now() - t0} ms (${text.length} chars)`);

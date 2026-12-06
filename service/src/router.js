@@ -53,6 +53,7 @@ import { noteSignalsInUtterance } from './intuition/signals.js';
 import { getCurrentSnapshot } from './intuition/index.js';
 import { getConversationState, getConversationBuffer, dictatingToClaude, panSpokeWithin, overheardWithin, lastLook } from './conv-state-watcher.js';
 import { sourceAnswer, sourceName } from './looks.js';
+import { triggerLine } from './device-triggers.js';
 import { recentThoughts } from './intuition/mind.js';
 import { loadModes, saveMode, dropMode } from './intuition/world.js';
 import { hisTimeZone, utcOffsetHours } from './intuition/time.js';
@@ -972,14 +973,19 @@ function buildSituationLine(context = {}) {
     if (about && screens.some((t) => touches(about, t))) parts.push(about);
     // The last look, named by the camera that took it (looks.js): this said "the phone camera" for
     // the pendant's frames too.
+    // A screenshot he took is named as one, and one judged to show money or identity details is not
+    // described here at all: this line can go to his smart model (device-triggers.js, board 1262).
     const seen = lastLook(org);
-    const look = seen && seen.source !== 'screen'
-      ? { description: seen.description || seen.said, age_ms: now - seen.at, name: sourceName(seen).replace(/^your /, 'his ') }
+    const look = seen?.sensitive ? null : seen && seen.source !== 'screen'
+      ? { description: seen.description || seen.said, age_ms: now - seen.at, name: sourceName(seen).replace(/^your /, 'his '), verb: seen.source === 'screenshot' ? 'showed' : 'saw' }
       : (() => { const w = getCurrentSnapshot(context.org_id || null)?.signals?.world_context; return w ? { ...w, name: w.source === 'pendant' ? 'his pendant camera' : "his phone's camera" } : null; })();
     if (look?.description && (look.age_ms ?? Infinity) < 15 * 60_000) {
       // A caption can hold a sign's or a screen's words: marked as someone else's (outside-text.js).
-      parts.push(`${look.name} saw ${wrapOutside(String(look.description).slice(0, 70), 'camera', { id: stableId(String(look.description)) })} ${Math.max(1, Math.round(look.age_ms / 60_000))} min ago`);
+      parts.push(`${look.name} ${look.verb || 'saw'} ${wrapOutside(String(look.description).slice(0, 70), 'camera', { id: stableId(String(look.description)) })} ${Math.max(1, Math.round(look.age_ms / 60_000))} min ago`);
     }
+    // What just happened on his devices (device-triggers.js): only the fact, "he took a screenshot on
+    // his phone 40 s ago", so "what is that?" can be read as being about it. Never what it shows.
+    try { const trig = triggerLine(now); if (trig) parts.push(trig); } catch {}
     const cs = getConversationState(org);
     const topicNow = cs?.topic && cs.distilled_at && now - cs.distilled_at < 10 * 60_000 ? String(cs.topic) : '';
     if (topicNow) parts.push(`the talk is about ${topicNow.slice(0, 50)}`);
