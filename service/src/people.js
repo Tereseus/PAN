@@ -98,6 +98,8 @@ export const PERSON_ALLOW = Object.freeze([
   // signed lists. routes/device-proof.js keys every call to the calling device, never a body field.
   'GET /api/v1/device-proof/*',
   'POST /api/v1/device-proof/*',
+  // The smart model catalog (model-catalog.js, board 1274): a public list, nothing of anyone's.
+  'GET /api/v1/models/catalog',
 ]);
 
 /** The allow rules for a device of this person's: none for the owner (no limit). */

@@ -147,6 +147,16 @@ export function benchLine(id) {
   return `Our test: ${m.right} of ${m.of} ${r.bench_short} right, ${time}.`;
 }
 
+// Any OpenRouter row of the daily catalog (model-catalog.js, board 1274), once OpenRouter is connected.
+async function fromCatalog(id) {
+  if (!/^openrouter:\S+$/.test(id)) return false;
+  try {
+    const { openRouterConnected } = await import('./openrouter-connect.js');
+    if (!openRouterConnected()) return false;
+    return (await import('./model-catalog.js')).inCatalog(id);
+  } catch { return false; }
+}
+
 /** Saves the pick if this hub offers it. Returns the saved id, or null for a choice it does not have. */
 export async function setSmartModel(id) {
   const want = String(id || '').trim();
@@ -155,7 +165,7 @@ export async function setSmartModel(id) {
     return want;
   }
   const choices = await smartModelChoices();
-  if (!choices.some((c) => c.id === want)) return null;
+  if (!choices.some((c) => c.id === want) && !(await fromCatalog(want))) return null;
   run("INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES ('smart_model', :v, datetime('now','localtime'))", { ':v': want });
   return want;
 }

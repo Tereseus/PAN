@@ -1480,6 +1480,20 @@ router.post('/people/messages', (req, res) => {
 router.get('/notify/devices', (req, res) => {
   res.json({ ok: true, ...notesDevices() });
 });
+// The smart model catalog (model-catalog.js, board 1274): every model the picker can offer, searched
+// with ?q= (words, any case) and cut to ?limit=. A person's device may read it too (people.js);
+// picking stays the owner's (PUT /api/v1/setup/smart-model). The OpenRouter part is pulled daily.
+import('../model-catalog.js').then((m) => m.startCatalogJob()).catch(() => {});
+router.get('/models/catalog', async (req, res) => {
+  try { const { catalog } = await import('../model-catalog.js'); res.json(await catalog({ q: req.query.q, limit: req.query.limit })); }
+  catch (e) { res.status(500).json({ ok: false, error: e.message }); }
+});
+// Pull the OpenRouter list now instead of waiting for the daily pull. Owner only.
+router.post('/models/catalog/refresh', async (req, res) => {
+  if (req.user?.role && req.user.role !== 'owner') return res.status(403).json({ ok: false, error: 'owner only' });
+  try { const { refreshCatalog } = await import('../model-catalog.js'); const r = await refreshCatalog(); res.status(r.ok ? 200 : 502).json(r); }
+  catch (e) { res.status(500).json({ ok: false, error: e.message }); }
+});
 // Memory > Reports and Memory > Data dividend (tasks 1092, 1093, 1095). Owner only: not on
 // people.js PERSON_ALLOW. Reports are kept here and sent nowhere yet (fault-reports.js).
 router.get('/reports', (req, res) => {

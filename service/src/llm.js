@@ -776,14 +776,26 @@ async function* askAIStreamRaw(rawPrompt, { model, timeout = 20000, maxTokens = 
 // OpenRouter, streamed: one account for many hosted models, sent to the fastest host (provider sort
 // throughput). ΠAN cloud bench, Nov 28: DeepSeek V4.1 Flash 96% right, 0.70 s whole answer. Only lines
 // with nothing of his in them go here (router.js worldCloud). Key: setting openrouter_api_key.
+/**
+ * An OpenRouter model id as sent: 'meta/llama-x@cerebras' (the smart model picker's rows for a
+ * fast chip, model-catalog.js) asks OpenRouter for that provider first, and lets it fall back to
+ * another when the chip is down. A plain id takes the fastest provider, as before.
+ */
+export function openRouterTarget(modelId) {
+  const m = String(modelId || '').match(/^(.+?)@([a-z0-9-]+)$/);
+  if (!m) return { model: String(modelId || ''), provider: { sort: 'throughput' } };
+  return { model: m[1], provider: { order: [m[2]], allow_fallbacks: true } };
+}
+
 async function* callOpenRouterStream(prompt, modelId, maxTokens, signal, usage, temperature = null) {
   const key = getApiKey('openrouter');
   if (!key) throw new Error('No OpenRouter key in Settings (openrouter_api_key).');
+  const { model, provider } = openRouterTarget(modelId);
   const r = await fetch('https://openrouter.ai/api/v1/chat/completions', {
     method: 'POST',
     headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json', 'X-Title': 'PAN' },
-    body: JSON.stringify({ model: modelId, stream: true, max_tokens: maxTokens, temperature: temperature ?? 0.3,
-      reasoning: { effort: 'low', exclude: true }, provider: { sort: 'throughput' }, usage: { include: true },
+    body: JSON.stringify({ model, stream: true, max_tokens: maxTokens, temperature: temperature ?? 0.3,
+      reasoning: { effort: 'low', exclude: true }, provider, usage: { include: true },
       messages: [{ role: 'user', content: prompt }] }),
     signal,
   });

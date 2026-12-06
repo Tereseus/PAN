@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
@@ -139,6 +140,9 @@ internal fun SmartModelSection(viewModel: SettingsViewModel, snackbar: SnackbarH
             }
         }
     }
+    // Every other model (board 1274, the owner Dec 6): one search over the hub's catalog, which
+    // pulls OpenRouter's whole list daily, with the models it runs on Cerebras and Groq chips.
+    CatalogSearch(viewModel, current, busy) { id -> scope.launch { pick(id) } }
     }
     // Add another (board 1238, the owner Dec 5: the list gave no way to add one).
     if (adds.isNotEmpty()) {
@@ -151,6 +155,63 @@ internal fun SmartModelSection(viewModel: SettingsViewModel, snackbar: SnackbarH
         }
     }
     HorizontalDivider()
+}
+
+/**
+ * Search every model the hub knows (GET /api/v1/models/catalog, model-catalog.js): type to search,
+ * results under their source, with price, context and ΠAN's own numbers. The person's own sign ins
+ * and computers are the list above, so only the cloud rows show here. A row that needs OpenRouter
+ * connected says so instead of being picked.
+ */
+@Composable
+private fun CatalogSearch(viewModel: SettingsViewModel, current: String, busy: Boolean, onPick: (String) -> Unit) {
+    var query by remember { mutableStateOf("") }
+    var rows by remember { mutableStateOf<List<CatalogRow>>(emptyList()) }
+    var total by remember { mutableStateOf(0) }
+    var pulled by remember { mutableStateOf("") }
+    LaunchedEffect(query) {
+        delay(300)
+        val q = java.net.URLEncoder.encode(query.trim(), "UTF-8")
+        val r = viewModel.hub("GET", "/api/v1/models/catalog?q=$q&limit=60") ?: return@LaunchedEffect
+        if (r.first != 200) return@LaunchedEffect
+        val arr = r.second.optJSONArray("rows") ?: return@LaunchedEffect
+        rows = (0 until arr.length()).map { CatalogRow.from(arr.getJSONObject(it)) }.filter { it.source != "terminal" && it.source != "local" }
+        total = r.second.optInt("total")
+        val at = r.second.optLong("pulled_at", 0L)
+        pulled = if (at > 0) java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM).format(java.util.Date(at)) else ""
+    }
+    Text("Find another model", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 8.dp))
+    Text(
+        if (pulled.isNotBlank()) "$total models to choose from, list updated $pulled. Type a name, a maker, Grok, Groq or Cerebras."
+        else "Type a name, a maker, Grok, Groq or Cerebras. The hub updates this list once a day.",
+        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    OutlinedTextField(value = query, onValueChange = { query = it }, singleLine = true,
+        label = { Text("Search models") }, modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp))
+    if (query.isBlank()) return
+    if (rows.isEmpty()) {
+        Text("Nothing found.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        return
+    }
+    ModelCatalog.grouped(rows).forEach { (title, list) ->
+        Text(title, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 6.dp))
+        list.forEach { c ->
+            Row(
+                Modifier.fillMaxWidth().clickable(enabled = c.ready && !busy && c.id != current) { onPick(c.id) }.padding(vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                RadioButton(selected = c.id == current, enabled = c.ready && !busy, onClick = { onPick(c.id) })
+                Column {
+                    Text(c.name, style = MaterialTheme.typography.bodyLarge)
+                    val detail = ModelCatalog.detailLine(c)
+                    if (detail.isNotBlank()) Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(c.benchText, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (!c.ready && c.needs == "openrouter") Text("Connect OpenRouter first: Add a smart model, below.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                }
+            }
+        }
+    }
 }
 
 /** The scrub levels (service/src/scrub-level.js) and what each one says. */

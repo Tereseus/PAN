@@ -3843,6 +3843,32 @@ below are before / after on the same day.
   Gemini 4 Hydrogen low 20 of 20 about 5.6 s (whole answer, on the G16, one model at a time).
   Dev hub: 19 of 20 with Claude Sonnet, about 3 s an answer. Tests: `__tests__/smart-model-test.test.js`.
 
+- **One searchable list of every smart model, pulled daily (board 1274, the owner Dec 6; hub
+  `model-catalog.js`, `cloud-bench-reference.json`, `routes/api.js` GET `/api/v1/models/catalog` and
+  POST `/api/v1/models/catalog/refresh`, `llm.js` `openRouterTarget`, `smart-model-pick.js`
+  `setSmartModel`, `people.js`; app `ui/settings/ModelCatalog.kt`, `SmartModel.kt` CatalogSearch).**
+  The owner: one picker that pulls in as many models as possible and keeps itself up to date. Under
+  the person's own choices (sign ins, big models at home), the screen has a search box over the hub's
+  catalog. The hub pulls OpenRouter's public list (GET https://openrouter.ai/api/v1/models, no key)
+  once a day, checked every hour from two minutes after it starts, and keeps it in
+  `<data>/model-catalog.json`; a failed pull keeps the last list. It also asks for the models
+  OpenRouter runs on Cerebras's and Groq's own chips (`?providers=Cerebras`, `?providers=Groq`; a
+  list as long as the whole one means the filter was ignored and is dropped) and adds a row for each,
+  id `openrouter:<slug>@cerebras` or `@groq`: `llm.js` then sends `provider: { order: [chip],
+  allow_fallbacks: true }`, so the chip is asked first and another provider answers when it is down.
+  Neither company has a sign in, only keys to paste, so they come through the OpenRouter connect and
+  nobody handles a key. Grok (xAI) is an ordinary OpenRouter row. Only text models are listed. Each
+  row has the price per million tokens (null for chip rows, whose own price the list does not give),
+  the context length, and ΠAN's own cloud bench numbers where we have them (`cloud-bench-reference.json`,
+  16 models: right % and seconds) or "Not tested by ΠAN yet." Search: every word must be in the name,
+  id, maker or source, any case; ready rows first, then the person's own, then tested cloud rows by
+  how often right, then the rest. A cloud row is ready only when OpenRouter is connected, else it says
+  to connect it; picking one saves it as `smart_model` like any other choice (`setSmartModel` takes
+  any OpenRouter row of the catalog once connected). A person's device may read the catalog
+  (PERSON_ALLOW); picking stays the owner's. First real pull, Dec 6: 464 OpenRouter models, 2 on
+  Cerebras, 6 on Groq, all 16 benched models matched. Tests: `__tests__/model-catalog.test.js` (9),
+  app `ModelCatalogTest` (4). Not yet on the hub or a phone.
+
 - **Memory's drop down: Memory, Data dividend, Reports (app 0.5.63 / versionCode 192, hub Craft 110,
   Nov 27; tasks 1092, 1093, 1095).** The Memory title is a drop down once Memory is open (same lock;
   `ui/memory/MemoryParts.kt`). **Reports**: faults ΠAN noticed in itself, newest first, from the
