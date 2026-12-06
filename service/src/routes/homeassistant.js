@@ -23,6 +23,31 @@ function fail(res, err) {
 
 router.get('/status', (req, res) => res.json({ ok: true, ...haStatus() }));
 
+// Connect from the phone (ha-connect.js, board 1278): ΠAN finds HA, the owner signs in once with
+// their own HA login, ΠAN keeps a key of its own. The password is never kept or logged.
+// GET  /home    -> { connected, found, has_key, switches, lights, missing: [{ name, since }] }
+// POST /sign-in { username, password } or { flow_id, code } -> { ok, connected, need, flow_id, error }
+const ownerOnly = (req, res, next) => (req.user?.role === 'owner' ? next() : res.status(403).json({ ok: false, error: 'owner only' }));
+router.get('/home', ownerOnly, async (req, res) => {
+  try {
+    const { connectState } = await import('../ha-connect.js');
+    const { missingNow } = await import('../ha-watch.js');
+    const s = await connectState();
+    let switches = 0, lights = 0;
+    if (s.enabled) {
+      try { const all = await listEntities(); switches = all.filter((e) => e.domain === 'switch').length; lights = all.filter((e) => e.domain === 'light').length; } catch {}
+    }
+    res.json({ ok: true, connected: s.connected, enabled: s.enabled, found: s.found, has_key: s.has_key, switches, lights, missing: missingNow() });
+  } catch (err) { fail(res, err); }
+});
+router.post('/sign-in', ownerOnly, async (req, res) => {
+  const { signIn } = await import('../ha-connect.js');
+  const { username, password, flow_id, code } = req.body || {};
+  const r = await signIn({ username, password, flow_id, code });
+  console.log(`[HA] sign in from ${req.headers['x-device-name'] || req.ip}: ${r.connected ? 'connected' : r.need ? `needs ${r.need}` : r.error || 'no'}`);
+  res.status(r.ok ? 200 : 400).json(r);
+});
+
 router.get('/entities', async (req, res) => {
   try {
     const domain = req.query.domain ? String(req.query.domain) : null;

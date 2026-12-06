@@ -275,6 +275,8 @@ export async function startHaEventStream() {
     if (msg.type === 'event' && msg.event?.event_type === 'state_changed') {
       const { entity_id, new_state, old_state } = msg.event.data || {};
       if (!entity_id) return;
+      // Plugs and lights that drop off get reconnected in the background (ha-watch.js, board 1278).
+      import('./ha-watch.js').then((w) => w.noteState(entity_id, new_state?.state, new_state?.attributes?.friendly_name)).catch(() => {});
       const domain = String(entity_id).split('.')[0];
       if (!domains.has(domain)) return;
 

@@ -32,10 +32,10 @@ t('backup turn', () => {
   assert.equal(p.hub_ms, 925 + 1855);
   assert.equal(p.first_out_ms, 16785);
   assert.equal(p.model_first_ms, 16785 - 2780);
-  assert.equal(p.model, 'Claude Haiku');
+  assert.equal(p.model, 'Claude Haiku 5.5');
   assert.match(p.why, /missed its time/);
   assert.equal(p.tier, 'cloud');
-  assert.equal(p.model_tier_label, 'Cloud: Claude Haiku');
+  assert.equal(p.model_tier_label, 'Cloud: Claude Haiku 5.5');
 });
 
 t('world path names the bigger model', () => {

@@ -112,7 +112,7 @@ await t('voice picks name each role by where it runs', () => {
   const s = { voice_student_model: '"reader:syrinx-lfm-r24:latest"', voice_student_backup: '', voice_hub_paths: 'all',
     voice_hub_paths_model: '', voice_world_model: 'ollama:pan-gemma-r4:latest' };
   const p = D.voicePicks((k) => s[k] || '', 'anthropic:claude-sonnet-5-5');
-  assert.deepEqual(p, { voice: 'Hub: Syrinx, the voice model', backup: null, bigger: 'Hub: Gemma, tuned', smart: 'Cloud: Claude Sonnet' });
+  assert.deepEqual(p, { voice: 'Hub: Syrinx, the voice model', backup: null, bigger: 'Hub: Gemma, tuned', smart: 'Cloud: Claude Sonnet 5.5' });
   // A bench only model is not his.
   assert.equal(D.voicePicks((k) => ({ voice_world_model: 'bench=ollama:x:latest' })[k] || '', 'cli:codex').bigger, null);
 });

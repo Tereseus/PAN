@@ -448,6 +448,8 @@ fun SettingsScreen(
             // What is running now (owner's devices, only while something runs), then How ΠAN works
             // (TierCards.kt, task 1131), then how the hub is doing (Diagnostics.kt, app 0.5.71, for everyone).
             MachinesCard(viewModel)
+            // Home Assistant: connected or not, what it can switch, devices that dropped off (HomeCard.kt, board 1278).
+            HomeCard(viewModel)
             RunningNowCard(viewModel)
             }
             if (page == "about") {

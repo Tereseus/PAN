@@ -15,14 +15,26 @@ export function noteAnswer(turn, model) {
 }
 export function answeredBy(turn) { return answered.get(turn) || null; }
 
-/** A model id in plain words. */
+/**
+ * The version in a Claude model id: "claude-sonnet-5-5" and "anthropic/claude-sonnet-5.5" -> "5.5",
+ * "claude-haiku-4-5-20251001" -> "4.5" (the date is not a version). '' when the id has none.
+ */
+export function claudeVersion(id) {
+  const m = String(id || '').match(/(?:haiku|sonnet|opus|fable)[-.](\d{1,2})(?:[-.](\d{1,2}))?(?!\d)/i);
+  return m ? (m[2] ? `${m[1]}.${m[2]}` : m[1]) : '';
+}
+
+/** A model id in plain words. A Claude model says its version (the owner asked for it, Dec 6). */
 export function modelName(id) {
   const m = String(id || '');
   if (!m) return '';
   if (/syrinx/i.test(m)) return 'Syrinx, the voice model';
-  if (/haiku/i.test(m)) return 'Claude Haiku';
-  if (/sonnet/i.test(m)) return 'Claude Sonnet';
-  if (/opus/i.test(m)) return 'Claude Opus';
+  const v = claudeVersion(m);
+  const claude = (family) => `Claude ${family}${v ? ' ' + v : ''}`;
+  if (/haiku/i.test(m)) return claude('Haiku');
+  if (/sonnet/i.test(m)) return claude('Sonnet');
+  if (/opus/i.test(m)) return claude('Opus');
+  if (/fable/i.test(m)) return claude('Fable');
   if (/^cli:codex/.test(m)) return 'Codex';
   if (/^cli:agy/.test(m)) return 'Gemini';
   if (/pan-gemma/i.test(m)) return 'Gemma, tuned (on your computer)';

@@ -72,9 +72,9 @@ const TERMINAL_CHOICES = {
 };
 
 const CLAUDE_CHOICES = [
-  { id: DEFAULT_SMART_MODEL, name: 'Claude Sonnet', note: 'Your Claude sign in. The best all round.' },
-  { id: 'anthropic:claude-haiku-5-5', name: 'Claude Haiku', note: 'Your Claude sign in. The quickest Claude, a little less careful. Uses your plan the least.' },
-  { id: 'anthropic:claude-opus-5-5', name: 'Claude Opus', note: 'Your Claude sign in. The most careful, a little slower to start. Uses up your plan the fastest.' },
+  { id: DEFAULT_SMART_MODEL, name: 'Claude Sonnet 5.5', note: 'Your Claude sign in. The best all round.' },
+  { id: 'anthropic:claude-haiku-5-5', name: 'Claude Haiku 5.5', note: 'Your Claude sign in. The quickest Claude, a little less careful. Uses your plan the least.' },
+  { id: 'anthropic:claude-opus-5-5', name: 'Claude Opus 5.5', note: 'Your Claude sign in. The most careful, a little slower to start. Uses up your plan the fastest.' },
 ];
 
 // Only a big model counts: ΠAN's own small ones (the hub's primary model, the background and

@@ -13,6 +13,12 @@
 
 import { recordTiming } from './voice-timing.js';
 import { turnOf } from './bench-context.js';
+import { noteAnswer, answeredBy } from './turn-parts.js';
+
+// Calls inside a turn whose words ARE the reply he hears, though they are not the router's own
+// call: holding the floor while he thinks, and the cloud's answer to a plain question. Without
+// this the reply's label read "Hub: no model" though Claude had answered (the owner, Dec 6).
+const ANSWERING = new Set(['router-floor-hold', 'router-world-cloud']);
 
 const AFTER_TURN_MS = 3000;   // the speaker is still going and the next line may come: counted as the turn
 const turns = [];             // { turn, device, bench, start, end }
@@ -43,6 +49,7 @@ export function noteModelCall({ caller, model, started_at, input_tokens = 0, out
     if (typeof started_at !== 'number') return [];
     const own = turnOf();
     if (own && caller === 'router') return [];   // the turn's own answer: already in its rows
+    if (own && ANSWERING.has(caller) && model && !answeredBy(own.turn)) noteAnswer(own.turn, model);
     const hits = own
       ? turnsDuring(started_at, now).filter((t) => t.turn === own.turn)
       : turnsDuring(started_at, now);

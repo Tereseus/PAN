@@ -6392,3 +6392,35 @@ wired to the USB and Bluetooth events or the hello). Tests: `__tests__/android-s
 the hello over the cable (the phone's cable port 7796, signed with a key from the hub), the USB state
 and Bluetooth receivers calling `AutoTether.decide`, the reboot restart over home Wi-Fi, and an adb
 client in the app.
+
+- **Connect Home Assistant from the phone, and plugs that drop off come back by themselves (Dec 6,
+  board 1278; app 0.5.123, hub Craft 265; hub `ha-connect.js`, `ha-watch.js`,
+  `routes/homeassistant.js` /home and /sign-in, `home-assistant.js`; app `HomeCard.kt`).** The owner
+  asked ΠAN to turn on his theater and it said Home Assistant was not set up, though HA had run in a
+  Hyper-V VM on the hub for months: it serves on port 80 there (reached through the hub's port
+  forward), ΠAN only looked on 8123, and ΠAN never had a key. Now ΠAN finds HA by itself (the saved
+  address, then 127.0.0.1:8123, 127.0.0.1, homeassistant.local, each checked by HA's own manifest).
+  Settings > ΠAN has a **Your home** card: connected or not, how many plugs, switches and lights ΠAN
+  can drive, and a **Connect Home Assistant** button. The person signs in once with their own HA
+  name and password (and a code if HA asks for one) on ΠAN's own screen; the hub runs HA's own sign
+  in (`/auth/login_flow`, `/auth/token`), makes a long-lived key of ΠAN's own over HA's websocket,
+  revokes the short sign in, and keeps only the key (`hass_token`, stripped from settings reads).
+  The password is never kept or logged. Nothing to copy. **Plug watcher:** a switch or light that
+  turns "unavailable" in HA's event stream is retried in the background: after 5 minutes ΠAN asks
+  HA to reconnect it (`homeassistant.reload_config_entry`), after 20 minutes still missing it tells
+  him once, in plain words, as an alert; the card lists what is missing now. A device that fell off
+  the Wi-Fi cannot be brought back from the hub, and the alert says so. Tried: HA found at
+  127.0.0.1 on the hub, HA starts a sign in for ΠAN's client, the card and sign in screen on the
+  test Pixel. Tests: `ha-connect.test.js` (3). Still to do: Tapo added inside HA with his TP-Link
+  sign in; for a new person ΠAN does HA's first setup itself in the background.
+
+- **Model labels say the version, and Claude's replies are no longer labelled "no model" (Dec 6;
+  `turn-parts.js` claudeVersion, `turn-watch.js`, `smart-model-pick.js`).** The owner, by voice:
+  the reply label said "Claude Sonnet" with no number, and some replies said "Hub: no model" though
+  a model had answered. Every Claude name now carries its version from the model id ("Cloud: Claude
+  Sonnet 5.5", "Claude Haiku 4.5" for a dated id; the date is not read as a version), on reply labels,
+  in the health page and in the smart model list. The "no model" replies were the quick reply
+  while he is still thinking (router-floor-hold) and the cloud answer to a plain question
+  (router-world-cloud): their words are the reply, but they were logged as side calls and never
+  noted as the answer. turn-watch.js now notes them as the turn's answer when nothing else did.
+  41 of his recent turns carried the wrong label. Tests: turn-parts (9), diagnostics (10), turn-watch.
