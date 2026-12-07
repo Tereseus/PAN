@@ -228,3 +228,8 @@ installer/dist/
 # Private word list for the pre-commit scrub check (service/scripts/scrub-check.mjs).
 # It is itself private, so it never leaves this machine.
 service/scripts/.scrub-words.local
+
+# Working notes and scratch, kept local (Dec 7)
+*HANDOFF*.md
+.playwright-mcp/
+tmp_*.json
