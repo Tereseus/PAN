@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { grantSearch, turnRecord, turnOfKey, noteToolPrompt, withEffects, turnEffects, toolsDid, searchLine,
   SMART_TOOL_NAMES, SMART_TOOLS_ALLOWED, MEMORY_TOOL_ALLOWED, memoryMcpConfig } from '../memory-tool.js';
-import { TOOLS, gateFor, runTool, threadRows, claudeMessageRows } from '../smart-tools.js';
+import { TOOLS, gateFor, runTool, threadRows, claudeMessageRows, heldAct, dropHeld, readBackAsked, readBackQuestion } from '../smart-tools.js';
 import { readyArgs } from '../smart-ready.js';
 import { sdkPlainOptions } from '../llm.js';
 import { carriesDeed, checkReceipt } from '../action-receipt.js';
@@ -72,7 +72,8 @@ describe('the safety gate, as the voice path has it', () => {
     const rec = his(); rec.outside = true;
     const no = gateFor(rec, { intent: 'smart_tool', what: 'send "hi" to the PAN thread' });
     expect(no).toMatch(/I would send "hi" to the PAN thread/);
-    expect(no).toMatch(/ask for it himself/);
+    // No call to hold (no read-back possible): said plainly, never "ask again".
+    expect(no).toMatch(/he can do it himself/);
   });
   it('outside text still in the talk: says asking again will not help (report 119)', () => {
     const rec = his(); rec.outside = true; rec.outsideInTalk = true;
@@ -80,6 +81,25 @@ describe('the safety gate, as the voice path has it', () => {
     expect(no).toMatch(/I would send "hi" to the PAN thread/);
     expect(no).toMatch(/asking again will not change it/);
     expect(no).not.toMatch(/ask for it himself/);
+  });
+  it('outside text: the act is held and ΠAN asks his yes itself (read-back, board 1296)', () => {
+    const rec = his(); rec.outside = true; rec.device_id = 'unit-rb'; rec.turn_id = 'turn-rb'; rec._call = { name: 'send_to_thread', args: { thread: 'Mint', text: 'add the new demands' } };
+    const no = gateFor(rec, { intent: 'smart_tool', what: 'take on "add the new demands"' });
+    expect(no).toMatch(/needs his yes/);
+    expect(heldAct('unit-rb')).toMatchObject({ name: 'send_to_thread', q: 'Shall I send this to your Mint thread: "add the new demands"?' });
+    expect(readBackAsked('turn-rb')).toBe('Shall I send this to your Mint thread: "add the new demands"?');
+    expect(readBackAsked('turn-rb')).toBe(null);
+    // His yes to that read-back: the gate lets the same act through.
+    rec.readBackYes = true;
+    expect(gateFor(rec, { intent: 'smart_tool', what: 'take on "add the new demands"' })).toBeNull();
+    // Another voice never, yes or not.
+    expect(gateFor({ ...rec, voice_his: false }, { intent: 'smart_tool', what: 'x' })).toMatch(/not your voice/);
+    dropHeld('unit-rb');
+    expect(heldAct('unit-rb')).toBe(null);
+  });
+  it('a read-back question too long to check is not asked', () => {
+    expect(readBackQuestion('send_to_thread', { thread: 'A', text: 'x'.repeat(300) }).length).toBeGreaterThan(220);
+    expect(readBackQuestion('home_switch', {}, { intent: 'home', target: 'desk lamp', action: 'on' })).toBe('Shall I switch desk lamp on?');
   });
   it('home switches take the same gate', () => {
     const rec = his(); rec.outside = true;

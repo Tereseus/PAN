@@ -1,0 +1,170 @@
+{
+  "about": "Labelled example lines for read-back.js (board 1296, Dec 7 2026): after ΠAN asks 'Shall I ...?', 'yes' agrees, 'no' refuses or holds it, 'other' moves on to something else. Made-up lines, written Dec 7 2026, none of them said by anyone. Matched by the hub's embedder, never by words. Add lines, never rules.",
+  "classes": {
+    "yes": "agrees: do it, go ahead",
+    "no": "refuses or holds it: don't, cancel, not now, wait",
+    "other": "neither: a new question, a statement, talk about something else"
+  },
+  "lines": {
+    "en": {
+      "yes": [
+        "yes",
+        "yeah",
+        "yep, do it",
+        "sure, go ahead",
+        "yes please",
+        "okay do it",
+        "go for it",
+        "that's right, send it",
+        "absolutely",
+        "yes, show it",
+        "uh huh, yeah",
+        "correct, go",
+        "sure, why not",
+        "yes, put it up",
+        "yep, show me",
+        "yes do that",
+        "alright, yes",
+        "yeah, that one"
+      ],
+      "no": [
+        "no",
+        "nope",
+        "don't",
+        "no, cancel that",
+        "not now",
+        "wait, hold on",
+        "no, stop",
+        "forget it",
+        "never mind",
+        "no thanks",
+        "don't send that",
+        "leave it"
+      ],
+      "other": [
+        "what time is it",
+        "how is the weather tomorrow",
+        "I'm going to the kitchen",
+        "tell me about the news",
+        "who was that on the phone",
+        "set a timer for five minutes",
+        "what did the thread say",
+        "that song is great",
+        "why is it so slow",
+        "where is my phone",
+        "show me the map",
+        "open my email",
+        "play the radio",
+        "turn on the kitchen light",
+        "read me the headlines",
+        "send a message to my sister",
+        "show me the photos from today",
+        "what's on my calendar",
+        "how much is a flight to Rome",
+        "I need to get groceries",
+        "why is the sky blue",
+        "what was that about",
+        "what's the capital of Kenya",
+        "remind me to call the bank",
+        "who won the game last night",
+        "take a picture",
+        "start the navigation home",
+        "the coffee is cold",
+        "find the closest pharmacy",
+        "explain that again",
+        "warm",
+        "the kitchen",
+        "hello",
+        "okay so anyway",
+        "hmm",
+        "right now I'm busy with something"
+      ]
+    },
+    "el": {
+      "yes": [
+        "ναι",
+        "ναι, κάν' το",
+        "εντάξει, προχώρα",
+        "σωστά, στείλ' το"
+      ],
+      "no": [
+        "όχι",
+        "μην το κάνεις",
+        "άσ' το",
+        "όχι τώρα"
+      ],
+      "other": [
+        "τι ώρα είναι",
+        "πώς θα είναι ο καιρός αύριο",
+        "πάω για ύπνο",
+        "δείξε μου τον χάρτη",
+        "βάλε μουσική",
+        "ποιος κέρδισε χθες"
+      ]
+    },
+    "ja": {
+      "yes": [
+        "はい",
+        "うん、やって",
+        "お願い",
+        "いいよ、送って"
+      ],
+      "no": [
+        "いいえ",
+        "やめて",
+        "今はいい",
+        "ちょっと待って"
+      ],
+      "other": [
+        "今何時",
+        "明日の天気は",
+        "お腹すいた",
+        "地図を見せて",
+        "音楽をかけて",
+        "写真を撮って"
+      ]
+    },
+    "es": {
+      "yes": [
+        "sí",
+        "sí, hazlo",
+        "dale"
+      ],
+      "no": [
+        "no",
+        "no lo hagas",
+        "ahora no"
+      ],
+      "other": [
+        "qué hora es",
+        "cómo estará el tiempo mañana"
+      ]
+    },
+    "de": {
+      "yes": [
+        "ja",
+        "ja, mach das"
+      ],
+      "no": [
+        "nein",
+        "lass das"
+      ],
+      "other": [
+        "wie spät ist es"
+      ]
+    },
+    "fr": {
+      "yes": [
+        "oui",
+        "oui, vas-y"
+      ],
+      "no": [
+        "non",
+        "laisse tomber"
+      ],
+      "other": [
+        "quelle heure est-il"
+      ]
+    }
+  }
+}

@@ -45,7 +45,9 @@ import { REPORT_MAX, reportFrom, startsWithShow, spokenFromReport, sendReport } 
 import { noteAnswerer, keptAsAnswered } from './answered-by.js';
 import { scrubLevel } from './scrub-level.js';
 import { smartContext, memoryTurn } from './smart-context.js';
-import { turnEffects, toolsDid } from './memory-tool.js';
+import { turnEffects, toolsDid, turnRecord, withEffects } from './memory-tool.js';
+import { heldAct, dropHeld, runHeld, readBackAsked } from './smart-tools.js';
+import { readConfirm } from './confirm-ask.js';
 import { talkSheetStart, talkSheetActs, talkSheetReply, talkSheetMode, talkSheetAfter } from './talk-sheet/index.js';
 import { projectTurn, projectAnswerModel, projectReply, projectListTurn } from './projects.js';
 import { recordTiming, step } from './voice-timing.js';
@@ -3834,7 +3836,47 @@ function playAsk(text) {
 // Nothing waits on it and it changes no reply; a new turn stops a shadow read in flight, and no shadow
 // read starts while a turn is still being answered (car drive Dec 2: a shadow read 6 s after the turn
 // began ran beside the hub model's read and the reply took 8.7 s).
+// The read-back (board 1296, the owner Dec 7). An act his smart model wanted while outside text was
+// in front of it is held by code (smart-tools.js holdForYes) and this turn's reply ends with ΠAN's own
+// question, "Shall I ...?". His next line: yes (by meaning, confirm-ask.js) in his voice does exactly
+// the held act; no drops it; anything else drops it and the line is answered as usual.
 export async function* routeStream(text, context = {}) {
+  const dev = context.device_id;
+  const held = dev ? heldAct(dev) : null;
+  if (held) {
+    const other = context.person || context.voice_his === false || context.wearer === false;
+    const said = other ? 'other' : await readConfirm(text);
+    dropHeld(dev);
+    if (said === 'yes' || said === 'no') {
+      let say = "Okay, I won't.";
+      let rec = null;
+      if (said === 'yes') {
+        rec = turnRecord(context, text);
+        const r = await runHeld(dev, rec, held);
+        const msg = String(r?.content?.[0]?.text || '').trim();
+        say = !r ? "That didn't work, it was gone." : r.isError ? `That didn't work: ${msg.slice(0, 160)}` : "Okay, I'm on it.";
+      }
+      try { recordTiming({ turn: context.turn_id, device: dev, stage: 'path', path: `read_back_${said}` }); } catch {}
+      insertRouterEvent(text, 'query', say, context);
+      const result = { intent: 'query', response: say, addressed: 0.95, importance: 0.4 };
+      try { result.prosody = planProsody(result); } catch {}
+      yield { type: 'chunk', text: say };
+      yield rec ? withEffects({ type: 'done', result }, rec) : { type: 'done', result };
+      return;
+    }
+  }
+  for await (const ev of routeStreamMain(text, context)) {
+    const q = ev?.type === 'done' ? readBackAsked(context.turn_id) : null;
+    if (q) {
+      yield { type: 'chunk', text: ` ${q}` };
+      yield { ...ev, result: { ...(ev.result || {}), response: `${String(ev.result?.response || '').trim()} ${q}`.trim() } };
+      continue;
+    }
+    yield ev;
+  }
+}
+
+async function* routeStreamMain(text, context = {}) {
   const wantTok = wantTurnStarted();
   // The talk sheet's command line for this turn is written once the turn has ended (talk-sheet/,
   // board 1206): the reply never waits for it.

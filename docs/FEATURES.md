@@ -6483,3 +6483,17 @@ client in the app.
   cannot be done by voice right now and he can do it himself, and never to ask again. The gate
   itself is unchanged; how such a send could go through (a read-back and yes, or a meaning match to
   his own line) waits on the owner. Test: `smart-tools.test.js` (22).
+- **The read-back: his yes lets an act through (Dec 7, board 1296, the owner chose it; hub Craft
+  273; `smart-tools.js` holdForYes, heldAct, runHeld, readBackAsked; `confirm-ask.js`,
+  `confirm-labels.json`; `router.js routeStream`).** After a photo, a screenshot or a page was in
+  front of his smart model, every act was refused for many turns. Now the act it wanted (the tool and
+  its exact arguments) is held by code for his device for 3 minutes, and the turn's reply ends with
+  ΠAN's own question, built by code from those arguments ("Shall I send this to your X thread:
+  "..."?", "Shall I switch the desk lamp on?"); the model is told to say only that it needs his yes
+  and never words the question, so text it read cannot make it ask one thing and do another. A
+  question over 220 characters is not asked (he could not check it). His next line is read by
+  meaning (yes, no, other; 3 nearest, lead 0.03): yes in his voice runs exactly the held act ("Okay,
+  I'm on it", or what failed), no drops it ("Okay, I won't."), anything else or another voice drops
+  it and the line is answered as usual. Held-out bench: 7 of 8 yes, 7 of 8 no, 16 of 16 other lines,
+  no other line read as yes. Through the router with a made-up switch: yes ran the held act in 38 ms,
+  no dropped it, another voice did nothing. Tests: `smart-tools.test.js` (24), `confirm-ask.test.js` (2).

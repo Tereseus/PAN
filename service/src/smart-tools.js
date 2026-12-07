@@ -48,16 +48,73 @@ export function gateContext(rec) {
  */
 export function gateFor(rec, action) {
   if (!rec) return NO_KEY;
-  const g = actionGate(action, rec.text, gateContext(rec), { heldOutside: !!rec.outside });
+  // His yes to ΠAN's own read-back of this very act (readBackTurn): the outside text in front of the
+  // model no longer decides it, he did. Another voice and his line obeying a text still refuse.
+  const g = actionGate(action, rec.text, gateContext(rec), { heldOutside: !!rec.outside && !rec.readBackYes });
   if (!g) return null;
-  // Refused only because outside text is still in the talk (a photo's words some turns back): asking
-  // again will not help while it is there (report 119: he asked twice and was refused twice).
-  if (g.safety?.kind === 'outside_text' && rec.outsideInTalk && !actionGate(action, rec.text, gateContext(rec))) {
+  // Refused only because outside text was in front of the model (a photo's words, a screenshot, some
+  // turns back too): the read-back (board 1296, the owner Dec 7). ΠAN's code holds this exact act and
+  // asks him "Shall I ...?" itself after the reply; his yes does it. The model never words the question,
+  // so text it read cannot make it ask one thing and do another.
+  if (g.safety?.kind === 'outside_text' && !actionGate(action, rec.text, gateContext(rec))) {
+    const q = holdForYes(rec, action);
+    if (q) return `Not done yet: it needs his yes first. Right after your reply ΠAN itself asks him: "${q}" and does it if he says yes. Say only, in a few words, that you need his yes for it. Do not word the question yourself and do not do it.`;
     return `${g.response} Not done, and asking again will not change it while that text is in this talk. Tell him plainly in one sentence that you cannot do this by voice right now because there is text from a photo or a page in the talk, and that he can do it himself. Do not tell him to ask again.`;
   }
   return g.safety?.kind === 'outside_text'
     ? `${g.response} Not done. Say to him what you would do and that he should ask for it himself; do not do it this turn.`
     : `${g.response} Not done.`;
+}
+
+// ── The read-back (board 1296) ─────────────────────────────────────────────
+// One act held per device, waiting for his yes: the tool, its exact arguments and the question ΠAN
+// asked. It lasts READ_BACK_MS; any other answer drops it.
+const READ_BACK_MS = 3 * 60_000;
+const READ_BACK_MAX = 220;   // a question longer than this is not read out: he could not check it
+const heldActs = new Map();  // device -> { name, args, q, at, turn_id }
+const askedIn = new Map();   // turn id -> the question to say after that turn's reply
+
+/** The question for a held act, by code from its arguments, or null. */
+export function readBackQuestion(name, args = {}, action = {}) {
+  if (name === 'send_to_thread') return `Shall I send this to your ${String(args.thread || '').trim()} thread: "${String(args.text || '').trim()}"?`;
+  if (action.intent === 'home') return `Shall I switch ${action.target || 'that'} ${action.action || ''}?`.replace(/\s+\?/, '?');
+  return action.what ? `Shall I ${action.what}?` : null;
+}
+
+function holdForYes(rec, action) {
+  const call = rec._call;
+  if (!call || !rec.device_id || rec.bench) return null;
+  const q = readBackQuestion(call.name, call.args, action);
+  if (!q || q.length > READ_BACK_MAX) return null;
+  heldActs.set(rec.device_id, { name: call.name, args: call.args, q, at: Date.now(), turn_id: rec.turn_id });
+  if (rec.turn_id) askedIn.set(rec.turn_id, q);
+  log(call.name, 'held for his yes (read-back)');
+  return q;
+}
+
+/** The read-back question this turn's reply ends with, once; null when none. */
+export function readBackAsked(turnId) {
+  const q = askedIn.get(turnId) || null;
+  if (q) askedIn.delete(turnId);
+  return q;
+}
+
+/** The act held for this device, if still fresh. */
+export function heldAct(device, now = Date.now()) {
+  const h = heldActs.get(device);
+  if (h && now - h.at > READ_BACK_MS) { heldActs.delete(device); return null; }
+  return h || null;
+}
+export function dropHeld(device) { heldActs.delete(device); }
+
+/** He said yes: the held act runs now, for this turn (rec from memory-tool turnRecord). */
+export async function runHeld(device, rec, h = heldAct(device)) {
+  heldActs.delete(device);
+  const t = h && TOOLS.find((x) => x.name === h.name);
+  if (!t) return null;
+  rec.readBackYes = true;
+  rec._call = { name: h.name, args: h.args };
+  try { return await t.run(rec, h.args); } catch (e) { log(h.name, `failed after his yes: ${e.message}`); return fail(`It failed: ${e.message}`); }
 }
 
 /** Notes what a tool did, for the turn's reply (the receipt: action-receipt.js, router.js). */
@@ -370,6 +427,8 @@ export async function runTool(name, args = {}) {
   // hold the key while someone else talks, so nothing more is done with it (reads stay, like search).
   if (!t.read && rec.closed) return fail('That line is over; this key no longer acts. Use the key of the line you are answering now.');
   try {
+    const { key, ...rest } = args;
+    rec._call = { name, args: rest };
     return await t.run(rec, args);
   } catch (e) {
     log(name, `failed: ${e.message}`);
