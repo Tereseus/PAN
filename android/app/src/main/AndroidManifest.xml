@@ -54,7 +54,8 @@
 
     <application
         android:name=".PanApplication"
-        android:allowBackup="true"
+        android:allowBackup="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:label="ΠAN"
@@ -155,10 +156,11 @@
                 android:resource="@xml/widget_load_info" />
         </receiver>
 
-        <!-- FileProvider for camera photo URIs -->
+        <!-- FileProvider for camera photo URIs, updates and reports. The authority follows the
+             package: dev.pan.app on debug builds, com.thepanproject.pan on release. -->
         <provider
             android:name="androidx.core.content.FileProvider"
-            android:authorities="dev.pan.app.fileprovider"
+            android:authorities="${applicationId}.fileprovider"
             android:exported="false"
             android:grantUriPermissions="true">
             <meta-data

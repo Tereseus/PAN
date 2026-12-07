@@ -89,7 +89,10 @@ export const ACTIONS = {
   grant_secure_settings: {
     level: 'act',
     check: () => '',
-    argv: () => ['pm', 'grant', 'dev.pan.app', 'android.permission.WRITE_SECURE_SETTINGS'],
+    // The device runs its own copy of this (ShellCommands.kt) with its own package name: dev.pan.app
+    // on debug builds, com.thepanproject.pan on the public release build. Only the action name and
+    // arguments go to the device, never this list, so the hub names no package here.
+    argv: () => ['pm', 'grant', '<this app>', 'android.permission.WRITE_SECURE_SETTINGS'],
     say: () => 'let ΠAN change secure settings (it needs this to start its shell again after a restart)',
   },
 };

@@ -11,8 +11,10 @@
 //
 // The hub's first real run listens on a UDP port, so Windows asks about the firewall.
 // PAN Setup adds that rule; nobody else should click it on someone's behalf.
-// --open-router-port changes the router's port forwarding, so it is off unless PAN Setup
-// turns it on after the person agrees. The mapping is dropped again when the hub stops.
+// --open-router-port changes the router's port forwarding. It is off unless the launcher passes it;
+// PAN's own launchers (windows/start-pan-link.bat, installer/windows/launch-plan.cjs) pass it, so
+// ΠAN Link opens its port by itself (the owner, Dec 7 2026). The mapping is dropped again when the
+// hub stops.
 // The hub publishes its addresses on Pkarr's relays, encrypted and signed, once a device
 // is paired (record.go), so devices find it after an address change; --address-record=false
 // turns that off.

@@ -233,3 +233,14 @@ service/scripts/.scrub-words.local
 *HANDOFF*.md
 .playwright-mcp/
 tmp_*.json
+C:Users*
+Temp*.json
+Temp*.txt
+tasks-tmp.json
+temp-tasks.json
+pan-shell-*.log
+temp_photos/
+tmp-eval-*
+sessions/*
+!sessions/README.md
+android/.kotlin/

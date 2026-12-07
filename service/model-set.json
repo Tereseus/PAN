@@ -1,5 +1,5 @@
 {
-  "about": "The models a PAN on someone's own computer runs. PAN Setup reads this to know what to download; PAN reads it to point its settings at what arrived (src/model-set.js). Everything comes straight from the publisher to the person's computer: Ollama's library, or Hugging Face for PAN's own two. Nothing is hosted by PAN and none of it needs an account.",
+  "about": "The models a PAN on someone's own computer runs, the same stack as the owner's hub. PAN Setup reads this to know what to download; PAN reads it to point its settings at what arrived (src/model-set.js). Everything comes straight from the publisher to the person's computer: Ollama's library, llama.cpp's GitHub releases, or Hugging Face. Nothing is hosted by PAN and none of it needs an account.",
   "ollama": {
     "installer": "https://ollama.com/download/OllamaSetup.exe",
     "signer": "Ollama Inc.",
@@ -9,60 +9,64 @@
       "sums": "https://github.com/ollama/ollama/releases/latest/download/sha256sum.txt"
     }
   },
+  "llama": {
+    "about": "llama.cpp's own llama-server, which runs the voice reader and the hub model (src/steward.js modelServerExe). On the hub it read prompts more than twice as fast as the copy Ollama ships. PAN Setup puts it in <install>/llama and writes its path to install.json (llamaServer); the setting model_server_exe points at it. CPU build, no graphics card needed.",
+    "version": "b12284",
+    "licence": "MIT (ggml-org llama.cpp)",
+    "windows": {
+      "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12284/llama-b12284-bin-win-cpu-x64.zip",
+      "size": 25058030,
+      "sha256": "6b3d2c7034b0c0bac65aa0524ddf01ba9c2b622ce7e32675976df642627defa9"
+    },
+    "linux": {
+      "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12284/llama-b12284-bin-ubuntu-x64.tar.gz",
+      "size": 23284029,
+      "sha256": "50b5f85d45f8ddc7179d1b9b65de6534fbb18dc075942413238cb3471570123f"
+    }
+  },
   "sets": {
-    "light": "a computer with less than 24 GB of memory: one stock model does the sorting too",
-    "full": "24 GB or more"
+    "light": "a computer with less than 24 GB of memory: the same text models, English speech only, the small translator",
+    "full": "24 GB or more: adds the speech models for other languages and the bigger translator"
   },
   "models": [
     {
       "role": "talk",
-      "name": "syrinx-lfm-r15:latest",
+      "name": "syrinx-lfm-r24:latest",
       "what": "Talks to you. PAN's own tuned model, small enough to answer in a fifth of a second with no graphics card.",
       "from": "own",
-      "file": "syrinx-lfm-r15.gguf",
-      "gb": 1.3,
+      "file": "syrinx-lfm-r24.gguf",
+      "gb": 1.2,
       "sets": [
         "light",
         "full"
       ],
-      "licence": "LFM Open License v1.0 (Liquid AI)"
+      "licence": "LFM Open License v1.0 (Liquid AI): free for commercial use while the company using it makes under USD 10M a year; above that a paid licence from Liquid AI",
+      "download": {
+        "repo": "TODO: owner's Hugging Face repo",
+        "rev": "TODO: commit of the published file",
+        "file": "syrinx-lfm-r24.gguf",
+        "sha256": "TODO: sha256 of the published file"
+      }
     },
     {
       "role": "questions",
-      "name": "pan-phi-r1:latest",
-      "what": "Answers real questions: facts, how things work, search results.",
+      "name": "pan-gemma-r4:latest",
+      "what": "Answers real questions (facts, how things work, search results), runs the background jobs and backs the talking model up.",
       "from": "own",
-      "file": "pan-phi-r1.gguf",
-      "gb": 2.5,
+      "file": "pan-gemma-r4.gguf",
+      "gb": 3.2,
       "sets": [
         "light",
         "full"
       ],
-      "standIn": "phi4-mini:3.8b",
-      "licence": "MIT (Microsoft Phi-4 mini, tuned by PAN)"
-    },
-    {
-      "role": "backup",
-      "name": "gemma4:e2b",
-      "what": "Background jobs, and the backup when the talking model hands a turn back.",
-      "from": "ollama",
-      "gb": 7.2,
-      "sets": [
-        "light",
-        "full"
-      ],
-      "licence": "Gemma Terms of Use (Google)"
-    },
-    {
-      "role": "sorting",
-      "name": "gemma4:e4b",
-      "what": "Sorts requests and runs the safety checks.",
-      "from": "ollama",
-      "gb": 9.6,
-      "sets": [
-        "full"
-      ],
-      "licence": "Gemma Terms of Use (Google)"
+      "standIn": "gemma4:e2b",
+      "licence": "Apache 2.0 (Google Gemma 4 E2B, Apache 2.0 since Apr 2026; tuned by PAN)",
+      "download": {
+        "repo": "TODO: owner's Hugging Face repo",
+        "rev": "TODO: commit of the published file",
+        "file": "pan-gemma-r4.gguf",
+        "sha256": "TODO: sha256 of the published file"
+      }
     },
     {
       "role": "memory",
@@ -89,8 +93,146 @@
       "licence": "Apache 2.0 (Moondream)"
     }
   ],
+  "speech": {
+    "about": "Speech to text and speaker id inside PAN itself (sherpa-onnx-node: src/hub-asr.js, src/voice-id.js). Each model is a folder in <install>/models named as here. Model files come by plain download, Hugging Face pinned to a revision, the speaker model from sherpa-onnx's GitHub release; the big files are checked against their SHA-256.",
+    "models": [
+      {
+        "name": "parakeet-tdt-0.6b-v2-int8",
+        "what": "Hears English.",
+        "repo": "csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8",
+        "rev": "84b478d541cdbf0c296a7ab5f1e20a6f8f998114",
+        "gb": 0.66,
+        "sets": [
+          "light",
+          "full"
+        ],
+        "licence": "CC-BY-4.0 (NVIDIA Parakeet TDT 0.6B v2, credit NVIDIA; ONNX int8 build by k2-fsa)",
+        "files": [
+          {
+            "name": "encoder.int8.onnx",
+            "size": 652282309,
+            "sha256": "92a10bd9c23936ea0566c29f963bc57c2a5df4261b6a8921c39abea66557ca8b"
+          },
+          {
+            "name": "decoder.int8.onnx",
+            "size": 7257753,
+            "sha256": "4d097bae3bac5c96018d5293ba39f1b657296102b142affda40378f38b020f41"
+          },
+          {
+            "name": "joiner.int8.onnx",
+            "size": 1739080,
+            "sha256": "77a29f3e5ac7d37074e0af465391b80f314015d5b97f0f90c6c7767f1d56f428"
+          },
+          {
+            "name": "tokens.txt",
+            "size": 9384
+          }
+        ]
+      },
+      {
+        "name": "campplus",
+        "what": "Tells people's voices apart.",
+        "gb": 0.03,
+        "sets": [
+          "light",
+          "full"
+        ],
+        "licence": "Apache 2.0 (Alibaba 3D-Speaker CAM++ zh_en)",
+        "files": [
+          {
+            "name": "3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced.onnx",
+            "size": 28281165,
+            "sha256": "53cab20ba8f2eb2f6e2d89ecc18e88ef3222169b61b4419cbc13666744a4574b",
+            "url": "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_campplus_sv_zh_en_16k-common_advanced.onnx"
+          }
+        ]
+      },
+      {
+        "name": "parakeet-tdt-0.6b-v3-int8",
+        "what": "Hears 25 European languages, for interpreting.",
+        "repo": "csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8",
+        "rev": "ed5d745623472f97cfc2e6c2916ee248798fc5a8",
+        "gb": 0.67,
+        "sets": [
+          "full"
+        ],
+        "licence": "CC-BY-4.0 (NVIDIA Parakeet TDT 0.6B v3, credit NVIDIA; ONNX int8 build by k2-fsa)",
+        "files": [
+          {
+            "name": "encoder.int8.onnx",
+            "size": 652282294,
+            "sha256": "1afbe69c1ffdabee94755f42e4daf1d93549131a3da11356bda84fcef0f2c479"
+          },
+          {
+            "name": "decoder.int8.onnx",
+            "size": 11845274,
+            "sha256": "0222a86147299d4dee90edf95b6d13827edb42ad8b7c9cf0b2582f030937c0b5"
+          },
+          {
+            "name": "joiner.int8.onnx",
+            "size": 6355277,
+            "sha256": "cbd02f3696e9944970111fb439d9c3fd365a80374565f13f2b9c7007d253fc98"
+          },
+          {
+            "name": "tokens.txt",
+            "size": 93939
+          }
+        ]
+      },
+      {
+        "name": "whisper-turbo-int8",
+        "what": "Hears every other language and names it, for interpreting.",
+        "repo": "csukuangfj/sherpa-onnx-whisper-turbo",
+        "rev": "2ca6ff69fc878651b770880507669577ac41c2ff",
+        "gb": 1.04,
+        "sets": [
+          "full"
+        ],
+        "licence": "MIT (OpenAI Whisper large-v3-turbo; ONNX int8 build by k2-fsa)",
+        "files": [
+          {
+            "name": "turbo-encoder.int8.onnx",
+            "size": 674716297,
+            "sha256": "b02dcdf54f348741e93fe732b67d933c8dcb6735655f710640143081db38878b"
+          },
+          {
+            "name": "turbo-decoder.int8.onnx",
+            "size": 361080764,
+            "sha256": "20accd02388482eb3a46bd615631adfdc85e1eb2c7db9ea3f02a40ffe6b81547"
+          },
+          {
+            "name": "turbo-tokens.txt",
+            "size": 816730
+          }
+        ]
+      },
+      {
+        "name": "sense-voice-zh-en-ja-ko-yue-int8",
+        "what": "Hears Japanese, Chinese, Korean and Cantonese, for interpreting.",
+        "repo": "csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17",
+        "rev": "2365baeacb507f821a0c8120fcee3d484dba7a07",
+        "gb": 0.24,
+        "sets": [
+          "full"
+        ],
+        "licence": "FunASR Model License 1.1 (Alibaba). Not an OSI licence and its terms can change: the owner has to agree before it ships",
+        "needsOwnerOk": true,
+        "files": [
+          {
+            "name": "model.int8.onnx",
+            "size": 239233841,
+            "sha256": "c71f0ce00bec95b07744e116345e33d8cbbe08cef896382cf907bf4b51a2cd51"
+          },
+          {
+            "name": "tokens.txt",
+            "size": 315894
+          }
+        ]
+      }
+    ]
+  },
   "translator": {
-    "about": "The computer's own translator (src/translate-server.py, steward service \"translate\"): for a language the phone has no models for. CTranslate2 on the CPU, in its own Python that PAN Setup installs with uv inside the install folder. Model files come from Hugging Face by plain download, pinned to a revision and checked against their SHA-256.",
+    "about": "The computer's own translator (src/translate-server.py, steward service \"translate\"): for a language the phone has no models for. CTranslate2 on the CPU, in its own Python that PAN Setup installs with uv inside the install folder. Model files come from Hugging Face by plain download, pinned to a revision and checked against their SHA-256. The pairs are quickmt folders the translator loads beside its main model and asks first for their own direction.",
     "python": "3.13",
     "packages": [
       "ctranslate2==4.8.5",
@@ -145,7 +287,7 @@
         "what": "The better translator, 400 languages. Needs 3 GB of memory, so only on a computer with 24 GB or more.",
         "repo": "Nextcloud-AI/madlad400-3b-mt-ct2-int8",
         "rev": "aa32bbdeba7880eff2096ec044cb155a340a9400",
-        "gb": 3.0,
+        "gb": 3,
         "sets": [
           "full"
         ],
@@ -189,6 +331,172 @@
           {
             "name": "tokenizer_config.json",
             "size": 830
+          }
+        ]
+      }
+    ],
+    "pairs": [
+      {
+        "name": "quickmt-en-ja",
+        "what": "Translates en to ja in about 40 ms a line.",
+        "repo": "quickmt/quickmt-en-ja",
+        "rev": "c09e98b8438a239a8210060114cea19c426c0559",
+        "gb": 0.4,
+        "sets": [
+          "light",
+          "full"
+        ],
+        "licence": "CC-BY-4.0 (quickmt, credit quickmt)",
+        "files": [
+          {
+            "name": "config.json",
+            "size": 223
+          },
+          {
+            "name": "model.bin",
+            "size": 401699775,
+            "sha256": "a2653ed557273846433473e87bc35e482d956dd529be02faafc0ab9597816585"
+          },
+          {
+            "name": "source_vocabulary.json",
+            "size": 332239
+          },
+          {
+            "name": "target_vocabulary.json",
+            "size": 435375
+          },
+          {
+            "name": "src.spm.model",
+            "size": 583983,
+            "sha256": "01dc857df9df5987bec61812d1fbc2e78ad530346c09fe3ffaf27184358ab8fd"
+          },
+          {
+            "name": "tgt.spm.model",
+            "size": 583133,
+            "sha256": "cbd449d7e92d850f6d36efeafb40cea3a8468f55db0ca751ee4ece0ceb70d19b"
+          }
+        ]
+      },
+      {
+        "name": "quickmt-ja-en",
+        "what": "Translates ja to en in about 40 ms a line.",
+        "repo": "quickmt/quickmt-ja-en",
+        "rev": "e9ae594ff322d95254d730867c6166b25fd2c704",
+        "gb": 0.4,
+        "sets": [
+          "light",
+          "full"
+        ],
+        "licence": "CC-BY-4.0 (quickmt, credit quickmt)",
+        "files": [
+          {
+            "name": "config.json",
+            "size": 223
+          },
+          {
+            "name": "model.bin",
+            "size": 407101843,
+            "sha256": "d11276f68986d951edc1e5b4b634e00f1f9c493eb14519598be975630965eb47"
+          },
+          {
+            "name": "source_vocabulary.json",
+            "size": 749282
+          },
+          {
+            "name": "target_vocabulary.json",
+            "size": 538306
+          },
+          {
+            "name": "src.spm.model",
+            "size": 816774,
+            "sha256": "438e5f7fd498d76b057ca8b6759470b82eb3855b81a67718face917407b31ff5"
+          },
+          {
+            "name": "tgt.spm.model",
+            "size": 797948,
+            "sha256": "d2e58f48c0d030d6b4e6b183ebca7068704ef9cce640f090abfea4ac9ea11da0"
+          }
+        ]
+      },
+      {
+        "name": "quickmt-en-el",
+        "what": "Translates en to el in about 40 ms a line.",
+        "repo": "quickmt/quickmt-en-el",
+        "rev": "58134e7ff5c6fc09f43947caf396e28ba74054a1",
+        "gb": 0.4,
+        "sets": [
+          "light",
+          "full"
+        ],
+        "licence": "CC-BY-4.0 (quickmt, credit quickmt)",
+        "files": [
+          {
+            "name": "config.json",
+            "size": 223
+          },
+          {
+            "name": "model.bin",
+            "size": 401699775,
+            "sha256": "0aef50919d7982a44f6eca57f193907c8581a9e3e8dd25a9c428cb720a49794e"
+          },
+          {
+            "name": "source_vocabulary.json",
+            "size": 336207
+          },
+          {
+            "name": "target_vocabulary.json",
+            "size": 907336
+          },
+          {
+            "name": "src.spm.model",
+            "size": 587829,
+            "sha256": "327b717adc21439f5e70ee9bf1a7a6d6668f21045f05d94175e61f5554860563"
+          },
+          {
+            "name": "tgt.spm.model",
+            "size": 704100,
+            "sha256": "ba83bbe4b5aec0bebb3cb9651f0a5ea609bec129ff834c1934c2eeb6be7bfcdc"
+          }
+        ]
+      },
+      {
+        "name": "quickmt-el-en",
+        "what": "Translates el to en in about 40 ms a line.",
+        "repo": "quickmt/quickmt-el-en",
+        "rev": "56021fbc910ff21c0a7c26dd616e047f78fc821a",
+        "gb": 0.4,
+        "sets": [
+          "light",
+          "full"
+        ],
+        "licence": "CC-BY-4.0 (quickmt, credit quickmt)",
+        "files": [
+          {
+            "name": "config.json",
+            "size": 223
+          },
+          {
+            "name": "model.bin",
+            "size": 401699775,
+            "sha256": "f36d96759aa1c73a9717a55bd4ee92285767ae338c06e80cfea406f55addb548"
+          },
+          {
+            "name": "source_vocabulary.json",
+            "size": 907336
+          },
+          {
+            "name": "target_vocabulary.json",
+            "size": 336207
+          },
+          {
+            "name": "src.spm.model",
+            "size": 704100,
+            "sha256": "ba83bbe4b5aec0bebb3cb9651f0a5ea609bec129ff834c1934c2eeb6be7bfcdc"
+          },
+          {
+            "name": "tgt.spm.model",
+            "size": 587829,
+            "sha256": "327b717adc21439f5e70ee9bf1a7a6d6668f21045f05d94175e61f5554860563"
           }
         ]
       }

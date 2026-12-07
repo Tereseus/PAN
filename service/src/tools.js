@@ -16,6 +16,7 @@ import { localModelFor } from './ollama-present.js';
 import { buildWeatherBlock, looksLikeWeather, resolveLocation, locationNeededBlock } from './weather.js';
 import * as browser from './playwright-bridge.js';
 import { spawn } from 'child_process';
+import { existsSync } from 'fs';
 import { askAI } from './llm.js';
 import { get } from './db.js';
 import { moneyAsk, moneyBlock, CODES as MONEY_CODES, ECB as ECB_CODES } from './money.js';
@@ -435,7 +436,8 @@ async function readNamedUrl(text) {
 //
 // "Should I get this?" answered with arithmetic instead of an opinion.
 //
-// The calculator (Autokratia's decide.py, vendored at C:/PAN/autokratia) does
+// The calculator (Autokratia's decide_inline.py, at the path in the setting
+// decide_script; unset or not there and this tool stays out) does
 // Monte Carlo over RANGES. It cannot read a sentence. So this tool does the one
 // translation step nobody else can: it asks the model to turn the question into
 // options and a range per belief, then hands that to the calculator.
@@ -450,7 +452,13 @@ async function readNamedUrl(text) {
 
 const DECIDE_RE = /\b(should i|shall i|should we|is it worth|worth it|worth buying|am i better off|do i (?:buy|get|take|quit|cancel|keep|sell))\b/i;
 
-const DECIDE_PY = 'C:/PAN/autokratia/decide_inline.py';
+// The calculator's script: setting decide_script. '' when unset or not on this computer.
+function decideScript() {
+  try {
+    const v = String(get("SELECT value FROM settings WHERE key = 'decide_script'")?.value || '').replace(/^"|"$/g, '').trim();
+    return v && existsSync(v) ? v : '';
+  } catch { return ''; }
+}
 
 const BUILD_PROMPT = `Turn the question into a decision for a Monte Carlo calculator. Reply with ONLY a JSON object, no prose, no code fence.
 
@@ -471,11 +479,11 @@ Rules:
 
 Question: `;
 
-function runDecide(decision, timeoutMs = 8000) {
+function runDecide(decision, script, timeoutMs = 8000) {
   return new Promise((resolve, reject) => {
     let p;
     try {
-      p = spawn('python', [DECIDE_PY], { windowsHide: true });
+      p = spawn('python', [script], { windowsHide: true });
     } catch (e) {
       return reject(new Error('spawn failed: ' + e.message));
     }
@@ -516,6 +524,8 @@ function answerBlock(report) {
 async function decideTool(text) {
   const q = String(text).replace(/\s+/g, ' ').trim();
   if (q.length < 8) return '';
+  const script = decideScript();
+  if (!script) return '';   // no calculator on this computer: no model call either
 
   let raw;
   try {
@@ -556,7 +566,7 @@ async function decideTool(text) {
 
   let report;
   try {
-    report = await runDecide(decision);
+    report = await runDecide(decision, script);
   } catch (e) {
     console.warn('[tools] decide: calculator failed: ' + (e?.message || e));
     return '\nDECISION CALCULATOR UNAVAILABLE: tell the commander you could not ' +

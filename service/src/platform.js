@@ -8,8 +8,8 @@
 //   import { platform, getDataDir, getShell, killProcess, ... } from './platform.js';
 
 import { execSync, execFile, spawn } from 'child_process';
-import { existsSync, mkdirSync } from 'fs';
-import { join } from 'path';
+import { existsSync, mkdirSync, readFileSync } from 'fs';
+import { dirname, join } from 'path';
 import { homedir, tmpdir, platform as osPlatform, setPriority, constants as osConstants } from 'os';
 import { promisify } from 'util';
 
@@ -35,6 +35,12 @@ export function getDataDir() {
   }
   // Linux/Mac: XDG_DATA_HOME or ~/.local/share/pan
   return join(process.env.XDG_DATA_HOME || join(homedir(), '.local', 'share'), 'pan', 'data');
+}
+
+/** What PAN Setup wrote about this install (install.json beside the data folder), or {} when
+ *  there is none (a computer PAN was not installed on by Setup, the owner's own hub included). */
+export function installInfo() {
+  try { return JSON.parse(readFileSync(join(dirname(getDataDir()), 'install.json'), 'utf8')) || {}; } catch { return {}; }
 }
 
 /** PAN's config directory (settings, preferences). */

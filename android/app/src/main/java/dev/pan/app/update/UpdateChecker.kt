@@ -68,8 +68,9 @@ class UpdateChecker @Inject constructor(
 
     companion object {
         private const val TAG = "UpdateChecker"
-        // FileProvider authority declared in AndroidManifest.xml
-        private const val FILE_PROVIDER_AUTHORITY = "dev.pan.app.fileprovider"
+        // FileProvider authority declared in AndroidManifest.xml (${applicationId}.fileprovider):
+        // dev.pan.app on debug builds, com.thepanproject.pan on release.
+        private const val FILE_PROVIDER_AUTHORITY = "${BuildConfig.APPLICATION_ID}.fileprovider"
         // LAN fallback if Tailscale isn't up yet
         // Placeholder host only: okHttpClient's interceptor sends every request to the hub
         // HubLocator found. Was the hub's old Dell address, which read like a real fallback.

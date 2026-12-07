@@ -24,6 +24,10 @@ What it does, in order:
 The hub serves a patch at /apk/latest?patch_from=<code> (server.js). The car unit uses them
 (android/car/pan-update.sh), and the phone app does too from 0.5.76 (UpdateChecker.patchedApk).
 
+Only the debug build (package dev.pan.app) goes to the hub: the OTA updates of the owner's own
+phones. The public release build (com.thepanproject.pan, android/build-release.ps1) is a different
+app to Android, signed with another key, and is never published from here.
+
 Needs ssh and scp to the hub, and zstd as a library: Git for Windows ships libzstd.dll, which is
 what this looks for first. Set ZSTD_DLL to point at another one.
 """
@@ -149,7 +153,10 @@ def main():
         print("app unit tests: passed")
 
     apk, meta = os.path.join(OUT, "app-debug.apk"), os.path.join(OUT, "output-metadata.json")
-    new_code = code_of(open(meta, encoding="utf-8").read())
+    meta_text = open(meta, encoding="utf-8").read()
+    if json.loads(meta_text).get("applicationId") != "dev.pan.app":
+        sys.exit("this is not the debug build (dev.pan.app): only the debug build is published to the hub")
+    new_code = code_of(meta_text)
     new = open(apk, "rb").read()
     new_sha = hashlib.sha256(new).hexdigest()
     D = a.dir.rstrip("\\")

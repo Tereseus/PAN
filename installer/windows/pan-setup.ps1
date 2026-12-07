@@ -18,14 +18,17 @@
 #   -Source     a folder or an http(s) address holding release.json and the zip
 #   -Quiet      no questions, no browser, no administrator prompt (for tests)
 #   -Voice      also install what PAN talks with: Ollama (its own signed installer, from
-#               ollama.com) and the models in service\model-set.json, straight from their
-#               publishers. Several GB. Then one real voice turn to see it answers.
+#               ollama.com), llama.cpp's own llama-server (the build the voice model runs on),
+#               the models in service\model-set.json and the speech models (hearing and
+#               speaker id), straight from their publishers. Several GB. Then one real voice
+#               turn to see it answers.
 #   -Translator also install the computer's own translator: a Python of its own inside the
 #               install folder (fetched with uv) and the translation models, from Hugging
 #               Face by plain download, each checked against its SHA-256.
 #   -All        -Voice and -Translator
 #   -OwnModels  a folder or an http(s) address holding PAN's own two models as .gguf files
-#               (see model-set.json). Without it they are skipped and the stock ones stand in.
+#               (see model-set.json). Without it they come from their public download once
+#               model-set.json names one; until then they are skipped and the stock ones stand in.
 #   -ModelSet   light or full, instead of choosing by this computer's memory
 #   -NoClaude   do not ask for the Claude sign in (the last step then only says whether
 #               Claude is connected)
@@ -128,6 +131,38 @@ function Stop-Tree($dir) {
         if ($mine.Count -eq 0) { return }
         foreach ($p in $mine) { try { & taskkill.exe /F /T /PID $p.ProcessId 2>$null | Out-Null } catch {} }
         Start-Sleep -Seconds 2
+    }
+}
+function Get-ModelFolder($m, $what) {
+    # One model folder in <install>\models (the translator's and the speech models): each file
+    # from its own address or from the Hugging Face repo at a fixed revision, checked by size
+    # and, where one was published, by SHA-256.
+    $curl = Join-Path $env:SystemRoot "System32\curl.exe"
+    if ([string]$m.name -notmatch '^[0-9A-Za-z._-]+$') { Stop-Setup ("The list of {0} names a folder that is not allowed." -f $what) }
+    $mdir = Join-Path $InstallDir ("models\" + [string]$m.name)
+    New-Item -ItemType Directory -Path $mdir -Force | Out-Null
+    $todo = @($m.files | Where-Object { $f = Join-Path $mdir ([string]$_.name); -not ((Test-Path $f) -and ((Get-Item $f).Length -eq [int64]$_.size)) })
+    if ($todo.Count -eq 0) { Say ("  have    {0}" -f $m.name); return }
+    Say ("  getting {0} ({1} GB): {2}" -f $m.name, $m.gb, $m.what)
+    foreach ($f in $todo) {
+        $name = [string]$f.name
+        if ($name -notmatch '^[0-9A-Za-z._-]+$') { Stop-Setup ("The list of {0} names a file that is not allowed." -f $what) }
+        $url = if ($f.url) { [string]$f.url } else { "https://huggingface.co/{0}/resolve/{1}/{2}" -f $m.repo, $m.rev, $name }
+        if ($url -notmatch '^https://') { Stop-Setup ("The list of {0} names an address that is not allowed." -f $what) }
+        $dest = Join-Path $mdir $name
+        # Downloaded beside its final name, so a half file is never taken for a whole one.
+        $part = $dest + ".download"
+        # A whole file left by a run that stopped just before the rename is not fetched again.
+        if (-not ((Test-Path $part) -and ((Get-Item $part).Length -eq [int64]$f.size))) {
+            & $curl -L --fail --retry 5 --retry-delay 3 -C - -sS -o $part $url
+        } else { $global:LASTEXITCODE = 0 }
+        if ($LASTEXITCODE -ne 0) { Stop-Setup ("{0} did not download (curl {1}). Run PAN Setup again to carry on." -f $name, $LASTEXITCODE) }
+        if ((Get-Item $part).Length -ne [int64]$f.size) { Remove-Item $part -Force; Stop-Setup ("{0} came down the wrong size." -f $name) }
+        if ($f.sha256 -and ((Get-FileHash $part -Algorithm SHA256).Hash -ine [string]$f.sha256)) {
+            Remove-Item $part -Force
+            Stop-Setup ("{0} does not match what was published, so it was thrown away." -f $name)
+        }
+        Move-Item $part $dest -Force
     }
 }
 
@@ -250,12 +285,13 @@ try {
         linkPort = $LinkPort; linkAdmin = $LinkAdmin; tag = $Tag
         installed = (Get-Date).ToUniversalTime().ToString("s") + "Z"
         firewallRule = $null; autostart = $false; dev = [bool]$Dev
-        ollamaInstalledBySetup = $false; modelsAdded = @(); ollama = $null
+        ollamaInstalledBySetup = $false; modelsAdded = @(); ollama = $null; llamaServer = $null
     }
     if ($oldConfig) {
         if ($oldConfig.ollama -and (Test-Path ([string]$oldConfig.ollama))) { $config.ollama = [string]$oldConfig.ollama }
         if ($oldConfig.ollamaInstalledBySetup) { $config.ollamaInstalledBySetup = $true }
         if ($oldConfig.modelsAdded) { $config.modelsAdded = @($oldConfig.modelsAdded) }
+        if ($oldConfig.llamaServer -and (Test-Path ([string]$oldConfig.llamaServer))) { $config.llamaServer = [string]$oldConfig.llamaServer }
     }
     Copy-Item (Join-Path $target "setup\pan-uninstall.ps1") (Join-Path $InstallDir "uninstall.ps1") -Force
 
@@ -359,8 +395,10 @@ try {
         $setName = if ($ModelSet) { $ModelSet } elseif ($ramGB -ge 24) { "full" } else { "light" }
         $order = @("memory", "talk", "questions", "backup", "photos", "sorting")
         $wanted = @($catalog.models | Where-Object { $_.sets -contains $setName } | Sort-Object { $order.IndexOf($_.role) })
-        $needGB = [Math]::Round((($wanted | Measure-Object -Property gb -Sum).Sum), 1)
-        Say ("  {0} models, {1} GB, for a computer with {2} GB of memory" -f $wanted.Count, $needGB, $ramGB)
+        $speech = @($catalog.speech.models | Where-Object { $_.sets -contains $setName } | Sort-Object gb)
+        $needGB = [Math]::Round((($wanted | Measure-Object -Property gb -Sum).Sum) + (($speech | Measure-Object -Property gb -Sum).Sum), 1)
+        Say ("  {0} models and {1} speech models, {2} GB, for a computer with {3} GB of memory" -f $wanted.Count, $speech.Count, $needGB, $ramGB)
+        $curl = Join-Path $env:SystemRoot "System32\curl.exe"
         $freeNow = [Math]::Round((Get-PSDrive -Name $drive.Name).Free / 1GB, 1)
         if ($freeNow -lt ($needGB + 6)) { Stop-Setup ("The models need {0} GB of free disk space. This drive has {1} GB." -f ($needGB + 6), $freeNow) }
 
@@ -438,9 +476,13 @@ try {
                 Say ("  getting {0} ({1} GB): {2}" -f $name, $m.gb, $m.what)
                 if ((Run-Ollama @("pull", $name) $null) -ne 0) { Stop-Setup ("{0} did not download. Run PAN Setup again to carry on." -f $name) }
             } else {
+                # Its public download, once model-set.json names a real one (TODO placeholders until then).
+                $pub = $m.download
+                $pubOk = $pub -and ([string]$pub.repo -match '^[\w.-]+/[\w.-]+$') -and ([string]$pub.rev -match '^[0-9a-f]{40}$') -and ([string]$pub.sha256 -match '^[0-9a-f]{64}$')
                 $ownHere = $false
                 if ($OwnModels -match '^https?://') { $ownHere = $true }
                 elseif ($OwnModels) { $ownHere = Test-Path (Join-Path $OwnModels ([string]$m.file)) }
+                elseif ($pubOk) { $ownHere = $true }
                 if (-not $ownHere) {
                     Warn ("{0} is PAN's own model and has no public download yet. Skipped." -f $name)
                     if ($m.standIn -and -not (Has-Model $have ([string]$m.standIn))) {
@@ -453,10 +495,18 @@ try {
                 New-Item -ItemType Directory -Path $ownDir -Force | Out-Null
                 $gguf = Join-Path $ownDir ([string]$m.file)
                 if ($OwnModels -match '^https?://') {
-                    & (Join-Path $env:SystemRoot "System32\curl.exe") -L --fail --retry 5 -C - -sS -o $gguf ($OwnModels.TrimEnd('/') + "/" + $m.file)
+                    & $curl -L --fail --retry 5 -C - -sS -o $gguf ($OwnModels.TrimEnd('/') + "/" + $m.file)
                     if ($LASTEXITCODE -ne 0) { Stop-Setup ("{0} did not download." -f $name) }
-                } else {
+                } elseif ($OwnModels) {
                     Copy-Item (Join-Path $OwnModels ([string]$m.file)) $gguf -Force
+                } else {
+                    $url = "https://huggingface.co/{0}/resolve/{1}/{2}" -f $pub.repo, $pub.rev, $pub.file
+                    & $curl -L --fail --retry 5 --retry-delay 3 -C - -sS -o $gguf $url
+                    if ($LASTEXITCODE -ne 0) { Stop-Setup ("{0} did not download (curl {1}). Run PAN Setup again to carry on." -f $name, $LASTEXITCODE) }
+                    if ((Get-FileHash $gguf -Algorithm SHA256).Hash -ine [string]$pub.sha256) {
+                        Remove-Item $gguf -Force
+                        Stop-Setup ("{0} does not match what was published, so it was thrown away." -f $name)
+                    }
                 }
                 $short = ($name -split ':')[0]
                 Copy-Item (Join-Path $target ("service\model-files\{0}.Modelfile" -f $short)) (Join-Path $ownDir ($short + ".Modelfile")) -Force
@@ -468,11 +518,53 @@ try {
         }
         if (Test-Path $ownDir) { Remove-Item $ownDir -Recurse -Force -ErrorAction SilentlyContinue }
 
+        # llama.cpp's own llama-server (MIT), the build the hub runs the voice model and the
+        # questions model on: it read prompts more than twice as fast as the copy inside Ollama.
+        # In <install>\llama, checked against its published SHA-256, and tried once before PAN
+        # is pointed at it. Without it PAN uses Ollama's copy.
+        $ll = $catalog.llama
+        $llamaDir = Join-Path $InstallDir "llama"
+        $llamaStamp = Join-Path $llamaDir "VERSION"
+        $llamaExe = $null
+        if ((Test-Path $llamaStamp) -and ((Get-Content $llamaStamp -Raw).Trim() -eq [string]$ll.version)) {
+            $llamaExe = Get-ChildItem $llamaDir -Recurse -Filter "llama-server.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+        }
+        if ($llamaExe) { Say ("  have    llama.cpp {0}" -f $ll.version) }
+        else {
+            Say ("  getting llama.cpp {0}, the program that runs the voice model" -f $ll.version)
+            $llZip = Join-Path $dl "llama.zip"
+            & $curl -L --fail --retry 5 --retry-delay 3 -sS -o $llZip ([string]$ll.windows.url)
+            if ($LASTEXITCODE -ne 0) { Stop-Setup ("llama.cpp did not download (curl {0}). Run PAN Setup again to carry on." -f $LASTEXITCODE) }
+            if ((Get-FileHash $llZip -Algorithm SHA256).Hash -ine [string]$ll.windows.sha256) {
+                Remove-Item $llZip -Force -ErrorAction SilentlyContinue
+                Stop-Setup "The llama.cpp download does not match what its makers published, so it was thrown away."
+            }
+            # An older copy may be running the voice model: PAN's steward starts the new one.
+            if (Test-Path $llamaDir) { Stop-Tree $llamaDir; Remove-Item $llamaDir -Recurse -Force }
+            New-Item -ItemType Directory -Path $llamaDir -Force | Out-Null
+            & (Join-Path $env:SystemRoot "System32\tar.exe") -xf $llZip -C $llamaDir
+            if ($LASTEXITCODE -ne 0) { Stop-Setup ("llama.cpp did not unpack (tar {0})." -f $LASTEXITCODE) }
+            Remove-Item $llZip -Force -ErrorAction SilentlyContinue
+            $llamaExe = Get-ChildItem $llamaDir -Recurse -Filter "llama-server.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($llamaExe) { WriteText $llamaStamp ([string]$ll.version) }
+        }
+        $config.llamaServer = $null
+        if ($llamaExe) {
+            $p = Start-Process -FilePath $llamaExe.FullName -ArgumentList "--version" -Wait -PassThru -NoNewWindow -RedirectStandardOutput (Join-Path $dl "llama.out.log") -RedirectStandardError (Join-Path $dl "llama.err.log")
+            if ($p.ExitCode -eq 0) { $config.llamaServer = $llamaExe.FullName }
+            else { Warn ("llama.cpp's llama-server did not start (code {0}), so PAN uses the copy inside Ollama." -f $p.ExitCode) }
+        } else { Warn "llama.cpp is missing its llama-server, so PAN uses the copy inside Ollama." }
+        WriteText $configPath ($config | ConvertTo-Json)
+
+        # Hearing and telling voices apart run inside PAN itself (sherpa-onnx): their model folders.
+        foreach ($m in $speech) { Get-ModelFolder $m "speech models" }
+
         # Point PAN at what is here, and start it again so it picks its talking model up.
         try {
             $applied = (Invoke-WebRequest -Uri ("http://127.0.0.1:{0}/api/v1/setup/models/apply" -f $Port) -Method Post -UseBasicParsing -TimeoutSec 30).Content | ConvertFrom-Json
         } catch { Stop-Setup ("PAN did not take the model settings: " + $_.Exception.Message) }
-        $script:Result.voice = [ordered]@{ set = $setName; canTalk = [bool]$applied.voice; missing = @($applied.missing); models = @($config.modelsAdded) }
+        $script:Result.voice = [ordered]@{ set = $setName; canTalk = [bool]$applied.voice; missing = @($applied.missing); models = @($config.modelsAdded)
+            speech = @($speech | ForEach-Object { [string]$_.name }); llamaServer = $config.llamaServer }
         if ($applied.restart) {
             Say "  Restarting PAN with its models."
             Stop-Tree $InstallDir
@@ -508,6 +600,7 @@ try {
         $tr = $catalog.translator
         $setName = if ($ModelSet) { $ModelSet } elseif ($ramGB -ge 24) { "full" } else { "light" }
         $trModels = @($tr.models | Where-Object { $_.sets -contains $setName } | Sort-Object gb)
+        $trPairs = @($tr.pairs | Where-Object { $_.sets -contains $setName })
         $trDir = Join-Path $InstallDir "translate"
         $venv = Join-Path $trDir "venv"
         $py = Join-Path $venv "Scripts\python.exe"
@@ -556,32 +649,9 @@ try {
         }
         Say "  Python is ready."
 
-        foreach ($m in $trModels) {
-            $mdir = Join-Path $InstallDir ("models\" + [string]$m.name)
-            New-Item -ItemType Directory -Path $mdir -Force | Out-Null
-            $todo = @($m.files | Where-Object { $f = Join-Path $mdir ([string]$_.name); -not ((Test-Path $f) -and ((Get-Item $f).Length -eq [int64]$_.size)) })
-            if ($todo.Count -eq 0) { Say ("  have    {0}" -f $m.name); continue }
-            Say ("  getting {0} ({1} GB): {2}" -f $m.name, $m.gb, $m.what)
-            foreach ($f in $todo) {
-                $name = [string]$f.name
-                if ($name -notmatch '^[0-9A-Za-z._-]+$') { Stop-Setup "The translator's list names a file that is not allowed." }
-                $dest = Join-Path $mdir $name
-                # Downloaded beside its final name, so a half file is never taken for a whole one.
-                $part = $dest + ".download"
-                $url = "https://huggingface.co/{0}/resolve/{1}/{2}" -f $m.repo, $m.rev, $name
-                # A whole file left by a run that stopped just before the rename is not fetched again.
-                if (-not ((Test-Path $part) -and ((Get-Item $part).Length -eq [int64]$f.size))) {
-                    & $curl -L --fail --retry 5 --retry-delay 3 -C - -sS -o $part $url
-                } else { $global:LASTEXITCODE = 0 }
-                if ($LASTEXITCODE -ne 0) { Stop-Setup ("{0} did not download (curl {1}). Run PAN Setup again to carry on." -f $name, $LASTEXITCODE) }
-                if ((Get-Item $part).Length -ne [int64]$f.size) { Remove-Item $part -Force; Stop-Setup ("{0} came down the wrong size." -f $name) }
-                if ($f.sha256 -and ((Get-FileHash $part -Algorithm SHA256).Hash -ine [string]$f.sha256)) {
-                    Remove-Item $part -Force
-                    Stop-Setup ("{0} does not match what was published, so it was thrown away." -f $name)
-                }
-                Move-Item $part $dest -Force
-            }
-        }
+        # The main model, then the quickmt pairs it asks first for their own direction.
+        foreach ($m in $trModels) { Get-ModelFolder $m "the translator's models" }
+        foreach ($m in $trPairs) { Get-ModelFolder $m "the translator's models" }
         New-Item -ItemType Directory -Path (Join-Path $InstallDir "logs") -Force | Out-Null
 
         Say "  Restarting PAN with its translator."
@@ -598,7 +668,7 @@ try {
                 $said = [string]($r.Content | ConvertFrom-Json).text
             } catch {}
         }
-        $script:Result.translator = [ordered]@{ set = $setName; models = @($trModels | ForEach-Object { [string]$_.name }); spanish = $said }
+        $script:Result.translator = [ordered]@{ set = $setName; models = @(@($trModels) + @($trPairs) | ForEach-Object { [string]$_.name }); spanish = $said }
         if ($said) { Say "  The translator answers (English to Spanish checked)." }
         else { Warn ("The translator is installed but did not answer. Its log is " + (Join-Path $InstallDir "logs\translate.log")) }
     } elseif ($Translator) {

@@ -60,7 +60,7 @@ object PanReport {
     fun share(context: Context, report: String) {
         val dir = File(context.cacheDir, "reports").apply { mkdirs() }
         val file = File(dir, "pan-report.txt").apply { writeText(report) }
-        val uri = FileProvider.getUriForFile(context, "dev.pan.app.fileprovider", file)
+        val uri = FileProvider.getUriForFile(context, "${BuildConfig.APPLICATION_ID}.fileprovider", file)
         val send = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
             putExtra(Intent.EXTRA_SUBJECT, "PAN report ${BuildConfig.VERSION_NAME}")

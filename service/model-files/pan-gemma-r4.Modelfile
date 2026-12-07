@@ -1,0 +1,15 @@
+# pan-gemma-r4: how Ollama runs this model. PAN Setup puts this beside pan-gemma-r4.gguf and runs
+#   ollama create pan-gemma-r4 -f pan-gemma-r4.Modelfile
+# The hub model server (steward.js) reads the file Ollama keeps and runs it on llama-server with
+# -c 6144 and --jinja (the chat template inside the GGUF), so Ollama only answers when that server
+# is down. Every call sends think: false itself (llm.js).
+# The same as on the hub (ollama show pan-gemma-r4 --modelfile, Dec 7): a plain prompt template with
+# Ollama's own Gemma 4 renderer and parser, no extra parameters there.
+FROM ./pan-gemma-r4.gguf
+TEMPLATE {{ .Prompt }}
+RENDERER gemma4-small
+PARSER gemma4
+PARAMETER num_ctx 6144
+LICENSE """Gemma 4 is released by Google under the Apache License, Version 2.0.
+pan-gemma-r4 is PAN's own tune of Gemma 4 E2B, under the same licence.
+Full text: https://www.apache.org/licenses/LICENSE-2.0"""

@@ -1,0 +1,12 @@
+# syrinx-lfm-r24: how Ollama runs this model. PAN Setup puts this beside syrinx-lfm-r24.gguf and runs
+#   ollama create syrinx-lfm-r24 -f syrinx-lfm-r24.Modelfile
+# The same as round 15. The voice reader (steward.js) reads the file Ollama keeps and runs it on
+# llama-server with -c 4096, temperature 0 and stop <|im_end|> (voice-reader.js), as below.
+FROM ./syrinx-lfm-r24.gguf
+TEMPLATE "<|startoftext|>{{- range .Messages }}<|im_start|>{{ .Role }}
+{{ .Content }}<|im_end|>
+{{ end }}<|im_start|>assistant
+<think></think>"
+PARAMETER num_ctx 4096
+PARAMETER stop <|im_end|>
+PARAMETER temperature 0

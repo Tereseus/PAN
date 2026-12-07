@@ -245,7 +245,7 @@ LINK_PORT="$LINK_PORT" LINK_ADMIN="$LINK_ADMIN" TAG="$TAG" DEV="$DEV" FIREWALL="
   fs.writeFileSync(f,JSON.stringify({version:e.VERSION,installDir:e.INSTALL_DIR,dataDir:e.DATA_DIR,port:+e.PORT,carrierPort:+e.CARRIER_PORT,
     craftPortBase:+e.CRAFT_PORT_BASE,linkPort:+e.LINK_PORT,linkAdmin:e.LINK_ADMIN,tag:e.TAG,unit:e.UNIT,installed:new Date().toISOString(),
     firewallRule:e.FIREWALL||old.firewallRule||null,autostart:false,dev:e.DEV==="1",
-    ollama:old.ollama||null,ollamaInstalledBySetup:!!old.ollamaInstalledBySetup,ollamaModels:old.ollamaModels||undefined,modelsAdded:old.modelsAdded||[]},null,2))' \
+    ollama:old.ollama||null,ollamaInstalledBySetup:!!old.ollamaInstalledBySetup,ollamaModels:old.ollamaModels||undefined,modelsAdded:old.modelsAdded||[],llamaServer:old.llamaServer||null},null,2))' \
     || stop_setup "Could not write install.json"
 
 # Start with the computer, as this user (PAN needs this user's own Claude sign in).

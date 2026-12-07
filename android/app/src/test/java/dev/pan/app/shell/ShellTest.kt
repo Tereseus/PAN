@@ -16,6 +16,13 @@ class ShellTest {
             ok("settings_put", mapOf("namespace" to "global", "key" to "adb_wifi_enabled", "value" to "1")).argv)
     }
 
+    @Test fun grantNamesThisAppsOwnPackage() {
+        // dev.pan.app in debug builds (these tests), com.thepanproject.pan in the release build.
+        assertEquals(listOf("pm", "grant", dev.pan.app.BuildConfig.APPLICATION_ID, "android.permission.WRITE_SECURE_SETTINGS"),
+            ok("grant_secure_settings", emptyMap()).argv)
+        assertEquals("dev.pan.app", dev.pan.app.BuildConfig.APPLICATION_ID)
+    }
+
     @Test fun refusesWhatCouldCarryASecondCommand() {
         val bad = listOf(
             "rm" to mapOf<String, Any?>(),

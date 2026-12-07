@@ -5,10 +5,10 @@
 //                         [--own-models DIR|URL] [--model-set light|full] [--quiet]
 //
 // The lists are in service/model-set.json. Everything comes straight from its publisher to
-// this computer (Ollama's releases and library, Hugging Face, astral's uv), checked against a
-// published SHA-256 where there is one. Nothing needs an account or root, and all of it
-// lands inside the install folder, so removing PAN removes it too. A person's own Ollama, if
-// one already answers on this computer, is used as it is and left alone.
+// this computer (Ollama's releases and library, llama.cpp's releases, Hugging Face, astral's
+// uv), checked against a published SHA-256 where there is one. Nothing needs an account or
+// root, and all of it lands inside the install folder, so removing PAN removes it too. A
+// person's own Ollama, if one already answers on this computer, is used as it is and left alone.
 
 const fs = require('fs');
 const os = require('os');
@@ -128,6 +128,69 @@ async function restartPan(why) {
   stop(`PAN did not come back. Its log is ${path.join(config.dataDir, 'hub.log')}`);
 }
 
+/** One model folder in <install>/models (the translator's and the speech models), every file pinned. */
+async function modelFolder(m, what) {
+  if (!/^[0-9A-Za-z._-]+$/.test(String(m.name))) stop(`The list of ${what} names a folder that is not allowed.`);
+  const mdir = path.join(installDir, 'models', String(m.name));
+  fs.mkdirSync(mdir, { recursive: true });
+  const todo = m.files.filter((f) => { const p = path.join(mdir, f.name); return !(fs.existsSync(p) && fs.statSync(p).size === f.size); });
+  if (!todo.length) { say(`  have    ${m.name}`); return; }
+  say(`  getting ${m.name} (${m.gb} GB): ${m.what}`);
+  for (const f of todo) {
+    if (!/^[0-9A-Za-z._-]+$/.test(f.name)) stop(`The list of ${what} names a file that is not allowed.`);
+    const url = f.url || `https://huggingface.co/${m.repo}/resolve/${m.rev}/${f.name}`;
+    if (!url.startsWith('https://')) stop(`The list of ${what} names an address that is not allowed.`);
+    await download(url, path.join(mdir, f.name), { size: f.size, sha256: f.sha256 });
+  }
+}
+
+/** Where PAN's own model is published, or null while model-set.json still holds TODO placeholders. */
+function ownModelUrl(m) {
+  const d = m.download || {};
+  if (!/^[\w.-]+\/[\w.-]+$/.test(d.repo || '') || !/^[0-9a-f]{40}$/.test(d.rev || '') || !/^[0-9a-f]{64}$/.test(d.sha256 || '')) return null;
+  return `https://huggingface.co/${d.repo}/resolve/${d.rev}/${d.file || m.file}`;
+}
+
+/** Find a file by name under dir (the layout inside a release archive can change). */
+function findFile(dir, name) {
+  for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+    const f = path.join(dir, e.name);
+    if (e.isFile() && e.name === name) return f;
+    if (e.isDirectory()) { const hit = findFile(f, name); if (hit) return hit; }
+  }
+  return null;
+}
+
+/**
+ * llama.cpp's own llama-server (MIT), the build the hub runs the voice model and the questions
+ * model on: it read prompts more than twice as fast as the copy inside Ollama. In <install>/llama,
+ * checked against its published SHA-256 and tried once. Its path goes to install.json
+ * (llamaServer), where PAN reads it; without it PAN uses Ollama's copy.
+ */
+async function llamaServer() {
+  const ll = catalog.llama;
+  const dir = path.join(installDir, 'llama');
+  const stamp = path.join(dir, 'VERSION');
+  let exe = null;
+  try { if (fs.readFileSync(stamp, 'utf8').trim() === String(ll.version)) exe = findFile(dir, 'llama-server'); } catch {}
+  if (exe) say(`  have    llama.cpp ${ll.version}`);
+  else {
+    say(`  getting llama.cpp ${ll.version}, the program that runs the voice model`);
+    const pack = path.join(dl, path.basename(ll.linux.url));
+    await download(ll.linux.url, pack, { sha256: ll.linux.sha256, size: ll.linux.size });
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.mkdirSync(dir, { recursive: true });
+    if (spawnSync('tar', ['-xzf', pack, '-C', dir]).status !== 0) stop('llama.cpp did not unpack.');
+    fs.rmSync(pack, { force: true });
+    exe = findFile(dir, 'llama-server');
+    if (exe) fs.writeFileSync(stamp, String(ll.version));
+  }
+  config.llamaServer = null;
+  if (exe && spawnSync(exe, ['--version'], { stdio: 'ignore', timeout: 30000 }).status === 0) config.llamaServer = exe;
+  else say('  ! llama.cpp\'s llama-server did not start, so PAN uses the copy inside Ollama.');
+  saveConfig();
+}
+
 // ---- voice ---------------------------------------------------------------------------
 
 async function ollamaModels() {
@@ -179,8 +242,9 @@ async function voice() {
   say('');
   say('> Getting what PAN talks with');
   const wanted = catalog.models.filter((m) => m.sets.includes(setName)).sort((a, b) => a.gb - b.gb);
-  const gb = wanted.reduce((n, m) => n + m.gb, 0);
-  say(`  ${wanted.length} models, ${gb.toFixed(1)} GB, for a computer with ${ramGB.toFixed(1)} GB of memory`);
+  const speech = (catalog.speech?.models || []).filter((m) => m.sets.includes(setName)).sort((a, b) => a.gb - b.gb);
+  const gb = [...wanted, ...speech].reduce((n, m) => n + m.gb, 0);
+  say(`  ${wanted.length} models and ${speech.length} speech models, ${gb.toFixed(1)} GB, for a computer with ${ramGB.toFixed(1)} GB of memory`);
 
   let have = await ollamaModels();
   let exe = (config.ollama && fs.existsSync(config.ollama)) ? config.ollama : which('ollama');
@@ -208,7 +272,9 @@ async function voice() {
       if (await run(exe, ['pull', name]) !== 0) stop(`${name} did not download. Run PAN Setup again to carry on.`);
     } else {
       const web = /^https?:\/\//.test(own);
-      const here = web || (own && fs.existsSync(path.join(own, m.file)));
+      // Without --own-models: its public download, once model-set.json names a real one.
+      const pub = own ? null : ownModelUrl(m);
+      const here = web || pub || (own && fs.existsSync(path.join(own, m.file)));
       if (!here) {
         say(`  ! ${name} is PAN's own model and has no public download yet. Skipped.`);
         if (m.standIn && !hasModel(have, m.standIn)) {
@@ -221,6 +287,7 @@ async function voice() {
       fs.mkdirSync(ownDir, { recursive: true });
       const gguf = path.join(ownDir, m.file);
       if (web) await download(`${own.replace(/\/$/, '')}/${m.file}`, gguf);
+      else if (pub) await download(pub, gguf, { sha256: m.download.sha256 });
       else fs.copyFileSync(path.join(own, m.file), gguf);
       const short = name.split(':')[0];
       fs.copyFileSync(path.join(target, 'service', 'model-files', `${short}.Modelfile`), path.join(ownDir, `${short}.Modelfile`));
@@ -232,12 +299,17 @@ async function voice() {
   }
   fs.rmSync(ownDir, { recursive: true, force: true });
 
+  await llamaServer();
+  // Hearing and telling voices apart run inside PAN itself (sherpa-onnx): their model folders.
+  for (const m of speech) await modelFolder(m, 'speech models');
+
   // Point PAN at what is here, and start it again so it picks its talking model up.
   let applied;
   try {
     applied = await (await fetch(`http://127.0.0.1:${PORT}/api/v1/setup/models/apply`, { method: 'POST', signal: AbortSignal.timeout(30000) })).json();
   } catch (e) { stop(`PAN did not take the model settings: ${e.message}`); }
-  result.voice = { set: setName, canTalk: !!applied.voice, missing: applied.missing || [], models: config.modelsAdded };
+  result.voice = { set: setName, canTalk: !!applied.voice, missing: applied.missing || [], models: config.modelsAdded,
+    speech: speech.map((m) => m.name), llamaServer: config.llamaServer };
   if ((applied.missing || []).length) say(`  ! Not here: ${applied.missing.join(', ')}`);
   await restartPan('with its models');
   say('  Asking PAN to say hello (the first answer loads the model, so it is the slow one).');
@@ -264,6 +336,7 @@ async function translator() {
   say('> Getting the translator');
   const tr = catalog.translator;
   const models = tr.models.filter((m) => m.sets.includes(setName)).sort((a, b) => a.gb - b.gb);
+  const pairs = (tr.pairs || []).filter((m) => m.sets.includes(setName));
   const trDir = path.join(installDir, 'translate');
   const venv = path.join(trDir, 'venv');
   const py = path.join(venv, 'bin', 'python');
@@ -293,17 +366,8 @@ async function translator() {
   }
   say('  Python is ready.');
 
-  for (const m of models) {
-    const mdir = path.join(installDir, 'models', String(m.name));
-    fs.mkdirSync(mdir, { recursive: true });
-    const todo = m.files.filter((f) => { const p = path.join(mdir, f.name); return !(fs.existsSync(p) && fs.statSync(p).size === f.size); });
-    if (!todo.length) { say(`  have    ${m.name}`); continue; }
-    say(`  getting ${m.name} (${m.gb} GB): ${m.what}`);
-    for (const f of todo) {
-      if (!/^[0-9A-Za-z._-]+$/.test(f.name)) stop('The translator\'s list names a file that is not allowed.');
-      await download(`https://huggingface.co/${m.repo}/resolve/${m.rev}/${f.name}`, path.join(mdir, f.name), { size: f.size, sha256: f.sha256 });
-    }
-  }
+  // The main model, then the quickmt pairs it asks first for their own direction.
+  for (const m of [...models, ...pairs]) await modelFolder(m, "the translator's models");
   fs.mkdirSync(path.join(installDir, 'logs'), { recursive: true });
 
   await restartPan('with its translator');
@@ -318,7 +382,7 @@ async function translator() {
       said = String((await r.json()).text || '');
     } catch {}
   }
-  result.translator = { set: setName, models: models.map((m) => m.name), spanish: said };
+  result.translator = { set: setName, models: [...models, ...pairs].map((m) => m.name), spanish: said };
   if (said) say('  The translator answers (English to Spanish checked).');
   else say(`  ! The translator is installed but did not answer. Its log is ${path.join(installDir, 'logs', 'translate.log')}`);
 }

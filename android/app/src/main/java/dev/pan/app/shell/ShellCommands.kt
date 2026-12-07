@@ -1,5 +1,7 @@
 package dev.pan.app.shell
 
+import dev.pan.app.BuildConfig
+
 /**
  * ΠAN's own shell on Android (board 1233): the named actions it will run, the same names and
  * patterns as the hub's service/src/android-shell.js. The server checks every request here too, so
@@ -55,7 +57,8 @@ object ShellCommands {
             "install" -> if (APK.matches(s(args["path"]))) ok("pm", "install", "-r", s(args["path"])) else Checked.Bad("bad path")
             "settings_put" -> if (s(args["namespace"]) in NS && KEY.matches(s(args["key"])) && VALUE.matches(s(args["value"])))
                 ok("settings", "put", s(args["namespace"]), s(args["key"]), s(args["value"])) else Checked.Bad("bad setting")
-            "grant_secure_settings" -> ok("pm", "grant", "dev.pan.app", "android.permission.WRITE_SECURE_SETTINGS")
+            // This app's own package: dev.pan.app on debug builds, com.thepanproject.pan on release.
+            "grant_secure_settings" -> ok("pm", "grant", BuildConfig.APPLICATION_ID, "android.permission.WRITE_SECURE_SETTINGS")
             else -> Checked.Bad("unknown action")
         }
     }

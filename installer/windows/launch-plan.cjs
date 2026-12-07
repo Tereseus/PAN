@@ -98,6 +98,9 @@ function launchPlan(config, hostname, baseEnv = {}, platform = 'win32') {
         '--port', String(linkPort),
         '--backend', `http://127.0.0.1:${panPort}`,
         '--admin', linkAdmin,
+        // Away from home, phones get in because pan-link asks the router to forward its UDP port
+        // by itself (UPnP, NAT-PMP or PCP), and drops the mapping when it stops (the owner, Dec 7 2026).
+        '--open-router-port',
       ],
       cwd: p.join(appDir, 'pan-link'),
       log: p.join(dataDir, 'pan-link.log'),

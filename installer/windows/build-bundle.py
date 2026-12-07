@@ -106,7 +106,14 @@ def main():
     print(f"  {count} files")
     for must in ("launcher/pan-launcher.cjs", "launcher/launch-plan.cjs", "setup/pan-setup.ps1",
                  "setup/pan-uninstall.ps1", "service/pan.js", "service/package-lock.json", "launcher/voice-check.cjs",
-                 "service/model-set.json", "service/model-files/syrinx-lfm-r15.Modelfile"):
+                 "service/model-set.json"):
+        if not os.path.exists(os.path.join(app, must)):
+            sys.exit(f"{must} is not committed at {args.ref}: commit it first")
+    # Setup makes each of PAN's own models with its Modelfile, so every one the list names must be there.
+    with open(os.path.join(app, "service", "model-set.json"), encoding="utf-8") as f:
+        own = [m["name"].split(":")[0] for m in json.load(f)["models"] if m.get("from") == "own"]
+    for short in own:
+        must = f"service/model-files/{short}.Modelfile"
         if not os.path.exists(os.path.join(app, must)):
             sys.exit(f"{must} is not committed at {args.ref}: commit it first")
 

@@ -21,6 +21,7 @@ import { hubLlmUsable, callHubLlmStream, hubLlmModel, VOICE_SLOT, BACKGROUND_SLO
 import { noteReads } from './voice-timing.js';
 import { noteModelCall } from './turn-watch.js';
 import { presentModel } from './ollama-present.js';
+import { loadModelSet, backupModel } from './model-set.js';
 
 const ANTHROPIC_URL = 'https://api.anthropic.com/v1/messages';
 
@@ -96,12 +97,30 @@ const MODEL_PRICING = {
 
 // --- Helper Functions ---
 
+// With no ai_model saved: Claude Haiku when the person has a smart model, else the local backup
+// model from model-set.json, so a fresh install with no Claude sign in never sends its turns to a
+// cloud model it cannot use. smart-model-pick.js loads on its own, as the other callers do.
+let _smartMissing = null;
+import('./smart-model-pick.js').then((m) => { _smartMissing = m.smartModelMissing; }).catch(() => {});
+let _localBackup;
+function localBackupModel() {
+  if (_localBackup === undefined) {
+    try { const m = backupModel(loadModelSet()); _localBackup = m ? `ollama:${m.name}` : null; } catch { _localBackup = null; }
+  }
+  return _localBackup;
+}
+function unsetModelFallback() {
+  try { if (_smartMissing && _smartMissing() && localBackupModel()) return localBackupModel(); } catch {}
+  return DEFAULT_MODEL;
+}
+
 function getConfiguredModel() {
   try {
     const row = get("SELECT value FROM settings WHERE key = 'ai_model'");
-    if (row) return row.value.replace(/^"|"$/g, '');
+    const v = row ? String(row.value || '').replace(/^"|"$/g, '').trim() : '';
+    if (v) return v;
   } catch {}
-  return DEFAULT_MODEL;
+  return unsetModelFallback();
 }
 
 function getModelForCaller(caller) {

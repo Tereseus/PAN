@@ -118,7 +118,7 @@ The owner added a firewall rule for UDP 41720. A test copy of the hub then ran o
 
 pan-link now runs on the real hub for good, in front of the real PAN, and starts at boot:
 
-- `pan-link.exe` and `windows/start-pan-link.bat` sit in `pan-link\` inside PAN's folder (`%LOCALAPPDATA%\PAN\pan-link\` there), next to `data\`, which holds `link.json` and `link-endpoints.json`. The launcher runs `pan-link hub --data <PAN folder>\data --name "PAN hub"`, logs to `data\pan-link.log`, and starts it again about 5 s after it stops.
+- `pan-link.exe` and `windows/start-pan-link.bat` sit in `pan-link\` inside PAN's folder (`%LOCALAPPDATA%\PAN\pan-link\` there), next to `data\`, which holds `link.json` and `link-endpoints.json`. The launcher runs `pan-link hub --data <PAN folder>\data --name "PAN hub" --open-router-port` (the router opens the port by itself, the owner Dec 7 2026), logs to `data\pan-link.log`, and starts it again about 5 s after it stops.
 - `windows/install-pan-link-task.ps1` registers the scheduled task `PAN-Link`: at startup, as SYSTEM, no time limit (`schtasks` would stop it after 3 days), restart on failure. It runs beside `PAN-Hub`.
 - To update: `schtasks /end /tn PAN-Link` (it ends the launcher and pan-link with it), replace the exe, `schtasks /run /tn PAN-Link`. Paired devices are back within about a second, since the hub calls each one back: after a restart this way, PAN answered through the phone's link 1.2 s after the task started again.
 - Not tried yet: a real reboot of the hub.

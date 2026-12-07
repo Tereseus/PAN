@@ -121,7 +121,7 @@ import { dirname, join } from 'path';
 import { fileURLToPath } from 'url';
 import { writeFileSync, existsSync, openSync } from 'fs';
 import { IS_USER_MODE, IS_SERVICE_MODE } from './mode.js';
-import { getDataDir } from './platform.js';
+import { getDataDir, installInfo } from './platform.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -158,12 +158,29 @@ const TRANSLATE_PORT = 7784;
 // setting, run on this machine's CPU by the llama-server Ollama ships, from the file Ollama holds.
 // --swa-full is why this exists: without it nothing a prompt shares with the last one is reused.
 // A machine with no such setting or no Ollama has no reader service, like the translator above.
-// On Windows Ollama installs per user under Programs. On Linux it is the copy PAN Setup put
-// in the install folder, or the person's own system wide Ollama.
-const READER_EXE = ON_WINDOWS
-  ? join(dirname(PAN_LOCAL), 'Programs', 'Ollama', 'lib', 'ollama', 'llama-server.exe')
-  : ([join(PAN_LOCAL, 'ollama', 'lib', 'ollama', 'llama-server'), '/usr/local/lib/ollama/llama-server', '/usr/lib/ollama/llama-server']
-      .find((f) => existsSync(f)) || join(PAN_LOCAL, 'ollama', 'lib', 'ollama', 'llama-server'));
+// Where that Ollama is: the program PAN Setup wrote to install.json ("ollama"), else on Windows
+// the per user install under %LOCALAPPDATA%/Programs/Ollama, on Linux the copy Setup put in the install
+// folder or the person's own system wide Ollama. Never worked out from the install folder's
+// parent: an install can live anywhere.
+function ollamaServerCandidates() {
+  const exeName = ON_WINDOWS ? 'llama-server.exe' : 'llama-server';
+  const out = [];
+  const ollama = String(installInfo().ollama || '');
+  if (ollama) {
+    // Windows: <dir>/ollama.exe, lib beside it. Linux: <dir>/bin/ollama, lib one level up.
+    out.push(join(dirname(ollama), 'lib', 'ollama', exeName), join(dirname(dirname(ollama)), 'lib', 'ollama', exeName));
+  }
+  if (ON_WINDOWS) {
+    if (process.env.LOCALAPPDATA) out.push(join(process.env.LOCALAPPDATA, 'Programs', 'Ollama', 'lib', 'ollama', exeName));
+  } else {
+    out.push(join(PAN_LOCAL, 'ollama', 'lib', 'ollama', exeName), '/usr/local/lib/ollama/llama-server', '/usr/lib/ollama/llama-server');
+  }
+  return out;
+}
+const READER_EXE = (() => {
+  const all = ollamaServerCandidates();
+  return all.find((f) => existsSync(f)) || all[0] || '';
+})();
 // Which llama-server runs the voice reader and the hub model (board 1174). Setting
 // model_server_exe = the path of another llama-server (llama.cpp's own build); unset, or a path
 // that is not there, keeps the copy Ollama ships. Why: on the hub (Nov 30) Ollama's copy read a
@@ -201,10 +218,11 @@ function pickReaderModel() {
   return null;
 }
 const READER_MODEL = pickReaderModel();
-const READER_READY = !!READER_MODEL && existsSync(READER_EXE);
+// Ready when the server that will run it is there (modelServerExe: llama.cpp's own build, else Ollama's copy).
+const READER_READY = !!READER_MODEL && existsSync(modelServerExe());
 // The hub's bigger model on its own server (hub-llm.js): only with hub_model_server = "on".
 const HUB_LLM_MODEL = (() => { try { return hubLlmModel(); } catch { return null; } })();
-const HUB_LLM_READY = !!HUB_LLM_MODEL && existsSync(READER_EXE);
+const HUB_LLM_READY = !!HUB_LLM_MODEL && existsSync(modelServerExe());
 
 // The photo reader (photo-reader.js): the Ollama model named in the photo_reader setting
 // ("moondream:latest" on the hub), run by the same llama-server on this machine's graphics chip

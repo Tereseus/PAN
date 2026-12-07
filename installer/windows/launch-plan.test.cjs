@@ -33,6 +33,9 @@ test('pan-link points at the same PAN port and the admin port PAN is told about'
   assert.equal(a[a.indexOf('--port') + 1], '42720');
   assert.equal(a[a.indexOf('--backend') + 1], 'http://127.0.0.1:27877');
   assert.equal(a[a.indexOf('--admin') + 1], '127.0.0.1:27792');
+  // The router opens pan-link's port by itself (the owner, Dec 7 2026); it needs no --bind.
+  assert.ok(a.includes('--open-router-port'));
+  assert.ok(!a.includes('--bind'));
   assert.equal(a[a.indexOf('--name') + 1], 'BOX');
   assert.equal(p.healthUrl, 'http://127.0.0.1:27877/health');
 });

@@ -11,7 +11,9 @@
   minutes. "Pairing a computer instead?" shows it as text, and can make a limited code for a
   work computer: that computer may only send alerts and messages to PAN (LIMITED_ALLOW in
   service/src/routes/link.js; pan-link refuses the rest). Below, the devices already paired,
-  each with Limit / Give full access and Remove.
+  each with Limit / Give full access and Remove. The first step points at where to get the app:
+  get-app.svg is the QR of https://github.com/Tereseus/PAN/releases/latest (made with the qrcode
+  package; make it again if that address changes).
 -->
 <style>
   :root {
@@ -62,16 +64,21 @@
   .limited { color: var(--accent); }
   #limnote { display: none; margin-top: 8px; color: var(--accent); }
   #nodevices { font-size: 14px; color: var(--faint); }
+  #getapp { color: var(--accent); word-break: break-all; }
+  #getappqr { margin: 8px 0 4px; }
+  #getappqr img { width: 140px; height: auto; background: #fff; border-radius: 6px; padding: 4px; }
 </style>
 </head>
 <body>
 <main>
   <h1>Pair a phone</h1>
   <div id="status">Checking PAN Link…</div>
-  <p>The phone then reaches PAN on your PAN computer directly: over your home network at home, and through Tailscale when you're away.</p>
+  <p>The phone then reaches PAN on your PAN computer directly: over your home network at home, and from anywhere else through PAN Link, which asks your home router to open its port by itself.</p>
   <ol>
-    <li>On the phone, open the PAN app, then Settings, then <b>Scan a pairing code</b>.</li>
-    <li>Point the camera at the code that appears here.</li>
+    <li>No PAN app on the phone yet? Point the phone's camera at the code below, or open <a id="getapp" href="https://github.com/Tereseus/PAN/releases/latest" target="_blank" rel="noopener">github.com/Tereseus/PAN/releases/latest</a> on the phone, and install the app.
+      <div id="getappqr"><img src="get-app.svg" alt="Where to get the PAN app"></div></li>
+    <li>Open the PAN app. On Home, under <b>Pair this phone with your computer</b>, tap <b>Scan the code</b>.</li>
+    <li>Point the camera at the pairing code that appears here.</li>
     <li>Tap <b>Pair</b> on the phone.</li>
   </ol>
 

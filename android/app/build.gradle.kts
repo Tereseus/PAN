@@ -47,9 +47,28 @@ android {
     sourceSets["main"].java.srcDir(if (china) "src/china/java" else "src/full/java")
     if (china) sourceSets["main"].manifest.srcFile(chinaManifest())
 
+    // The public build (the owner, Dec 7 2026): release builds are signed with ΠAN's release key and
+    // installed as com.thepanproject.pan (set in androidComponents below). Debug builds stay
+    // dev.pan.app, signed with the debug key, so his own phones keep their OTA updates. The key and
+    // its password come from the environment, only for release tasks: android/build-release.ps1 sets
+    // PAN_RELEASE_KEYSTORE and PAN_RELEASE_PASS for the gradle process alone.
+    signingConfigs {
+        create("release") {
+            val ks = System.getenv("PAN_RELEASE_KEYSTORE")
+            val pass = System.getenv("PAN_RELEASE_PASS")
+            if (!ks.isNullOrBlank() && !pass.isNullOrBlank()) {
+                storeFile = file(ks)
+                storePassword = pass
+                keyAlias = "pan-release"
+                keyPassword = pass
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName("release")
         }
     }
 
@@ -79,6 +98,29 @@ android {
         // Required so UpdateChecker can read BuildConfig.VERSION_CODE / APPLICATION_ID
         // at runtime to decide whether the server has a newer APK to install.
         buildConfig = true
+    }
+}
+
+// The public package name, for the release build type only (the owner, Dec 7 2026). The Kotlin
+// namespace (R, BuildConfig, the classes) stays dev.pan.app in every build; only the installed
+// package changes. Everything that names the package reads it from the build: the manifest uses
+// ${applicationId}, the code BuildConfig.APPLICATION_ID or context.packageName.
+val releaseApplicationId = "com.thepanproject.pan"
+androidComponents {
+    onVariants(selector().withBuildType("release")) { variant ->
+        variant.applicationId.set(releaseApplicationId)
+    }
+}
+
+// A release build without the key would come out unsigned (app-release-unsigned.apk) with no error.
+// Stop instead, and say how to build it.
+tasks.matching { it.name == "preReleaseBuild" }.configureEach {
+    doFirst {
+        val ks = System.getenv("PAN_RELEASE_KEYSTORE")
+        if (ks.isNullOrBlank() || System.getenv("PAN_RELEASE_PASS").isNullOrBlank())
+            throw GradleException("A release build needs ΠAN's release key: run android/build-release.ps1 " +
+                "(it sets PAN_RELEASE_KEYSTORE and PAN_RELEASE_PASS for gradle). Debug builds need neither.")
+        if (!file(ks).isFile) throw GradleException("PAN_RELEASE_KEYSTORE points at no file: $ks")
     }
 }
 
