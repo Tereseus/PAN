@@ -68,8 +68,8 @@ describe('screen report', () => {
 
   it('keeps reading for a report after the spoken reply hits its sentence cap', async () => {
     let rep = null;
-    const out = await run(pieces('One. Two. Three. Four.\n[SHOW]\n- a'), 3, (md) => { rep = md; });
-    expect(JSON.parse(out).response).toBe('One. Two. Three.');
+    const out = await run(pieces('The first sentence is long enough. The second one is long too. A third sentence goes here now. And a fourth one ends it.\n[SHOW]\n- a'), 3, (md) => { rep = md; });
+    expect(JSON.parse(out).response).toBe('The first sentence is long enough. The second one is long too. A third sentence goes here now.');
     expect(rep).toBe('- a');
   });
 

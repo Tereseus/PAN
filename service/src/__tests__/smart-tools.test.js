@@ -74,6 +74,13 @@ describe('the safety gate, as the voice path has it', () => {
     expect(no).toMatch(/I would send "hi" to the PAN thread/);
     expect(no).toMatch(/ask for it himself/);
   });
+  it('outside text still in the talk: says asking again will not help (report 119)', () => {
+    const rec = his(); rec.outside = true; rec.outsideInTalk = true;
+    const no = gateFor(rec, { intent: 'smart_tool', what: 'send "hi" to the PAN thread' });
+    expect(no).toMatch(/I would send "hi" to the PAN thread/);
+    expect(no).toMatch(/asking again will not change it/);
+    expect(no).not.toMatch(/ask for it himself/);
+  });
   it('home switches take the same gate', () => {
     const rec = his(); rec.outside = true;
     expect(gateFor(rec, { intent: 'home', target: 'desk lamp', action: 'on' })).toMatch(/switch desk lamp on/);

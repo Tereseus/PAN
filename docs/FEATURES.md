@@ -6435,3 +6435,51 @@ client in the app.
   model; close or unreadable lines keep the refusal. Held-out bench on the hub's embedder
   (`evals/act/act_bench.mjs`, not committed): no order passed (closest 0.005), 10 of 17 talk lines
   passed. Test: `act-ask.test.js` (2).
+
+- **A thread's answer is spoken once (Dec 6, hub Craft 267; `thread-relay.js sentAlready`).** Two
+  of his voice asks reached a thread together, it answered both in one reply, and the reply was
+  spoken twice, once per ask. The same words to the same phone within 10 minutes are not queued
+  again (the job is marked spoken). Test: `thread-relay-once.test.js`.
+- **Fewer notifications (Dec 6, app 0.5.124, versionCode 253; `PanForegroundService.kt`,
+  `PanVpnService.kt`).** A thread's answers each made a new notification, so they stacked up in the
+  shade: now each thread has one (`THREAD_NOTIF_BASE` 200,000 plus the thread title's hash), and its
+  newest answer replaces the last one, which was already said out loud. The connection notification
+  Android needs while the route runs moved to a new channel `pan_vpn_quiet` at the lowest importance,
+  no badge (the old `pan_vpn` channel is deleted; a channel's importance cannot be lowered once made).
+- **Home Assistant sign in says what HA answered (Dec 6, hub Craft 268; `ha-connect.js`).** An
+  answer ΠAN does not know now carries HA's own message (up to 120 characters), and a sign in that
+  would not start says why with the status. This found the "User input malformed" fault (the
+  request body was sent as an object, not a string).
+- **The thread path skips the topic he is on now (Dec 7, report 117, board 1290, hub Craft 269;
+  `talk-threads.js findThread`, `router.js`).** A line pointing at what ΠAN had just done took the
+  thread path, the finder picked the topic of that very moment, and the thread prompt ("own what you
+  said there") made the hub model say its last line again while he added something new. `findThread`
+  now marks the current thread when it has 20 exchanges or fewer (all within the 40 lines the phone
+  sends); the router logs it and the usual road answers. With the hub's embedder: a line about the
+  current topic is marked current, a jump back to an older one is still found.
+- **A spoken reply is at least five words (Dec 7, report 117, board 1291, hub Craft 269;
+  `router.js plainAsReply`).** With people around at his computer, say-share speaks one sentence and
+  puts the rest on the screen; the smart model began "Got it." and that was all he heard. The
+  sentence cap now counts on until at least 5 words are said (a length rule). Tests: `say-share`,
+  `screen-report` (33).
+- **Lost with the answers, read by meaning (Dec 7, report 119, board 1294, hub Craft 270;
+  `lost-ask.js`, `lost-labels.json`, `router.js`).** The lost check (`reader.js lostBy`) is a word
+  pattern and a frustration score; it missed two plain lines of being lost, which went to the voice
+  model and got a nonsense answer. Now this line and his last two are also read by meaning against
+  labelled made-up lines in six languages (lost and other, 5 nearest, lost leads by 0.06), started
+  beside the turn and ORed with the old cues; a lost line goes to the reread by the bigger model.
+  Held-out bench (`evals/lost/lost_bench.mjs`, not committed, the hub's embedder): 12 of 12 lost lines in five
+  languages at 0.063 or more, 12 other lines at 0.049 or less. Next: drop `lostBy` once it has run a
+  week. Test: `lost-ask.test.js` (3).
+- **"Say again" while lost is said plainer (Dec 7, report 119, board 1295, hub Craft 270;
+  `router.js repeatSoon`, `intuition/say-share.js againHow`).** A short "say again" right after a
+  confusing answer got the same words back by code in 0.2 s. When his line or the one before reads
+  as lost (`lost-ask.js`), say-again uses its plainer way (`simpler`), never the same words.
+- **An honest refusal when old outside text blocks a tool (Dec 7, report 119, board 1296, hub
+  Craft 271; `memory-tool.js markOutside`, `smart-tools.js gateFor`).** A photo's words stayed in
+  the talk lines, so every later turn counted as having read outside text and `send_to_thread` was
+  refused; the refusal told the model to have him ask again, he did, and it was refused again. Text
+  in the prompt itself now marks the turn `outsideInTalk`; then the refusal says plainly that it
+  cannot be done by voice right now and he can do it himself, and never to ask again. The gate
+  itself is unchanged; how such a send could go through (a read-back and yes, or a meaning match to
+  his own line) waits on the owner. Test: `smart-tools.test.js` (22).

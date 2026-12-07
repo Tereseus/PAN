@@ -50,6 +50,11 @@ export function gateFor(rec, action) {
   if (!rec) return NO_KEY;
   const g = actionGate(action, rec.text, gateContext(rec), { heldOutside: !!rec.outside });
   if (!g) return null;
+  // Refused only because outside text is still in the talk (a photo's words some turns back): asking
+  // again will not help while it is there (report 119: he asked twice and was refused twice).
+  if (g.safety?.kind === 'outside_text' && rec.outsideInTalk && !actionGate(action, rec.text, gateContext(rec))) {
+    return `${g.response} Not done, and asking again will not change it while that text is in this talk. Tell him plainly in one sentence that you cannot do this by voice right now because there is text from a photo or a page in the talk, and that he can do it himself. Do not tell him to ask again.`;
+  }
   return g.safety?.kind === 'outside_text'
     ? `${g.response} Not done. Say to him what you would do and that he should ask for it himself; do not do it this turn.`
     : `${g.response} Not done.`;

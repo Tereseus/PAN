@@ -29,6 +29,7 @@ const W_MEAN = Number(process.env.TT_W_MEAN ?? 0.4);   // the thread as a whole 
 const W_WORDS = Number(process.env.TT_W_WORDS ?? 0.15); // his topic words found in the thread
 const W_CARD = Number(process.env.TT_W_CARD ?? 0.5);    // the thread's own words as one vector
 const DAY_MS = 18 * 3600_000;    // "today's" threads, searched first
+const HISTORY_EXCHANGES = 20;    // the phone sends its last 40 lines: a thread this short is all in them
 const KEEP_RAM = 60;             // threads per org kept in memory
 const BENCH_MAX = 400;           // bench talks kept in memory at once
 
@@ -448,7 +449,10 @@ export async function findThread({ orgId = 'org_personal', device = null, text, 
   const all_ms = Date.now() - t0;
   if (all_ms > 300) console.log(`[threads] find took ${all_ms} ms (${Object.entries(took).map(([k, v]) => `${k} ${v}`).join(', ')}; ${pool.length} today)`);
   if (!best || best.score < FIND_MIN) return best ? { thread: null, score: best.score } : null;
-  return { ...best, lines: pickLines(st, best.thread, q) };
+  // The topic he is on right now (ΠAN report 117, Dec 7): its lines are the last lines the phone sends
+  // already, so going "back" to it only makes the model repeat its own last reply.
+  const current = best.thread === st.current && best.thread.n <= HISTORY_EXCHANGES;
+  return { ...best, current, lines: pickLines(st, best.thread, q) };
 }
 
 // What to show from a found thread. A topic is sometimes cut in two where the talk drifted, so the

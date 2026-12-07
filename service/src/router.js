@@ -75,6 +75,7 @@ function talkBefore(context, text) {
   return lines.slice(-8);
 }
 import { asksTheWorld, asksForSomething, lostBy, asksToBeTaught, lessonGoesOn } from './intuition/reader.js';
+import { lostByMeaning } from './lost-ask.js';
 import { participationOf, shapeOf, panAskedLast } from './intuition/participation.js';
 import { currentParams as situationParams } from './intuition/situation-learn.js';
 import { planFromResult as planProsody } from './tts-prosody.js';
@@ -685,6 +686,8 @@ export async function* withTeachCheck(stream, line) {
   yield /\?\s*$/.test(String(line || '')) ? ' Got it?' : " Tell me when that's done.";
 }
 
+const SPOKEN_MIN_WORDS = 5;
+const words = (s) => String(s || '').split(/\s+/).filter(Boolean).length;
 export async function* plainAsReply(stream, maxSentences = 0, onReport = null, share = null) {
   const esc = (s) => JSON.stringify(String(s).replace(/[\u0000-\u0009\u000b-\u001f]/g, ' ')).slice(1, -1);
   let head = '', mode = '', said = '', spoken = '';
@@ -699,8 +702,11 @@ export async function* plainAsReply(stream, maxSentences = 0, onReport = null, s
     // Sentences after a bracket are not counted: the spoken reply ends there anyway (tidy).
     const b = said.indexOf('[');
     const upTo = b >= 0 ? said.slice(0, b) : said;
+    // A first sentence of a word or two ("Got it.") is not a reply on its own: the cap counts on until
+    // at least SPOKEN_MIN_WORDS are said (ΠAN report 117, Dec 7: "Got it." was all he heard, the
+    // answer went to a screen he was not looking at).
     const re = /[.!?]+["')\]]?\s/g; let m, n = 0;
-    while ((m = re.exec(upTo))) if (++n >= maxSentences) { after += said.slice(m.index + m[0].length); spoken = said.slice(0, m.index + m[0].length).trim(); return said.slice(from, m.index + m[0].length).trimEnd(); }
+    while ((m = re.exec(upTo))) if (++n >= maxSentences && words(upTo.slice(0, m.index)) >= SPOKEN_MIN_WORDS) { after += said.slice(m.index + m[0].length); spoken = said.slice(0, m.index + m[0].length).trim(); return said.slice(from, m.index + m[0].length).trimEnd(); }
     return null;
   };
   // A spoken reply has no square brackets: a tuned hub model sometimes adds the quiet tag AFTER an
@@ -3914,9 +3920,13 @@ function repeatSoon(text, context) {
   try { if (participationOf({ text, history: context.conversation_history }).named_other) return null; } catch {}
   const a0 = Date.now();
   return (async () => {
+    // Lost with the last answer (this line or his one before, by meaning): said again in plainer
+    // words, not the same ones (report 119: a short "say again" got the confusing line again word for word).
+    const hisBefore = historyLines(context.conversation_history).filter((l) => l.his).slice(-1).map((l) => l.text);
+    const lostP = Promise.all([text, ...hisBefore].map((t) => lostByMeaning(t))).then((a) => a.some(Boolean)).catch(() => false);
     if (!(await asksToRepeat(text))) { console.log(`[say-again] not a repeat (${Date.now() - a0} ms, beside the turn)`); return null; }
     const { sit, share } = turnSituation(context);
-    const how = againHow(last, sit, share);
+    const how = againHow(last, sit, share, { lost: await lostP });
     let say = how.say, by = 'code', ms = 0;
     if (how.how === 'simpler') {
       const j = await smallWords(simplerPrompt(how.say, text), { ms: SIMPLER_MS, up: smartMoreAll(dev), maxTokens: 200 });
@@ -4466,6 +4476,11 @@ async function* routeStreamTurn(text, context = {}) {
   // models are idle. Read later, the embedder waited behind the hub model's answer and the line
   // counted as private for want of an embedding (dev, Dec 2: 1.2 s, no vector).
   const kindSoon = smartMoreOn(context.device_id) ? lineKind(text).catch(() => 'his') : null;
+  // Is he lost with the last answers (lost-ask.js, by meaning): this line and his last two, read now
+  // beside the rest and used at the reread below. [this line, his last two].
+  const lostSoon = !interpreting && String(context.conversation_history || '').trim()
+    ? Promise.all([text, ...historyLines(context.conversation_history).filter((l) => l.his).slice(-2).map((l) => l.text)].map((t) => lostByMeaning(t))).catch(() => [])
+    : null;
   let projectContext = '';
   // The talk sheet (talk-sheet/, board 1206): the move on his line, read now beside the rest.
   const sheetSoon = !interpreting && !claudeQuiet && context.wearer !== false ? talkSheetStart(text, context) : null;
@@ -5094,7 +5109,10 @@ answer an earlier question, and do not narrate what the context blocks mention.`
   // A new question about the world after such a line is a new question: on Dec 1 a weather question
   // came right after a complaint, was reread as still lost, got no lookup and a vague non-answer
   // (board 1162).
-  const lost = recentTalk && hasTalk && (lostBy(text) || (!asksTheWorld(text) && hisLast.some(lostBy)));
+  // By meaning too (lost-ask.js, report 119): the word cues missed plain lines of being lost.
+  const lostMeant = recentTalk && hasTalk && lostSoon ? await lostSoon : [];
+  const lost = recentTalk && hasTalk && (lostBy(text) || !!lostMeant[0]
+    || (!asksTheWorld(text) && (hisLast.some(lostBy) || lostMeant.slice(1).some(Boolean))));
   const aboutTalk = hasTalk && (ABOUT_THIS_TALK.test(String(text || '')) || POINTS_BACK.test(String(text || '')));
   const rereadPrompt = studentModel && !standing && !wordSearch && (lost || aboutTalk) ? [
     'You are PAN, his voice assistant and a friend in the room. Reply ONLY as JSON: {"intent":"query","addressed":0.9,"response":"..."}',
@@ -5543,7 +5561,8 @@ answer an earlier question, and do not narrate what the context blocks mention.`
     if (threadFind && !claudeQuiet) {
       const hit = await threadFind;
       mark('thread_find');
-      if (hit?.thread && (reach === 'strong' || hit.score >= 0.62)) {
+      if (hit?.current) console.log(`[routeStream] his line points back, but at the topic he is on now ("${hit.thread.name}", ${hit.score.toFixed(2)}): the talk lines hold it, the usual road answers`);
+      if (hit?.thread && !hit.current && (reach === 'strong' || hit.score >= 0.62)) {
         console.log(`[routeStream] back to an earlier topic ("${hit.thread.name}", ${hit.score.toFixed(2)}) - ${bigName} answers from its thread`);
         notePath('thread');
         yield* bigAsk([

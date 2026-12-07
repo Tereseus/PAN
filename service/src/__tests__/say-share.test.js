@@ -138,24 +138,31 @@ describe('plainAsReply with the share', () => {
     let seen = null;
     const share = { restMs: 1000, onCut: async (x) => { seen = x; return 'One more thing is on your screen.'; } };
     let out = '';
-    for await (const c of plainAsReply(pieces('One. ', 'Two. ', 'Three. ', 'Four.'), 2, null, share)) out += c;
+    for await (const c of plainAsReply(pieces('The first sentence is long enough. ', 'The second one is long too. ', 'A third sentence goes here now. ', 'And a fourth one ends it.'), 2, null, share)) out += c;
     const j = JSON.parse(out);
-    expect(j.response).toBe('One. Two. One more thing is on your screen.');
-    expect(seen).toMatchObject({ spoken: 'One. Two.', rest: 'Three. Four.' });
+    expect(j.response).toBe('The first sentence is long enough. The second one is long too. One more thing is on your screen.');
+    expect(seen).toMatchObject({ spoken: 'The first sentence is long enough. The second one is long too.', rest: 'A third sentence goes here now. And a fourth one ends it.' });
+  });
+  it('a first sentence of a word or two is not the whole spoken reply (report 117)', async () => {
+    let seen = null;
+    let out = '';
+    for await (const c of plainAsReply(pieces('Got it. ', 'The first sentence is long enough. ', 'The second one is long too.'), 1, null, { onCut: async (x) => { seen = x; return ''; } })) out += c;
+    expect(JSON.parse(out).response).toBe('Got it. The first sentence is long enough.');
+    expect(seen.rest).toBe('The second one is long too.');
   });
   it('a reply within the share is said whole and onCut is not asked', async () => {
     let asked = false;
     let out = '';
-    for await (const c of plainAsReply(pieces('One. ', 'Two.'), 3, null, { onCut: async () => { asked = true; return ''; } })) out += c;
-    expect(JSON.parse(out).response).toBe('One. Two.');
+    for await (const c of plainAsReply(pieces('The first sentence is long enough. ', 'The second one is long too.'), 3, null, { onCut: async () => { asked = true; return ''; } })) out += c;
+    expect(JSON.parse(out).response).toBe('The first sentence is long enough. The second one is long too.');
     expect(asked).toBe(false);
   });
   it('a [SHOW] report after the cut goes to onCut with the rest', async () => {
     let seen = null;
     let out = '';
-    for await (const c of plainAsReply(pieces('One. ', 'Two. ', 'Three.\n[SHOW]\n- a\n- b'), 1, () => {}, { onCut: async (x) => { seen = x; return ''; } })) out += c;
-    expect(JSON.parse(out).response).toBe('One.');
-    expect(seen.rest).toBe('Two. Three.');
+    for await (const c of plainAsReply(pieces('The first sentence is long enough. ', 'The second one is long too. ', 'Three.\n[SHOW]\n- a\n- b'), 1, () => {}, { onCut: async (x) => { seen = x; return ''; } })) out += c;
+    expect(JSON.parse(out).response).toBe('The first sentence is long enough.');
+    expect(seen.rest).toBe('The second one is long too. Three.');
     expect(seen.report).toBe('- a\n- b');
   });
 });

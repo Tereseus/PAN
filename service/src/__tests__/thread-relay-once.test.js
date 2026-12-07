@@ -20,6 +20,15 @@ const b = a + ' So having a button, I guess. Not really a button. Because we do 
 const c = b + ' The purpose is to promote the best one, but also leave the open source side, so people can build it their own way.';
 const other = 'Ask the garden thread to order more seed trays and check the delivery date for the soil.';
 
+await t('one answer to two asks is spoken once on that phone (Dec 6)', () => {
+  const now = 5_000_000;
+  assert.equal(tr.sentAlready('phone-x', 'The garden thread says the trays come Friday.', now), false);
+  assert.equal(tr.sentAlready('phone-x', 'The garden thread  says the trays come Friday.', now + 3_000), true, 'same words, spaces aside');
+  assert.equal(tr.sentAlready('phone-y', 'The garden thread says the trays come Friday.', now + 3_000), false, 'another phone');
+  assert.equal(tr.sentAlready('phone-x', 'Something else.', now + 3_000), false);
+  assert.equal(tr.sentAlready('phone-x', 'The garden thread says the trays come Friday.', now + 11 * 60_000), false, 'after the window');
+});
+
 await t('a longer version of the same line is the same talk; a different ask is not', () => {
   assert.equal(tr.sameTalk(a, b), true);
   assert.equal(tr.sameTalk(a, c), true);

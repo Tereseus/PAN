@@ -59,7 +59,8 @@ export function readFlow(x) {
     return { flow_id: x.flow_id, need: 'login' };
   }
   if (x.type === 'abort') return { error: `Home Assistant stopped the sign in (${x.reason || 'no reason given'}).` };
-  return { error: 'Home Assistant answered in a way ΠAN does not know.' };
+  const said = String(x.message || x.type || Object.keys(x).join(', ') || '').slice(0, 120);
+  return { error: `Home Assistant answered in a way ΠAN does not know${said ? ` (${said})` : ''}.` };
 }
 
 async function post(url, body, { form = false, fetchFn = fetch } = {}) {
@@ -113,7 +114,7 @@ export async function signIn({ username, password, flow_id, code } = {}) {
       if (!base) return { ok: false, error: 'ΠAN could not find Home Assistant on your hub.' };
       const start = await post(`${base}/auth/login_flow`, { client_id: CLIENT_ID, handler: ['homeassistant', null], redirect_uri: REDIRECT });
       const s = readFlow(start.body);
-      if (!s.flow_id) return { ok: false, error: s.error || 'Home Assistant would not start a sign in.' };
+      if (!s.flow_id) return { ok: false, error: `Starting: ${s.error || 'Home Assistant would not start a sign in.'} (${start.status})` };
       const r = await post(`${base}/auth/login_flow/${encodeURIComponent(s.flow_id)}`, { username, password, client_id: CLIENT_ID });
       step = readFlow(r.body);
     }

@@ -721,6 +721,23 @@ export async function markFailed(id, error) {
   return finish(getJob(id));
 }
 
+// The same words sent to the same phone twice (Dec 6: two of his voice asks reached a thread
+// together, it answered both in one reply, and the reply was spoken twice, once per ask). Within
+// SAME_REPLY_MS an identical answer to the same device is not queued again.
+const SAME_REPLY_MS = 10 * 60_000;
+const lastSpoken = new Map();   // device -> [{ text, at }]
+/** Pure-ish: true when this device was sent these exact words within the window; remembers them. */
+export function sentAlready(device, text, now = Date.now()) {
+  const k = String(device || '-');
+  const t = String(text || '').replace(/\s+/g, ' ').trim();
+  if (!t) return false;
+  const list = (lastSpoken.get(k) || []).filter((x) => now - x.at < SAME_REPLY_MS);
+  const dup = list.some((x) => x.text === t);
+  if (!dup) list.push({ text: t, at: now });
+  lastSpoken.set(k, list.slice(-20));
+  return dup;
+}
+
 // Hand the outcome to whoever is waiting: the open voice turn if there is one,
 // otherwise the phone's notification queue as something to speak.
 async function finish(job) {
@@ -739,6 +756,11 @@ async function finish(job) {
     return { ok: true, delivered_to: 'none', job };
   }
   const speech = spokenOutcome(job);
+  if (sentAlready(job.device_id, speech)) {
+    run(`UPDATE thread_relay_jobs SET spoken = 1 WHERE id = :id`, { ':id': job.id });
+    console.log(`[ThreadRelay] job ${job.id}: the same answer was just sent to this phone, not sent again`);
+    return { ok: true, delivered_to: 'already_sent', job };
+  }
   if (job.status === 'replied') noteThreadSpoken(speech);
   try {
     const { enqueuePhoneNote } = await import('./routes/api.js');

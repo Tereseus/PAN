@@ -38,7 +38,7 @@ class PanVpnService : Service() {
 
     companion object {
         private const val TAG = "PanVpnService"
-        private const val CHANNEL_ID = "pan_vpn"
+        private const val CHANNEL_ID = "pan_vpn_quiet"
         private const val NOTIFICATION_ID = 2
         const val ACTION_CONNECT = "dev.pan.app.vpn.CONNECT"
         const val ACTION_DISCONNECT = "dev.pan.app.vpn.DISCONNECT"
@@ -309,10 +309,15 @@ class PanVpnService : Service() {
         super.onDestroy()
     }
 
+    // The least a notification can be (the owner, Dec 6: too many ΠAN notifications). Android needs one
+    // while the route runs; the main ΠAN notification already says Connected, so this one sits in the
+    // folded row at the bottom of the shade. A new channel: an old channel's importance stays as made.
     private fun createNotificationChannel() {
-        val channel = NotificationChannel(CHANNEL_ID, "ΠAN connection", NotificationManager.IMPORTANCE_LOW)
-            .apply { description = "The secure route to your computer" }
-        (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).createNotificationChannel(channel)
+        val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
+        runCatching { nm.deleteNotificationChannel("pan_vpn") }
+        val channel = NotificationChannel(CHANNEL_ID, "ΠAN connection", NotificationManager.IMPORTANCE_MIN)
+            .apply { description = "The secure route to your computer"; setShowBadge(false) }
+        nm.createNotificationChannel(channel)
     }
 
     private fun buildNotification(status: String) =

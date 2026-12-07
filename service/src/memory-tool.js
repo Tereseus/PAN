@@ -105,9 +105,9 @@ export function turnOfKey(key, now = Date.now()) {
   return v && v.until > now ? v.turn || null : null;
 }
 /** Outside text was read this turn (a search result, a thread's answer, a photo's words). */
-export function markOutside(key) {
+export function markOutside(key, { inTalk = false } = {}) {
   const r = turnOfKey(key);
-  if (r) r.outside = true;
+  if (r) { r.outside = true; if (inTalk) r.outsideInTalk = true; }
 }
 // The key as the prompt line writes it (searchLine).
 const KEY_IN = new RegExp(`${MEMORY_TOOL.name} tool, key ([A-Za-z0-9_-]{8,})`);
@@ -119,7 +119,9 @@ const KEY_IN = new RegExp(`${MEMORY_TOOL.name} tool, key ([A-Za-z0-9_-]{8,})`);
 export function noteToolPrompt(prompt) {
   const p = typeof prompt === 'string' ? prompt : JSON.stringify(prompt ?? '');
   const k = p.match(KEY_IN)?.[1];
-  if (k && hasOutsideBesides(p)) markOutside(k);
+  // In the prompt itself (the talk lines can hold a photo's words for many turns): asking again
+  // next turn does not clear it (smart-tools.js gateFor, report 119).
+  if (k && hasOutsideBesides(p)) markOutside(k, { inTalk: true });
 }
 /** Pure: the done event with what this turn's tools asked of the phone, or as it was. */
 export function withEffects(ev, rec) {

@@ -92,12 +92,13 @@ export function sentencesOf(text) {
  * Pure: how to say the last reply again. last: { text, spoken, shown, again } from say-again.js.
  * Returns { how: 'same'|'part'|'simpler', say, show } where show is the text for his screen (or '').
  */
-export function againHow(last, sit = {}, share = shareFor(sit)) {
+export function againHow(last, sit = {}, share = shareFor(sit), { lost = false } = {}) {
   if (!last) return null;
   const spoken = String(last.spoken || last.text || '').trim();
   const whole = String(last.text || spoken).trim();
-  // He asked again after it was already said again: he did not get it, not just not hear it.
-  if ((last.again || 0) >= 1) return { how: 'simpler', say: spoken, show: '' };
+  // He asked again after it was already said again, or he is lost with the answer (lost-ask.js,
+  // report 119): he did not get it, not just not hear it, so the same words will not help.
+  if ((last.again || 0) >= 1 || lost) return { how: 'simpler', say: spoken, show: '' };
   // Only part was said and the rest is on his screen: the part he heard, the rest is still there.
   if (last.shown && sit.screen) return { how: 'part', say: spoken, show: '' };
   // The rest went to a screen he cannot read now (he got in the car): as much as is said here.

@@ -115,6 +115,9 @@ class PanForegroundService : Service() {
         const val ALERT_CHANNEL_ID = "pan_alerts"
         const val NAV_NOTIF_ID = 47_106                  // "take me to <place>" when Android blocks opening Maps
         const val ALERT_NOTIF_BASE = 3000                // notification-id namespace for alerts
+        // One notification per Claude thread, its latest answer (the owner, Dec 6: the thread's answers
+        // stacked up in the shade). Above the alerts' range (3000 to 102999).
+        const val THREAD_NOTIF_BASE = 200_000
         const val CALL_CHANNEL_ID = "pan_calls"          // someone on this ΠAN is calling, ΠAN muted: rings
         const val CALL_QUIET_CHANNEL_ID = "pan_calls_quiet"   // the same, ΠAN listening: it says who, the phone vibrates
         const val CALL_NOTIF_ID = 2900
@@ -1738,7 +1741,10 @@ class PanForegroundService : Service() {
 
     private fun showAlertNotification(note: dev.pan.app.network.dto.SlackNotify) {
         ensureAlertChannel()
-        val notifId = alertNotifId(note.id)
+        // A thread's answer replaces that thread's last one: it was said out loud already, the
+        // notification is only there in case it was missed.
+        val notifId = if (note.type == "speak") THREAD_NOTIF_BASE + Math.floorMod((note.title ?: "").hashCode(), 1000)
+            else alertNotifId(note.id)
 
         val title = note.title?.takeIf { it.isNotBlank() }
             ?: note.type?.replaceFirstChar { it.uppercase() }

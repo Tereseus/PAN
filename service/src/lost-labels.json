@@ -1,0 +1,135 @@
+{
+  "about": "Labelled example lines for lost-ask.js (ΠAN report 119, Dec 7 2026): 'lost' says he does not follow ΠAN's last answer, finds it confusing or nonsense, asks what it meant, or says ΠAN is going in circles; 'other' is everything else in a talk: a follow-up that understood, a new question (also one about what a word means in the world), a statement, a joke, asking to hear it again because of noise. Made-up lines, written Dec 7 2026, none of them said by anyone. Matched by the hub's embedder, never by words. Add lines, never rules.",
+  "classes": {
+    "lost": "he does not follow ΠAN's last answer: confused, asks what it meant, says it makes no sense or keeps repeating itself",
+    "other": "anything else: a follow-up that understood, a new question, a statement, a joke, a request to hear it again because of noise"
+  },
+  "lines": {
+    "en": {
+      "lost": [
+        "what is that even supposed to mean, seriously",
+        "what are you talking about",
+        "huh, I don't get what you just said",
+        "that makes zero sense",
+        "I have no idea what you mean",
+        "wait, what? that doesn't follow at all",
+        "you lost me there",
+        "why are you saying that",
+        "what the hell is going on with you",
+        "I have no clue what is going on here",
+        "you keep saying the same thing over and over",
+        "you're going in circles, man",
+        "that's not what I asked at all",
+        "what was that supposed to mean",
+        "I'm confused, explain that again in plain words",
+        "none of that made sense to me",
+        "what do you mean by that",
+        "you're not making any sense tonight",
+        "that answer was gibberish",
+        "say what now? I don't follow",
+        "how is that an answer to what I said",
+        "what does that have to do with anything",
+        "you're repeating yourself and it means nothing",
+        "I really don't understand what you're telling me"
+      ],
+      "other": [
+        "okay, got it, thanks",
+        "right, that makes sense",
+        "and what about tomorrow",
+        "what does inflation actually mean",
+        "what does the word ephemeral mean",
+        "cool, set a timer for ten minutes",
+        "I'm heading to the store now",
+        "that's funny, you sound like my uncle",
+        "sorry, the music was loud, say that again",
+        "I didn't catch the last part because of the traffic",
+        "what time is it in Tokyo",
+        "so the meeting is at five then",
+        "nice, and how long does it take to get there",
+        "tell me more about the second option",
+        "yeah, I agree with you on that",
+        "I think it's going to rain later",
+        "what's the weather like this weekend",
+        "can you remind me about that tonight",
+        "good point, let's go with the cheaper one",
+        "my sister called earlier about the party",
+        "how does a heat pump work",
+        "send that to my work thread",
+        "what do people usually mean by a soft launch",
+        "that sounds about right to me"
+      ]
+    },
+    "el": {
+      "lost": [
+        "τι σημαίνει αυτό τώρα",
+        "δεν καταλαβαίνω τι μου λες",
+        "τι λες ρε, δεν βγάζει νόημα",
+        "με έχασες εκεί",
+        "λες τα ίδια και τα ίδια",
+        "δεν ξέρω τι γίνεται εδώ"
+      ],
+      "other": [
+        "εντάξει, το κατάλαβα",
+        "και τι γίνεται αύριο",
+        "τι σημαίνει η λέξη δημοκρατία",
+        "συγγνώμη, είχε θόρυβο, ξαναπές το",
+        "ωραία, βάλε ένα ξυπνητήρι",
+        "πάω για καφέ τώρα"
+      ]
+    },
+    "ja": {
+      "lost": [
+        "それってどういう意味",
+        "何を言ってるのか分からない",
+        "全然意味が分からないよ",
+        "同じことばかり言ってるね",
+        "話が見えないんだけど"
+      ],
+      "other": [
+        "なるほど、分かった",
+        "明日の天気はどう",
+        "インフレってどういう意味",
+        "ごめん、うるさくて聞こえなかった、もう一回",
+        "じゃあ五時に会おう"
+      ]
+    },
+    "es": {
+      "lost": [
+        "¿qué significa eso?",
+        "no entiendo nada de lo que dices",
+        "eso no tiene sentido",
+        "estás repitiendo lo mismo"
+      ],
+      "other": [
+        "vale, entendido",
+        "¿y mañana qué tiempo hace?",
+        "perdona, había ruido, repítelo",
+        "¿qué significa la palabra efímero?"
+      ]
+    },
+    "de": {
+      "lost": [
+        "was soll das denn heißen",
+        "ich verstehe nicht, was du meinst",
+        "das ergibt keinen Sinn"
+      ],
+      "other": [
+        "alles klar, danke",
+        "und wie ist das Wetter morgen",
+        "sorry, es war laut, sag das nochmal"
+      ]
+    },
+    "fr": {
+      "lost": [
+        "qu'est-ce que ça veut dire",
+        "je ne comprends rien à ce que tu dis",
+        "ça n'a aucun sens"
+      ],
+      "other": [
+        "d'accord, compris",
+        "et demain il fait quel temps",
+        "pardon, il y avait du bruit, répète"
+      ]
+    }
+  }
+}
