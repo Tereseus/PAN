@@ -1,0 +1,60 @@
+{
+  "about": "Labelled lines heard while ΠAN is talking (over-ask.js, board 1261, the owner Dec 9 2026): ΠAN stops only for a line meant for it. 'pan' cuts in on ΠAN: corrects it, stops or redirects it, asks it something new, answers it. 'other' is not for ΠAN: the TV or radio, a song, someone else in the room, him talking to another person or on the phone. Made-up lines only.",
+  "classes": { "pan": "meant for ΠAN", "other": "TV, radio, songs, other people" },
+  "lines": {
+    "en": {
+      "pan": [
+        "wait, that's not what I asked you",
+        "no no, I meant the other one",
+        "hold on a second, go back",
+        "okay but what about tomorrow",
+        "that's wrong, it's on Friday",
+        "can you say the last part again",
+        "skip that, just tell me the time",
+        "you already told me that",
+        "never mind, forget it",
+        "actually make it seven, not six",
+        "I don't need all that, just the number",
+        "sorry, what did you just say",
+        "that's enough, thanks",
+        "no, send it to Marco instead",
+        "hey listen, change of plan",
+        "stop reading the whole thing",
+        "yes do it, go ahead",
+        "why are you telling me this",
+        "louder please, I can't hear you",
+        "wait, which one did you pick"
+      ],
+      "other": [
+        "and in other news the minister said today that taxes will rise",
+        "the score is two one going into the second half",
+        "honey can you pass me the salt",
+        "I'll be there in five minutes, okay bye",
+        "buy now and save twenty percent on all mattresses",
+        "kids, come down for dinner",
+        "tomorrow will be sunny with highs of eighteen degrees",
+        "did you remember to feed the dog",
+        "baby I love you tonight, under the city lights",
+        "the next stop is Syntagma, change here for line two",
+        "yeah I told him the same thing yesterday",
+        "turn left at the next traffic light",
+        "welcome back to the show, our next guest is",
+        "mom, where are my shoes",
+        "she said she would call me after work",
+        "this episode is brought to you by our sponsor",
+        "are you coming to the party on Saturday",
+        "the police arrived at the scene shortly after midnight",
+        "I don't know man, it's been a long week",
+        "put it on the table next to the keys"
+      ]
+    },
+    "el": {
+      "pan": ["περίμενε, δεν σε ρώτησα αυτό", "όχι, εννοούσα το άλλο", "σταμάτα, πες μου μόνο την ώρα", "ξαναπές το τελευταίο"],
+      "other": ["και τώρα τα νέα της ημέρας από τη Βουλή", "μαμά, πού είναι τα παπούτσια μου", "έλα να φάμε, το φαγητό είναι έτοιμο", "το σκορ είναι ένα ένα στο ημίχρονο"]
+    },
+    "ja": {
+      "pan": ["ちょっと待って、それじゃない", "違う、もう一つの方", "最後のところもう一回言って"],
+      "other": ["次のニュースです、今日の東京は晴れ", "ご飯できたよ、早く来て", "明日の会議は十時からだって"]
+    }
+  }
+}

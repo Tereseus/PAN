@@ -108,6 +108,11 @@ function remember(device, text, now) {
   while (list.length > 10) list.shift();
   said.set(k, list);
 }
+/**
+ * Words ΠAN said on a device outside a voice turn (a thread's answer, its own spoken note; board
+ * 1313): into this device's talk like a late answer, so the next turn's model knows they were said.
+ */
+export function noteSaidLater(device, text, now = Date.now()) { const t = String(text || '').trim(); if (t) remember(device, t, now); }
 
 // ---- The reply's envelope ----
 

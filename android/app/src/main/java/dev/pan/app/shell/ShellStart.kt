@@ -13,7 +13,7 @@ object ShellStart {
     fun command(apkPath: String, uid: Int): String {
         require(SAFE_PATH.matches(apkPath)) { "unexpected apk path" }
         require(uid in 10_000..19_999) { "not an app uid" }
-        return "CLASSPATH=$apkPath setsid app_process --nice-name=pan_shell /system/bin dev.pan.app.shell.ShellServer $uid " +
+        return "for p in \$(pgrep -f dev.pan.app.shell.ShellServer); do [ \$p != \$\$ ] && kill \$p; done; sleep 1; CLASSPATH=$apkPath setsid app_process /system/bin dev.pan.app.shell.ShellServer $uid " +
             "</dev/null >/data/local/tmp/pan-shell.log 2>&1 &"
     }
 }

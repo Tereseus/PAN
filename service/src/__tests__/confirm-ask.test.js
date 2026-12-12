@@ -10,6 +10,10 @@ test('the leading class wins by the bar; close or missing is other', () => {
   assert.equal(confirmFromScores([{ cls: 'yes', s: 0.700 }, { cls: 'other', s: 0.698 }]), 'other');
   assert.equal(confirmFromScores([]), 'other');
   assert.equal(confirmFromScores(null), 'other');
+  // A yes by a thin lead is not a yes (report 221): a no by the same lead still is a no.
+  assert.equal(confirmFromScores([{ cls: 'yes', s: 0.62 }, { cls: 'no', s: 0.58 }, { cls: 'other', s: 0.56 }]), 'other');
+  assert.equal(confirmFromScores([{ cls: 'no', s: 0.62 }, { cls: 'yes', s: 0.58 }, { cls: 'other', s: 0.56 }]), 'no');
+  assert.equal(confirmFromScores([{ cls: 'yes', s: 0.70 }, { cls: 'no', s: 0.63 }]), 'yes');
 });
 
 test('the labels: all three classes in English, no line in two classes', () => {

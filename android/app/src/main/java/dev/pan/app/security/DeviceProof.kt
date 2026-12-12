@@ -86,6 +86,16 @@ object DeviceProof {
         }
     }
 
+    /**
+     * His Allow with his fingerprint for a risky act (board 1339, hub act-proof.js): signs the lines
+     * approve, device, hash of ΠAN's question and time with this phone's key. Null when there is no key.
+     */
+    fun signApproval(device: String, qHash: String, at: Long): String? = runCatching {
+        val key = store().getKey(ALIAS, null) as? PrivateKey ?: return null
+        val text = "approve\n$device\n$qHash\n$at"
+        b64(Signature.getInstance("SHA256withECDSA").run { initSign(key); update(text.toByteArray(Charsets.UTF_8)); sign() })
+    }.getOrNull()
+
     private fun prefs(c: Context) = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
     private fun b64(b: ByteArray) = Base64.encodeToString(b, Base64.NO_WRAP)
 

@@ -539,7 +539,8 @@ class PiperTtsEngine(private val context: Context) {
                 before?.await()
                 playLock.lock(); play = true
                 if (samples.isNotEmpty() && isActive) {
-                    playAudio(samples, audio.sampleRate, piece)
+                    playing = piece
+                    try { playAudio(samples, audio.sampleRate, piece) } finally { if (playing === piece) playing = null }
                 }
             } catch (e: CancellationException) {
                 piece.cut = true
@@ -550,7 +551,7 @@ class PiperTtsEngine(private val context: Context) {
                 if (gen) genLock.unlock()
                 if (play) playLock.unlock()
                 mine.complete(Unit)
-                if (piece.play > 0) runCatching { onPiece?.invoke(piece) }
+                if (piece.play > 0 && !piece.handed) { piece.handed = true; runCatching { onPiece?.invoke(piece) } }
                 if (pending.decrementAndGet() <= 0) {
                     pending.set(0)
                     closeKeptTrack()
@@ -572,10 +573,14 @@ class PiperTtsEngine(private val context: Context) {
         @Volatile var end = 0L
         @Volatile var audioMs = 0L
         @Volatile var cut = false
+        @Volatile var handed = false   // given to onPiece (stop() may hand it first, board 1375)
     }
 
     /** Each piece once it has been played (or cut while playing). */
     var onPiece: ((Piece) -> Unit)? = null
+
+    // The piece on the speaker now, for stop() to hand over before it reports quiet.
+    @Volatile private var playing: Piece? = null
 
     // The last piece handed in, for the next one to wait on. Set on the caller's thread.
     @Volatile private var lastPiece: CompletableDeferred<Unit>? = null
@@ -748,34 +753,94 @@ class PiperTtsEngine(private val context: Context) {
         }
     }
 
-    private suspend fun playAudio(samples: FloatArray, sampleRate: Int, piece: Piece? = null) = withContext(Dispatchers.IO) {
-        Log.i(TAG, "Playing ${samples.size} samples at ${sampleRate}Hz")
+    /** board 1384: level every line by its loudness (Loudness.kt) on every path, instead of by its peak. */
+    // On from 0.5.160: the bench (TEST_LEVEL_BENCH, Dec 11) cut the phone and car gap on the same line
+    // from 4.4 dB (up to 7.2) to 0.3.
+    @Volatile var levelByLoudness = true
+    /** Lines for the hub's log (TtsManager passes its own). */
+    var onLog: ((String) -> Unit)? = null
 
-        // Convert float samples to 16-bit PCM (more compatible across devices)
+    class Levelled(val pcm: ShortArray, val gain: Float, val wanted: Float, val peak: Float, val bursts: Int = 0)
+
+    /** A line's sound made ready for the speaker. [prevGain] -1 for a line on its own. */
+    fun level(input: FloatArray, sampleRate: Int, plain: Boolean, byLoudness: Boolean, prevGain: Float): Levelled {
+        // A squeal from the voice model is brought down first, on every path (Loudness.tameBursts, report 207).
+        val samples = input.copyOf()
+        val bursts = Loudness.tameBursts(samples, sampleRate)
         var peak = 0f
         for (s in samples) { val a = abs(s); if (a > peak) peak = a }
-        val wanted = if (peak > 0.01f) min(TARGET_PEAK / peak, MAX_GAIN) else 1f
+        val wanted = if (byLoudness) min(Loudness.gainFor(samples, sampleRate), Loudness.MAX_GAIN)
+                     else if (peak > 0.01f) min(TARGET_PEAK / peak, MAX_GAIN) else 1f
         // Clamp the step from the previous utterance so one reply is level.
-        val gain = if (lastGain <= 0f) wanted
-                   else wanted.coerceIn(lastGain / MAX_GAIN_STEP, lastGain * MAX_GAIN_STEP)
-        lastGain = gain
-
-        // Soft-clip instead of hard-clipping at the ceiling. tanh squashes the
+        val gain = if (prevGain <= 0f) wanted
+                   else wanted.coerceIn(prevGain / MAX_GAIN_STEP, prevGain * MAX_GAIN_STEP)
+        // By peak: soft-clip instead of hard-clipping at the ceiling. tanh squashes the
         // peaks so the whole waveform can be driven harder without the crackle a
         // hard clip produces, which is what actually makes speech sound louder:
         // perceived loudness tracks average level, not peak, and peak alone was
-        // already maxed.
+        // already maxed. Not on the plain path: what he chose there was played clean.
+        // By loudness: the same on every path, only peaks above the knee rounded off.
         val drive = 1.7f
         val norm = tanh(drive)
-        val shortSamples = ShortArray(samples.size)
-        // Not on the normal path: what he chose there was played clean, and the call path's
-        // narrow sound was hiding what this does to a full one.
+        val out = ShortArray(samples.size)
         for (i in samples.indices) {
-            val driven = if (plainPath) samples[i] * gain else tanh(samples[i] * gain * drive) / norm
-            val clamped = driven.coerceIn(-1f, 1f)
-            shortSamples[i] = (clamped * 32767f).toInt().toShort()
+            val driven = when {
+                byLoudness -> Loudness.shape(samples[i], gain)
+                plain -> samples[i] * gain
+                else -> tanh(samples[i] * gain * drive) / norm
+            }
+            out[i] = (driven.coerceIn(-1f, 1f) * 32767f).toInt().toShort()
         }
-        Log.i(TAG, "level: peak=%.3f gain=%.2fx (wanted %.2fx)".format(peak, gain, wanted))
+        return Levelled(out, gain, wanted, peak, bursts)
+    }
+
+    /**
+     * Debug (TEST_LEVEL_BENCH, board 1384): how loud each line comes out on each path, by peak (today)
+     * and by loudness. Builds the lines with the voice in use, plays nothing. One log line per line,
+     * path and way: "LevelBench i=.. path=phone|car way=peak|loud lufs=.. peak=..".
+     */
+    /** Debug (report 207): one line built [times] times; how far its loudest 5 ms stands out, and bursts tamed. */
+    fun burstBench(lang: String, text: String, times: Int) {
+        val tts = offlineTts ?: run { Log.w(TAG, "BurstBench: no voice"); return }
+        repeat(times) { i ->
+            val audio = synthesize(tts, text, lang, null, measure = false)
+            val raw = if (currentVoice?.kind == "supertonic") trimQuiet(audio.samples, audio.sampleRate) else audio.samples
+            val over = Loudness.worstOver(raw, audio.sampleRate)
+            val bursts = Loudness.tameBursts(raw.copyOf(), audio.sampleRate)
+            var pk = 0f; for (v in raw) { val a = abs(v); if (a > pk) pk = a }
+            Log.i(TAG, "BurstBench i=$i voice=${currentVoice?.kind} over=%.2f bursts=$bursts peak=%.3f lufs=%.2f".format(over, pk, Loudness.lufs(raw, audio.sampleRate)))
+        }
+        Log.i(TAG, "BurstBench done")
+    }
+
+    fun levelBench(lines: List<Pair<String, String>>) {
+        val tts = offlineTts ?: run { Log.w(TAG, "LevelBench: no voice"); return }
+        lines.forEachIndexed { i, (lang, text) ->
+            val audio = synthesize(tts, text, lang, null, measure = false)
+            val raw = if (currentVoice?.kind == "supertonic") trimQuiet(audio.samples, audio.sampleRate) else audio.samples
+            for (car in listOf(false, true)) {
+                val s = if (car) DeEss.process(raw, audio.sampleRate) else raw
+                for (loud in listOf(false, true)) {
+                    val lv = level(s, audio.sampleRate, car, loud, -1f)
+                    val f = FloatArray(lv.pcm.size) { lv.pcm[it] / 32767f }
+                    var pk = 0f; for (v in f) { val a = abs(v); if (a > pk) pk = a }
+                    Log.i(TAG, "LevelBench i=$i lang=$lang chars=${text.length} path=${if (car) "car" else "phone"} way=${if (loud) "loud" else "peak"} lufs=%.2f peak=%.3f gain=%.2f".format(Loudness.lufs(f, audio.sampleRate), pk, lv.gain))
+                }
+            }
+        }
+        Log.i(TAG, "LevelBench done")
+    }
+
+    private suspend fun playAudio(built: FloatArray, sampleRate: Int, piece: Piece? = null) = withContext(Dispatchers.IO) {
+        Log.i(TAG, "Playing ${built.size} samples at ${sampleRate}Hz")
+        // The car's sound: harsh S sounds softened (DeEss, board 1379). The call path cuts those highs itself.
+        val samples = if (plainPath) DeEss.process(built, sampleRate) else built
+        val lv = level(samples, sampleRate, plainPath, levelByLoudness, lastGain)
+        lastGain = lv.gain
+        val shortSamples = lv.pcm
+        Log.i(TAG, "level: peak=%.3f gain=%.2fx (wanted %.2fx)%s bursts=%d".format(lv.peak, lv.gain, lv.wanted, if (levelByLoudness) " by loudness" else "", lv.bursts))
+        // A squeal brought down goes to the hub's log too, so a report like 207 can be checked against it.
+        if (lv.bursts > 0) onLog?.invoke("Voice: a loud burst in this line was brought down (${lv.bursts} x 5 ms, gain %.1fx)".format(lv.gain))
 
         // Route to the LOUDSPEAKER, not the earpiece.
         //
@@ -911,6 +976,18 @@ class PiperTtsEngine(private val context: Context) {
         // let the rest of the queue play on.
         VoiceEvents.emit("tts_stop")
         held = false
+        // The piece being played goes to onPiece, marked cut, before quiet is reported: quiet is
+        // when the record of what was said leaves, and the cancelled job's own hand-over came after
+        // it, so a stopped reply was recorded without its last piece (board 1375).
+        playing?.let { p ->
+            if (p.play > 0 && !p.handed) {
+                p.cut = true
+                if (p.end == 0L) p.end = SystemClock.elapsedRealtime()
+                p.handed = true
+                runCatching { onPiece?.invoke(p) }
+            }
+        }
+        playing = null
         scope.coroutineContext.cancelChildren()
         speakJob = null
         pending.set(0)

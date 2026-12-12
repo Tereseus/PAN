@@ -67,6 +67,8 @@ func main() {
 		err = runPair(args)
 	case "client":
 		err = runClient(args)
+	case "friends":
+		err = runFriends(args)
 	case "probe":
 		err = runProbe(args)
 	case "tls-rotate":
@@ -80,7 +82,7 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: pan-link hub|code|pair|client|probe|tls-rotate [options]   (see the top of main.go)")
+	fmt.Fprintln(os.Stderr, "usage: pan-link hub|code|pair|client|friends|probe|tls-rotate [options]   (see the top of main.go)")
 	os.Exit(2)
 }
 
@@ -218,6 +220,8 @@ func runHub(args []string) error {
 	record := fs.Bool("address-record", true, "publish this computer's addresses, encrypted and signed, on Pkarr's relays so paired devices find it after an address change")
 	meet := fs.Bool("meet", true, "meet in the middle: learn this computer's outside address from public STUN servers and punch toward devices that are away, so they get in with no open port and no relay")
 	tlsPort := fs.Int("tls-port", 0, "also answer the HTTPS link on this TCP port (board 1247; 41721 is the usual one, 0 = off). Needs its own firewall rule for TCP, which only the person adds")
+	letterBox := fs.String("letter-box", "", "where friends' letters go (the letter box on this computer, e.g. http://127.0.0.1:7812); empty: friends' hubs get no answer but a refusal")
+	letterSecret := fs.String("letter-secret-file", "", "file holding the secret the letter box checks")
 	var extra, stunServers multi
 	fs.Var(&extra, "endpoint", "extra address devices can use (repeatable)")
 	fs.Var(&stunServers, "stun", "address-check (STUN) server host:port instead of the built in list (repeatable)")
@@ -264,6 +268,27 @@ func runHub(args []string) error {
 		return err
 	}
 	h.OnError = func(err error) { log.Print(err) }
+	if *letterBox != "" {
+		// The letter box makes its secret when it first starts, which at boot may be after this:
+		// until the file is there, friends' letters are refused and everything else works.
+		go func() {
+			for waited := false; ; waited = true {
+				sec, err := os.ReadFile(*letterSecret)
+				if err == nil {
+					if err := h.SetLetterBox(*letterBox, strings.TrimSpace(string(sec))); err != nil {
+						log.Printf("friends' letters are off: %v", err)
+						return
+					}
+					log.Printf("friends' letters go to %s", *letterBox)
+					return
+				}
+				if !waited {
+					log.Printf("friends' letters wait for the letter box's secret (%v)", err)
+				}
+				time.Sleep(10 * time.Second)
+			}
+		}()
+	}
 	h.OnPSK = func(d link.Device, note string) { log.Printf("%q (%s): %s", d.Name, d.ID, note) }
 	listen, _ := l.ListenPort()
 
@@ -625,6 +650,14 @@ func runClient(args []string) error {
 	if err != nil {
 		return err
 	}
+	return serveClient(context.Background(), st, statePath, ln, binds, 0, log.Printf)
+}
+
+// serveClient keeps one paired link up and serves it on ln until ctx ends: a computer's link to
+// its hub, or one friendship's link to a friend's hub (runFriends).
+func serveClient(ctx context.Context, st *link.ClientState, statePath string, ln net.Listener, binds func() conn.Bind, rotate time.Duration, logf func(string, ...any)) error {
+	logs := func(s string) { logf("%s", s) }
+	go func() { <-ctx.Done(); ln.Close() }()
 	if st.Mode == link.ModeHTTPS {
 		// The HTTPS link (tls.go): no WireGuard at all; each local connection goes to the hub
 		// inside TLS 1.3, to whichever of its addresses answers (IPv6 first).
@@ -632,14 +665,14 @@ func runClient(args []string) error {
 		if err != nil {
 			return err
 		}
-		p := &link.TLSProxy{Addrs: func() []string { return link.TLSAddrs(st.Endpoints, st.TLSPort) }, Config: cfg, Log: func(s string) { log.Print(s) }}
-		log.Printf("https link: local port %s, hub %v", ln.Addr(), link.TLSAddrs(st.Endpoints, st.TLSPort))
+		p := &link.TLSProxy{Addrs: func() []string { return link.TLSAddrs(st.Endpoints, st.TLSPort) }, Config: cfg, Log: logs}
+		logf("https link: local port %s, hub %v", ln.Addr(), link.TLSAddrs(st.Endpoints, st.TLSPort))
 		return p.Serve(ln)
 	}
 	// One link for as long as the program runs, as on the phone: its handshakes go to every
 	// known hub address, so it moves by itself when the network changes, and away from home
 	// it meets the hub in the middle (link.Meeter, punch.go).
-	l, err := link.Open(context.Background(), st, binds)
+	l, err := link.Open(ctx, st, binds)
 	if err != nil {
 		return err
 	}
@@ -649,10 +682,10 @@ func runClient(args []string) error {
 	var mu sync.Mutex // guards st
 	save := func() {
 		if err := st.Save(statePath); err != nil {
-			log.Printf("saving the pairing: %v", err)
+			logf("saving the pairing: %v", err)
 		}
 	}
-	m := &link.Meeter{Link: l, Log: func(s string) { log.Print(s) },
+	m := &link.Meeter{Link: l, Log: func(s string) { logs(s) },
 		State: func() link.ClientState { mu.Lock(); defer mu.Unlock(); return *st }}
 	found := func(addrs []string, seq uint64, added int) {
 		mu.Lock()
@@ -663,19 +696,24 @@ func runClient(args []string) error {
 		save()
 		mu.Unlock()
 		if added > 0 {
-			log.Printf("address record: %d addresses, %d new", len(addrs), added)
+			logf("address record: %d addresses, %d new", len(addrs), added)
 		}
 	}
 	// A pairing from before preshared keys gets one over the tunnel (link.PSKKeeper).
-	keeper := &link.PSKKeeper{Link: l, Mu: &mu, St: st, Save: save, Log: func(s string) { log.Print(s) }}
-	log.Printf("link started; PAN is on http://%s as soon as the hub answers", ln.Addr())
+	keeper := &link.PSKKeeper{Link: l, Mu: &mu, St: st, Save: save, Log: func(s string) { logs(s) }, RotateEvery: rotate}
+	logf("link started; PAN is on http://%s as soon as the hub answers", ln.Addr())
 	state, words := "", ""
 	var lastInfo time.Time
 	wait := time.Second
 	for {
 		select {
 		case err := <-errc:
+			if ctx.Err() != nil {
+				return nil
+			}
 			return err
+		case <-ctx.Done():
+			return nil
 		case <-time.After(wait):
 		}
 		wait = 5 * time.Second
@@ -691,7 +729,7 @@ func runClient(args []string) error {
 		}
 		if now != state {
 			state = now
-			log.Print(now)
+			logf("%s", now)
 		}
 		if connected {
 			words = ""
@@ -701,7 +739,7 @@ func runClient(args []string) error {
 			mu.Unlock()
 			if w := link.AwayWords(false, path, l.Outside(), eps); w != words {
 				words = w
-				log.Print(w)
+				logf("%s", w)
 			}
 		}
 		// Keep the address record's keys current (they change when the hub removes a device).
@@ -714,7 +752,7 @@ func runClient(args []string) error {
 			changed, err := link.FetchRecordInfo(ctx, l, &cp)
 			cancel()
 			if err != nil {
-				log.Printf("address record keys: %v", err)
+				logf("address record keys: %v", err)
 			} else if changed {
 				mu.Lock()
 				st.RecordKey, st.RecordSecret, st.RecordSeq = cp.RecordKey, cp.RecordSecret, cp.RecordSeq
@@ -726,6 +764,86 @@ func runClient(args []string) error {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		m.Tick(ctx, connected, path, found)
 		time.AfterFunc(30*time.Second, cancel)
+	}
+}
+
+// runFriends keeps this hub's links to its friends' hubs (board 1398): one folder per friendship
+// under --data, each with its own client.json (its own key, made for that friend) and friend.json
+// ({"port": N}). Each is served on 127.0.0.1:N, where PAN hands it letters for that friend; on the
+// friend's hub that key reaches only the letter box (friend.go). Folders that appear or go are
+// picked up within --rescan.
+func runFriends(args []string) error {
+	fs := flag.NewFlagSet("friends", flag.ExitOnError)
+	data := fs.String("data", "", "folder with one folder per friend")
+	bindAddr := fs.String("bind", "", "use this local address only")
+	rescan := fs.Duration("rescan", 20*time.Second, "how often to look for friends added or removed")
+	fs.Parse(args)
+	if *data == "" {
+		return fmt.Errorf("--data is required")
+	}
+	binds, err := bindFor(*bindAddr)
+	if err != nil {
+		return err
+	}
+	type running struct {
+		cancel context.CancelFunc
+		port   int
+	}
+	live := map[string]running{}
+	for {
+		seen := map[string]bool{}
+		entries, _ := os.ReadDir(*data)
+		for _, e := range entries {
+			if !e.IsDir() {
+				continue
+			}
+			dir := filepath.Join(*data, e.Name())
+			var meta struct {
+				Port int `json:"port"`
+			}
+			b, err := os.ReadFile(filepath.Join(dir, "friend.json"))
+			if err != nil || json.Unmarshal(b, &meta) != nil || meta.Port < 1024 || meta.Port > 65535 {
+				continue
+			}
+			if _, err := os.Stat(filepath.Join(dir, "client.json")); err != nil {
+				continue
+			}
+			seen[e.Name()] = true
+			if r, ok := live[e.Name()]; ok && r.port == meta.Port {
+				continue
+			} else if ok {
+				r.cancel()
+			}
+			st, err := link.LoadClientState(filepath.Join(dir, "client.json"))
+			if err != nil {
+				log.Printf("friend %s: %v", e.Name(), err)
+				continue
+			}
+			ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", meta.Port))
+			if err != nil {
+				log.Printf("friend %s: %v", e.Name(), err)
+				continue
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			live[e.Name()] = running{cancel, meta.Port}
+			name := e.Name()
+			logf := func(f string, a ...any) { log.Printf("friend "+name+": "+f, a...) }
+			go func() {
+				// Each friendship's key changes every week (the owner, 2026-12-12).
+				if err := serveClient(ctx, st, filepath.Join(dir, "client.json"), ln, binds, 7*24*time.Hour, logf); err != nil {
+					logf("stopped: %v", err)
+				}
+			}()
+			logf("letters on 127.0.0.1:%d", meta.Port)
+		}
+		for name, r := range live {
+			if !seen[name] {
+				r.cancel()
+				delete(live, name)
+				log.Printf("friend %s: removed", name)
+			}
+		}
+		time.Sleep(*rescan)
 	}
 }
 

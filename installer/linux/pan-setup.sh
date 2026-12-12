@@ -239,14 +239,24 @@ elif grep -qs '^ENABLED=yes' /etc/ufw/ufw.conf; then
 fi
 
 AUTOSTART=false; UNIT_USED=""
+# The computer pool's job queue (board 1355) runs on Python 3.8 or newer, standard library only: the
+# system's own python3 when it has one. Without one PAN runs and the pool stays off.
+POOL_PYTHON=""
+if have python3 && python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 8) else 1)' 2>/dev/null; then POOL_PYTHON="$(command -v python3)"; fi
 VERSION="$VERSION" INSTALL_DIR="$INSTALL_DIR" DATA_DIR="$DATA_DIR" PORT="$PORT" CARRIER_PORT="$CARRIER_PORT" CRAFT_PORT_BASE="$CRAFT_PORT_BASE" \
-LINK_PORT="$LINK_PORT" LINK_ADMIN="$LINK_ADMIN" TAG="$TAG" DEV="$DEV" FIREWALL="$FIREWALL_RULE" UNIT="$UNIT" \
+LINK_PORT="$LINK_PORT" LINK_ADMIN="$LINK_ADMIN" TAG="$TAG" DEV="$DEV" FIREWALL="$FIREWALL_RULE" UNIT="$UNIT" POOL_PYTHON="$POOL_PYTHON" \
 "$NODE" -e 'const e=process.env,fs=require("fs"),f=e.INSTALL_DIR+"/install.json";let old={};try{old=JSON.parse(fs.readFileSync(f,"utf8"))}catch{}
   fs.writeFileSync(f,JSON.stringify({version:e.VERSION,installDir:e.INSTALL_DIR,dataDir:e.DATA_DIR,port:+e.PORT,carrierPort:+e.CARRIER_PORT,
     craftPortBase:+e.CRAFT_PORT_BASE,linkPort:+e.LINK_PORT,linkAdmin:e.LINK_ADMIN,tag:e.TAG,unit:e.UNIT,installed:new Date().toISOString(),
     firewallRule:e.FIREWALL||old.firewallRule||null,autostart:false,dev:e.DEV==="1",
-    ollama:old.ollama||null,ollamaInstalledBySetup:!!old.ollamaInstalledBySetup,ollamaModels:old.ollamaModels||undefined,modelsAdded:old.modelsAdded||[],llamaServer:old.llamaServer||null},null,2))' \
+    ollama:old.ollama||null,ollamaInstalledBySetup:!!old.ollamaInstalledBySetup,ollamaModels:old.ollamaModels||undefined,modelsAdded:old.modelsAdded||[],llamaServer:old.llamaServer||null,python:e.POOL_PYTHON||old.python||null},null,2))' \
     || stop_setup "Could not write install.json"
+
+# run-pan.sh starts the version install.json names, so an update can switch versions under systemd
+# (pan-update.cjs runScript; the same text the updater checks for).
+"$NODE" -e 'const u=require(process.argv[1]);require("fs").writeFileSync(process.argv[2],u.runScript())' "$TARGET/launcher/pan-update.cjs" "$INSTALL_DIR/run-pan.sh" \
+    || stop_setup "Could not write run-pan.sh"
+chmod +x "$INSTALL_DIR/run-pan.sh"
 
 # Start with the computer, as this user (PAN needs this user's own Claude sign in).
 if user_systemd; then
@@ -257,7 +267,7 @@ Description=PAN ($INSTALL_DIR)
 After=network-online.target
 
 [Service]
-ExecStart="$NODE" "$LAUNCHER" "$INSTALL_DIR"
+ExecStart="$INSTALL_DIR/run-pan.sh"
 Environment="PATH=$PATH"
 Restart=on-failure
 RestartSec=5
@@ -282,7 +292,7 @@ EOF
 else
     warn "This Linux has no systemd for users, so PAN will not start by itself after a restart. Start it with: $INSTALL_DIR/start.sh"
 fi
-printf '#!/bin/sh\n# Starts PAN by hand (PAN Setup wrote this).\nexec setsid nohup "%s" "%s" "%s" >/dev/null 2>&1 &\n' "$NODE" "$LAUNCHER" "$INSTALL_DIR" > "$INSTALL_DIR/start.sh"
+printf '#!/bin/sh\n# Starts PAN by hand (PAN Setup wrote this).\nexec setsid nohup "%s" >/dev/null 2>&1 &\n' "$INSTALL_DIR/run-pan.sh" > "$INSTALL_DIR/start.sh"
 chmod +x "$INSTALL_DIR/start.sh"
 "$NODE" -e 'const fs=require("fs"),f=process.argv[1],c=JSON.parse(fs.readFileSync(f,"utf8"));c.autostart=process.argv[2]==="true";fs.writeFileSync(f,JSON.stringify(c,null,2))' "$INSTALL_DIR/install.json" "$AUTOSTART"
 

@@ -44,8 +44,71 @@ async function pollForCommands() {
   }
 }
 
-// Execute a browser command
+// ── The money lock (board 1389, the owner Dec 11 2026) ─────────────────────
+// ΠAN never opens, reads or touches a bank, broker, payment or crypto website. The list ships in this
+// extension (money-lock.json, the same file as the phone's and the hub's); a site counts with every
+// part of it (secure.chase.com is chase.com). Before a command the tab it would act on is checked,
+// and after it again (a page can move); money tabs are left out of every tab list. No switch.
+let moneySites = null;
+async function sites() {
+  if (moneySites) return moneySites;
+  try { moneySites = new Set((await (await fetch(chrome.runtime.getURL('money-lock.json'))).json()).websites || []); }
+  catch { moneySites = new Set(); }
+  return moneySites;
+}
+function hostOf(url) {
+  try { return new URL(url).hostname.toLowerCase().replace(/^www\./, '').replace(/\.$/, ''); }
+  catch { return null; }
+}
+async function moneyUrl(url) {
+  let h = hostOf(String(url || '').includes('://') ? url : `https://${url}`);
+  if (!h) return false;
+  const set = await sites();
+  while (h.includes('.')) { if (set.has(h)) return true; h = h.slice(h.indexOf('.') + 1); }
+  return false;
+}
+const LOCKED = (where) => ({ ok: false, locked: true, error: `${where} is a money website, and ΠAN never uses those. You do that one yourself.` });
+const ON_TAB = new Set(['read_tab', 'read_active', 'activate_tab', 'execute_js', 'type_text', 'click_element', 'fill_and_submit', 'get_inputs', 'press_key', 'hover_element']);
+
+async function tabUrl(cmd) {
+  const ref = cmd.action === 'read_active' ? undefined : (cmd.tabId ?? cmd.query);
+  const id = await resolveTabId(ref);
+  if (id == null) return null;
+  try { return (await chrome.tabs.get(id)).url || ''; } catch { return null; }
+}
+
+async function dropMoneyTabs(result) {
+  if (!result || typeof result !== 'object') return result;
+  for (const k of Object.keys(result)) {
+    if (Array.isArray(result[k])) {
+      const keep = [];
+      for (const x of result[k]) if (!(x && typeof x === 'object' && x.url && await moneyUrl(x.url))) keep.push(x);
+      result[k] = keep;
+    }
+  }
+  return result;
+}
+
 async function executeCommand(cmd) {
+  try {
+    if ((cmd.action === 'navigate' || cmd.action === 'new_tab') && cmd.url && await moneyUrl(cmd.url)) return LOCKED(hostOf(cmd.url.includes('://') ? cmd.url : `https://${cmd.url}`));
+    if (ON_TAB.has(cmd.action)) {
+      const u = await tabUrl(cmd);
+      if (u && await moneyUrl(u)) return LOCKED(hostOf(u));
+    }
+    const result = await executeUnlocked(cmd);
+    if (ON_TAB.has(cmd.action) || cmd.action === 'navigate') {
+      const u = await tabUrl(cmd.action === 'navigate' ? { ...cmd, tabId: cmd.tabId ?? result?.tabId } : cmd);
+      if (u && await moneyUrl(u)) return LOCKED(hostOf(u));
+    }
+    return await dropMoneyTabs(result);
+  } catch (e) {
+    return { ok: false, error: e.message };
+  }
+}
+
+// Execute a browser command (only through executeCommand, which holds the money lock)
+async function executeUnlocked(cmd) {
   try {
     switch (cmd.action) {
       case 'list_tabs':

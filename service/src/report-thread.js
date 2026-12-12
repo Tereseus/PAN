@@ -38,7 +38,7 @@ const at = (ms) => (ms ? new Date(ms).toISOString().replace('T', ' ').slice(0, 1
 const HOW = { complaint: 'He complained by voice (ΠAN filed it itself)', his_report: 'He asked ΠAN by voice to file a report', app: 'He sent it from the app (Settings > Send a report)' };
 
 /** Pure: the message for the thread. */
-export function reportMessage(reports) {
+export function reportMessage(reports, ladder = new Map()) {
   const parts = reports.map((r, i) => {
     const turns = turnsOf(r).slice(-6).map((t) => [
       `    ${at(t.at)}${t.path ? `, path ${t.path}` : ''}${Number.isFinite(t.total_ms) ? `, ${(t.total_ms / 1000).toFixed(1)} s` : ''}`,
@@ -50,6 +50,7 @@ export function reportMessage(reports) {
       `   His words: "${r.his_words || r.what || ''}"`,
       turns ? `   The turns before it, oldest first:\n${turns}` : '   No turns were kept before it.',
       `   Diagnosis${r.diagnosis_model ? ` (${r.diagnosis_model})` : ''}: ${r.diagnosis ? r.diagnosis.replace(/\n+/g, ' ') : 'not ready'}`,
+      ...(ladder.get(r.id) ? [ladder.get(r.id)] : []),
     ].join('\n');
   });
   return [
@@ -79,7 +80,17 @@ export async function sendDue({ now = Date.now(), send = null, rows = null } = {
   const pool = rows || all(`SELECT * FROM fault_reports WHERE sent_at IS NULL AND kind IN ('complaint', 'his_report', 'app') AND first_at >= :s ORDER BY first_at LIMIT 50`, { ':s': SINCE });
   const ready = readyReports(pool, now);
   if (!ready.length) return [];
-  const text = reportMessage(ready);
+  // The model ladder (model-ladder.js, board 1369): a report alike a recent fix try names the next model.
+  let ladder = new Map();
+  if (!rows) {
+    try {
+      const { laddersFor } = await import('./model-ladder.js');
+      const { lineVector } = await import('./meaning-gate.js');
+      const { cosineSimilarity } = await import('./memory/embeddings.js');
+      ladder = await laddersFor(ready, { vecOf: (t) => lineVector(t, 3000), cosine: cosineSimilarity, now });
+    } catch (e) { console.warn('[report-thread] model ladder:', e.message); }
+  }
+  const text = reportMessage(ready, ladder);
   const relay = await import('./thread-relay.js');
   const m = relay.matchThread(setting('reports_thread') || 'pan');
   if (!m?.ok || !m.thread) { console.warn('[report-thread] no thread to send to:', m?.reason || 'not found'); return []; }

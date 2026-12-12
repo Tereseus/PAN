@@ -1,5 +1,6 @@
 package dev.pan.app.ui.people
 
+import dev.pan.app.ui.components.pointedAt
 import android.app.Activity
 import android.content.Intent
 import androidx.activity.compose.BackHandler
@@ -239,13 +240,15 @@ private fun PeopleList(viewModel: PeopleViewModel, snackbar: SnackbarHostState, 
         val showOthers = canMeet || met.isNotEmpty()
         val showing = when {
             part == "others" && showOthers -> "others"
+            part == "apps" && owner -> "apps"
+            part == "friends" && owner -> "friends"
             current != null -> part
             else -> "all"
         }
         if (groups.isNotEmpty() || showOthers || owner) {
             Box(modifier = Modifier.padding(horizontal = 16.dp)) {
                 OutlinedButton(onClick = { picking = true }) {
-                    Text(when (showing) { "others" -> "Everyone else"; "all" -> orgName; else -> current?.name ?: orgName })
+                    Text(when (showing) { "others" -> "Everyone else"; "apps" -> "From your apps"; "friends" -> "Friends' ΠANs"; "all" -> orgName; else -> current?.name ?: orgName })
                     Icon(Icons.Default.ArrowDropDown, contentDescription = "Choose who to show")
                 }
                 DropdownMenu(expanded = picking, onDismissRequest = { picking = false }) {
@@ -257,6 +260,12 @@ private fun PeopleList(viewModel: PeopleViewModel, snackbar: SnackbarHostState, 
                     }
                     if (showOthers) DropdownMenuItem(text = { Text("Everyone else", fontWeight = if (showing == "others") FontWeight.SemiBold else FontWeight.Normal) },
                         onClick = { picking = false; part = "others" })
+                    // The people who write to him on his other apps (KnownPeople.kt, board 1368). Owner only.
+                    if (owner) DropdownMenuItem(text = { Text("From your apps", fontWeight = if (showing == "apps") FontWeight.SemiBold else FontWeight.Normal) },
+                        onClick = { picking = false; part = "apps" })
+                    // Friends with their own ΠAN, who leave letters (FriendsHubs.kt, board 1398). Owner only.
+                    if (owner) DropdownMenuItem(text = { Text("Friends' ΠANs", fontWeight = if (showing == "friends") FontWeight.SemiBold else FontWeight.Normal) },
+                        onClick = { picking = false; part = "friends" })
                     if (owner) {
                         HorizontalDivider()
                         DropdownMenuItem(text = { Text("New group") }, onClick = { picking = false; newGroup = true })
@@ -266,6 +275,14 @@ private fun PeopleList(viewModel: PeopleViewModel, snackbar: SnackbarHostState, 
         }
         // Show my code and Scan a code sit at the bottom of every view (board 1239, the owner Dec 5:
         // they were only under Everyone else).
+        if (showing == "apps") {
+            Box(modifier = Modifier.weight(1f)) { KnownPart(viewModel) }
+            return@Column
+        }
+        if (showing == "friends") {
+            Box(modifier = Modifier.weight(1f)) { FriendsPart(viewModel) }
+            return@Column
+        }
         if (showing == "others") {
             Box(modifier = Modifier.weight(1f)) { MetPart(viewModel) }
             if (canMeet) MeetBar(viewModel)
@@ -359,7 +376,7 @@ private fun PeopleList(viewModel: PeopleViewModel, snackbar: SnackbarHostState, 
             if (owner && showing == "all") item {
                 Row(modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedButton(onClick = { adding = true }, enabled = !actions.busy) { Text("Add a person") }
+                    OutlinedButton(onClick = { adding = true }, enabled = !actions.busy, modifier = Modifier.pointedAt("add_person")) { Text("Add a person") }
                     TextButton(onClick = { naming = true }) { Text(if (group.isBlank()) "Name it" else "Rename $group") }
                 }
             }
@@ -748,8 +765,8 @@ private fun MeetBar(viewModel: PeopleViewModel) {
     Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Text("Meet someone with ΠAN", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
-        OutlinedButton(onClick = { showing = true }) { Text("Show my code") }
-        OutlinedButton(onClick = {
+        OutlinedButton(onClick = { showing = true }, modifier = Modifier.pointedAt("my_code")) { Text("Show my code") }
+        OutlinedButton(modifier = Modifier.pointedAt("scan_code"), onClick = {
             scan.launch(Intent(context, dev.pan.app.vpn.ScanPairActivity::class.java).putExtra("meet", true))
         }) { Text("Scan") }
     }

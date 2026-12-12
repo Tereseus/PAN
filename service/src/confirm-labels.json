@@ -25,7 +25,12 @@
         "yep, show me",
         "yes do that",
         "alright, yes",
-        "yeah, that one"
+        "yeah, that one",
+        "go ahead and send it",
+        "yeah, send that message",
+        "I pressed allow",
+        "save it",
+        "I said yes, do it"
       ],
       "no": [
         "no",
@@ -39,7 +44,11 @@
         "never mind",
         "no thanks",
         "don't send that",
-        "leave it"
+        "leave it",
+        "no, I want to see the whole message first",
+        "not yet, let me read all of it before you send",
+        "no, show me the full text first",
+        "no, because it's wrong, fix it first"
       ],
       "other": [
         "what time is it",
@@ -77,7 +86,14 @@
         "hello",
         "okay so anyway",
         "hmm",
-        "right now I'm busy with something"
+        "right now I'm busy with something",
+        "did you find it?",
+        "I already sent it myself",
+        "show me what it looks like",
+        "are you still working on it?",
+        "did that work?",
+        "what does it say right now?",
+        "you never told me if it worked"
       ]
     },
     "el": {

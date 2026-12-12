@@ -85,7 +85,7 @@ await t('a voice report is kept with the last turns on that device, then diagnos
   assert.equal(row.kind, 'his_report');
   assert.equal(row.his_words, 'pan is slow');
   assert.equal(row.turns.length, 2);
-  assert.deepEqual(Object.keys(row.turns[1]).sort(), ['at', 'he_said', 'model', 'pan_said', 'path', 'reason', 'topic', 'topic_id', 'total_ms']);
+  assert.deepEqual(Object.keys(row.turns[1]).sort(), ['at', 'cut', 'he_said', 'model', 'pan_said', 'path', 'reason', 'tools', 'topic', 'topic_id', 'total_ms']);
   assert.equal(row.turns[1].total_ms, 14200);
   assert.equal(row.craft, '7');
   assert.equal(row.commit, 'abc1234');
@@ -100,6 +100,14 @@ await t('the diagnosis prompt is anonymized', () => {
   const p = hr.diagnosisPrompt({ kind: 'complaint', his_words: 'mail me at someone@example.com', turns: [{ he_said: 'call +1 555 123 4567 now', pan_said: 'ok' }] });
   assert.ok(!p.includes('someone@example.com'));
   assert.ok(!p.includes('555 123 4567'));
+});
+
+await t('the diagnosis sees the tools used and what went to the screen (report 187)', () => {
+  const p = hr.diagnosisPrompt({ kind: 'complaint', his_words: 'why did you only say that small part', turns: [{ he_said: 'why would it happen now', pan_said: 'Let me check. That is partly true.', path: 'smart_more', tools: ['WebSearch', 'WebSearch'], cut: { said_chars: 120, screen_chars: 204, shown: true } }] });
+  assert.match(p, /Tools the model really used this turn: WebSearch, WebSearch/);
+  assert.match(p, /120 chars said, 204 chars put on his screen/);
+  const q = hr.diagnosisPrompt({ kind: 'complaint', his_words: 'x', turns: [{ he_said: 'a', pan_said: 'b' }] });
+  assert.ok(!/Tools the model|Only part was said/.test(q));
 });
 
 await t('Don\'t remember and bench turns keep nothing and say so', async () => {

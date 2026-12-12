@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { all, get, run, insert, DB_PATH, allScoped, getScoped, runScoped, insertScoped, getOllamaUrl } from '../db.js';
-import { getAtlasData } from '../steward.js';
+import { getAtlasData, getServiceStatus } from '../steward.js';
 import { timingFilesFor } from '../voice-timing.js';
 import { panNotify } from '../pan-notify.js';
 // screen-watcher and webcam-watcher status shown in Intuition panel, not Services
@@ -1191,9 +1191,24 @@ router.get('/api/services', async (req, res) => {
     }
   } catch {}
 
+  // The steward's own registry in this process first (Dec 7, the owner: the Hub screen's "not
+  // reporting" list was wrong). The heartbeat rows it used to write stopped, so every part read
+  // "No heartbeat data". A part that is switched off or not in this install is left off the list.
   const stewardStatus = (id) => {
+    const live = getServiceStatus(id);
+    if (live) {
+      const st = live._status;
+      // Stopped, or never checked (outside this profile, or its toggle is off): not running here.
+      if (st === 'stopped' || (!live._lastCheck && (!st || st === 'unknown'))) return { status: 'off' };
+      const mc = atlasModelMap[id] || null;
+      const note = live._lastError ? ` · ${live._lastError}` : '';
+      const label = st ? st.charAt(0).toUpperCase() + st.slice(1).replace('_', ' ') : 'Unknown';
+      const up = st === 'running' || st === 'degraded';
+      const down = st === 'down' || st === 'giving_up';
+      return { status: up ? 'up' : down ? 'down' : 'unknown', detail: `${label}${mc ? ` · ${mc}` : ''}${note}`, model: mc };
+    }
     const s = stewardServices[id];
-    if (!s) return { status: 'unknown', detail: 'No heartbeat data' };
+    if (!s) return { status: 'off' };
     const st = s.status === 'running' ? 'up' : s.status === 'down' ? 'down' : s.status === 'stopped' ? 'down' : s.status === 'degraded' ? 'unknown' : 'unknown';
     const note = s.lastError ? ` · ${s.lastError}` : '';
     const label = s.status.charAt(0).toUpperCase() + s.status.slice(1);
@@ -1204,7 +1219,8 @@ router.get('/api/services', async (req, res) => {
   };
 
   // Steward itself
-  services.push({ category: 'PAN Core', name: 'Steward', ...(heartbeatAge < 600 ? { status: 'up', detail: `Running · heartbeat ${Math.round(heartbeatAge)}s ago` } : { status: 'unknown', detail: 'No recent heartbeat' }) });
+  // The steward runs in this process: its registry answering is its sign of life.
+  services.push({ category: 'PAN Core', name: 'Steward', ...(getServiceStatus('intuition') || getServiceStatus('claude-control') || heartbeatAge < 600 ? { status: 'up', detail: 'Running' } : { status: 'unknown', detail: 'No recent heartbeat' }) });
 
   // All steward-managed PAN Core services
   const coreServiceDefs = [
@@ -1222,6 +1238,7 @@ router.get('/api/services', async (req, res) => {
   ];
   for (const def of coreServiceDefs) {
     const { status, detail } = stewardStatus(def.id);
+    if (status === 'off') continue;   // switched off or not in this install
     services.push({ category: 'PAN Core', name: def.name, role: def.role, status, detail });
   }
 
@@ -1406,7 +1423,15 @@ function memItem(e) {
     // Test turns are not his memories.
     if (d.context?.source === 'benchmark' || d.source === 'benchmark' || /-bench$/.test(dev)) return null;
     if (!d.text) return null;
-    return { ...base, kind: 'talk', heard: String(d.text).slice(0, 600), said: String(d.result || '').slice(0, 900), device: dev || null };
+    // Whose line it was (Dec 8, the owner: Memory showed two lines with no names): voice ID's verdict
+    // when the turn was heard, his, someone else's, or not sure (null).
+    const who = d.voice_his === true ? 'his' : d.voice_his === false ? 'other' : null;
+    // Someone else in a voice the hub knows: their name (only people on this hub; everyone else unnamed).
+    let whoName = null;
+    if (who === 'other' && Number.isInteger(d.voice_person)) {
+      try { whoName = get('SELECT display_name FROM users WHERE id = :id', { ':id': d.voice_person })?.display_name || null; } catch {}
+    }
+    return { ...base, kind: 'talk', heard: String(d.text).slice(0, 600), said: String(d.result || '').slice(0, 900), device: dev || null, who, who_name: whoName };
   }
   if (e.event_type === 'VisionAnalysis') {
     const p = String(d.image_path || d.path || d.file || d.filename || '');
@@ -1504,7 +1529,7 @@ router.get('/api/mem/how', (req, res) => {
 
 // Forgetting takes the event, its line in the search index, and the picture file if it had one.
 // Only the owner forgets. Nothing is deleted without confirm:'yes'.
-router.post('/api/mem/forget', (req, res) => {
+router.post('/api/mem/forget', async (req, res) => {
   const owner = req.user?.role === 'owner' || (req.user?.realPower ?? req.user?.power ?? 0) >= 100;
   if (!owner) return res.status(403).json({ error: 'Owner only' });
   const b = req.body || {};
@@ -1529,12 +1554,21 @@ router.post('/api/mem/forget', (req, res) => {
       try { if (existsSync(path)) { unlinkSync(path); files++; } } catch {}
     }
     const list = rows.map(r => r.id).join(',');
+    // Every other copy of these turns too (board 1285): the turn's sound and its index line, the
+    // turn book, the talk on his other devices (memory-forget.js).
+    let copies = null;
     if (list) {
       runScoped(req, `DELETE FROM events WHERE org_id = :org_id AND id IN (${list})`);
       try { run(`DELETE FROM events_fts WHERE rowid IN (${list})`); } catch {}
       _photosCache = { ts: 0, body: null };
+      try {
+        const { forgetTurnCopies, itemsOfEvents } = await import('../memory-forget.js');
+        const { forgetTalkTurns } = await import('../talk-sync.js');
+        copies = forgetTurnCopies(itemsOfEvents(rows), { run, talk: forgetTalkTurns });
+        console.log(`[mem-forget] ${rows.length} moments, and their copies: ${JSON.stringify(copies)}`);
+      } catch (e) { console.warn('[mem-forget] copies not removed:', e.message); }
     }
-    res.json({ ok: true, forgotten: rows.length, files });
+    res.json({ ok: true, forgotten: rows.length, files, copies });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }

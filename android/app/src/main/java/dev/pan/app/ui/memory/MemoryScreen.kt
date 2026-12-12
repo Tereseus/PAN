@@ -1,5 +1,6 @@
 package dev.pan.app.ui.memory
 
+import dev.pan.app.ui.components.pointedAt
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -85,7 +86,7 @@ fun MemoryScreen(viewModel: MemoryViewModel = hiltViewModel()) {
             else Text("Memory", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.weight(1f))
             if (unlocked && lockOn) {
-                IconButton(onClick = { unlocked = false; viewModel.hide() }) {
+                IconButton(onClick = { unlocked = false; viewModel.hide() }, modifier = Modifier.pointedAt("memory_lock")) {
                     Icon(Icons.Default.Lock, contentDescription = "Lock Memory")
                 }
             }
@@ -168,7 +169,7 @@ private fun OpenMemory(viewModel: MemoryViewModel, lockOn: Boolean) {
         OutlinedTextField(
             value = query,
             onValueChange = { viewModel.setQuery(it) },
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).pointedAt("memory_search"),
             placeholder = { Text("Search a word or a name") },
             singleLine = true,
             shape = RoundedCornerShape(26.dp),
@@ -335,11 +336,17 @@ private fun MemoryCard(item: MemoryItem, showDate: Boolean, viewModel: MemoryVie
                             modifier = Modifier.padding(vertical = 6.dp).fillMaxWidth().heightIn(max = 180.dp).clip(RoundedCornerShape(12.dp)))
                     }
                 }
+                // Who said each line (Dec 8, the owner): his line, someone else's (voice ID), and ΠAN's reply.
+                val talk = item.kind == "talk"
                 item.heard?.takeIf { it.isNotBlank() }?.let {
+                    if (talk) Text(when (item.who) { "his" -> "You"; "other" -> item.whoName?.takeIf { it.isNotBlank() } ?: "Someone else"; else -> "Unknown" },
+                        style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text(it, style = MaterialTheme.typography.bodyLarge, maxLines = 6, overflow = TextOverflow.Ellipsis)
                 }
-                item.said?.takeIf { it.isNotBlank() }?.let {
+                item.said?.takeIf { it.isNotBlank() && !it.startsWith("[") }?.let {
                     Spacer(Modifier.height(2.dp))
+                    if (talk) Text("Π", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary)
                     Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 8, overflow = TextOverflow.Ellipsis)
                 }

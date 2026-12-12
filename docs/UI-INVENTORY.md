@@ -21,7 +21,7 @@ How to read it:
 | 2 | Unread number on the People tab | Counts new messages from people on this ΠAN | ui/navigation/PanNavGraph.kt:96 | Everyone | yes | **regular**: plain unread count, every messaging app has it |
 | 3 | Call strip at the top of every tab | Who is calling, with Answer and Not now; Leave or End while on a call | ui/navigation/PanNavGraph.kt:140, ui/people/PeopleScreen.kt:770 | Everyone | yes | **regular**: a call must be answerable from anywhere |
 | 4 | App name under the icon: "ΠAN" | The launcher label | AndroidManifest.xml:52 | Everyone | yes (was Latin PAN until Nov 26) | **regular**: decide the spelling people see on the icon |
-| 5 | Permission asks at first start: microphone, location, calendar, Bluetooth, notifications | Android's own prompts, all at once | MainActivity.kt:41 | Everyone | yes; the calendar ask is never explained | **regular**: needed, but the guide must say why each |
+| 5 | First run (Dec 7, board 1306): a welcome, then one screen per ask with its reason (microphone, notifications, location, nearby devices, calendar; one already given is skipped; Continue or Not now), then Pair with your computer (Scan the code or Later) | ΠAN's own screens, then Android's ask for that one thing | ui/firstrun/FirstRun.kt, MainActivity.kt | Everyone, on a phone that never gave the microphone; phones set up before never see it | yes | **regular** |
 | 6 | Update toasts at every start ("ΠAN 0.5.56 is up to date", "found, downloading") | Says how the start up update check went | MainActivity.kt:78 to 87 | Everyone | yes | **developer**: "up to date" on every start is noise |
 
 ## App: Home

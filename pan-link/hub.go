@@ -36,6 +36,7 @@ type pendingPair struct {
 	expires    time.Time
 	allow      []string // the device's limits from its first request (allow.go)
 	pskSeed    string   // half of the device's preshared key, shown only in the QR (psk.go)
+	kind       string   // "" or KindFriend (friend.go)
 }
 
 // Hub forwards tunnel traffic to PAN on the computer itself, says which device sent it,
@@ -90,6 +91,9 @@ type Hub struct {
 	tlsPin     string
 	tlsNextPin string           // the next certificate's pin during a rotation (tlsrotate.go), else ""
 	tlsCert    *tls.Certificate // what the handshake shows; guarded by mu
+
+	letterURL    *url.URL // where friends' letters go (friend.go); nil: refused. Guarded by mu
+	letterSecret string
 }
 
 // NewHub wraps a running link and loads the paired devices into it. backend is PAN on
@@ -215,6 +219,10 @@ func (h *Hub) StartPairing(name string, ttl time.Duration) (PairInfo, error) {
 // StartPairingLimited is StartPairing for a device that may send only the requests in
 // allow (allow.go), from its very first request. nil or empty: no limit.
 func (h *Hub) StartPairingLimited(name string, ttl time.Duration, allow []string) (PairInfo, error) {
+	return h.startPairing(name, ttl, allow, "")
+}
+
+func (h *Hub) startPairing(name string, ttl time.Duration, allow []string, kind string) (PairInfo, error) {
 	if err := CheckAllow(allow); err != nil {
 		return PairInfo{}, err
 	}
@@ -236,7 +244,7 @@ func (h *Hub) StartPairingLimited(name string, ttl time.Duration, allow []string
 	}
 	exp := h.now().Add(ttl)
 	seed := newPSK()
-	h.pending[ip] = pendingPair{oneTimePub: pub, name: name, expires: exp, allow: append([]string(nil), allow...), pskSeed: seed}
+	h.pending[ip] = pendingPair{oneTimePub: pub, name: name, expires: exp, allow: append([]string(nil), allow...), pskSeed: seed, kind: kind}
 	return PairInfo{HubKey: h.hubPub, HubIP: h.state.HubIP, OneTime: priv, DeviceIP: ip,
 		Endpoints: h.Endpoints(), Expires: exp, HubName: h.state.Name, PSKSeed: seed,
 		TLSPin: h.tlsPin, TLSPort: h.TLSPort}, nil
@@ -291,7 +299,7 @@ func (h *Hub) claimPairing(from netip.Addr, permanentPub, name, pskAsk string) (
 	if name == "" {
 		name = p.name
 	}
-	d = Device{ID: NewDeviceID(), Name: name, PublicKey: permanentPub, TunnelIP: from, Added: h.now().UTC(), Allow: p.allow}
+	d = Device{ID: NewDeviceID(), Name: name, PublicKey: permanentPub, TunnelIP: from, Added: h.now().UTC(), Allow: p.allow, Kind: p.kind}
 	if p.pskSeed != "" && pskAsk == pskVersion {
 		nonce = newPSK()
 		if d.PSK, err = derivePSK(p.pskSeed, nonce, permanentPub); err != nil {
@@ -344,6 +352,9 @@ func (h *Hub) SetAllow(id string, allow []string) (Device, error) {
 	defer h.mu.Unlock()
 	for ip, d := range h.devices {
 		if d.ID == id {
+			if d.Kind == KindFriend {
+				return Device{}, errors.New("a friend's hub can only send letters; that is not changed")
+			}
 			if len(allow) == 0 {
 				d.Allow = nil
 			} else {
@@ -430,6 +441,11 @@ func (h *Hub) TunnelHandler() http.Handler {
 		ip := remoteAddr(r)
 		dev, paired, pending := h.lookup(ip)
 		switch {
+		case paired && dev.Kind == KindFriend && strings.HasPrefix(r.URL.Path, "/.pan-link/") && !friendLinkPaths[r.URL.Path]:
+			// A friend's hub (friend.go) keeps only the link's calls for finding the hub.
+			http.Error(w, "not allowed", http.StatusForbidden)
+		case paired && dev.Kind == KindFriend && !strings.HasPrefix(r.URL.Path, "/.pan-link/"):
+			h.serveFriend(w, r, dev) // a letter, or nothing: never PAN
 		case r.URL.Path == "/.pan-link/ping" && (paired || pending):
 			writeJSON(w, 200, map[string]any{"ok": true, "paired": paired})
 		case r.URL.Path == "/.pan-link/record" && r.Method == http.MethodGet && paired:
@@ -517,6 +533,7 @@ func (h *Hub) AdminHandler() http.Handler {
 			Name       string   `json:"name"`
 			TTLMinutes int      `json:"ttl_minutes"`
 			Allow      []string `json:"allow"` // a limited device (allow.go); empty: no limit
+			Kind       string   `json:"kind"`  // "" a device, or "friend": a friend's hub (friend.go)
 		}
 		// No body at all asks for a code with no limit. A body that can't be read is refused:
 		// read as empty it would drop the limit it asked for.
@@ -528,7 +545,11 @@ func (h *Hub) AdminHandler() http.Handler {
 			writeJSON(w, 400, map[string]string{"error": err.Error()})
 			return
 		}
-		info, err := h.StartPairingLimited(body.Name, time.Duration(body.TTLMinutes)*time.Minute, body.Allow)
+		if body.Kind != "" && (body.Kind != KindFriend || len(body.Allow) > 0) {
+			writeJSON(w, 400, map[string]string{"error": "kind is \"\" or \"friend\", and a friend's hub takes no allow list"})
+			return
+		}
+		info, err := h.startPairing(body.Name, time.Duration(body.TTLMinutes)*time.Minute, body.Allow, body.Kind)
 		if err != nil {
 			writeJSON(w, 500, map[string]string{"error": err.Error()})
 			return
@@ -538,7 +559,9 @@ func (h *Hub) AdminHandler() http.Handler {
 			writeJSON(w, 500, map[string]string{"error": err.Error()})
 			return
 		}
-		writeJSON(w, 200, map[string]any{"uri": uri, "expires": info.Expires.UTC(), "device_ip": info.DeviceIP})
+		// kind says what the code makes: PAN refuses a friend code from a pan-link that does not
+		// say "friend" (one from before friends would make a full device out of it).
+		writeJSON(w, 200, map[string]any{"uri": uri, "expires": info.Expires.UTC(), "device_ip": info.DeviceIP, "kind": body.Kind})
 	})
 	mux.HandleFunc("GET /admin/devices", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, h.Devices())

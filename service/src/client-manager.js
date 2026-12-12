@@ -474,6 +474,10 @@ function handleHeartbeat(deviceId, msg) {
     if (msg.service_state) entry.service_state = msg.service_state;
     if (msg.service_manager) entry.service_manager = msg.service_manager;
     if (Array.isArray(msg.restart_history)) entry.restart_history = msg.restart_history;
+    // What the computer has free now (pan-client machine-status.js): kept as sent, newest only.
+    if (msg.machine && typeof msg.machine === 'object') entry.machine = msg.machine;
+    // System health (pan-client health.js): drives, memory, processor, crashes. Newest only.
+    if (msg.health && typeof msg.health === 'object') entry.health = msg.health;
     // Per-device Claude Code availability — used by router.js to decide
     // which machine to dispatch a claude_control intent to. See
     // pan-client.js getLocalClaudeStatus() for the shape.
@@ -710,6 +714,8 @@ export function getConnectedClients() {
       online: entry.ws.readyState === WebSocket.OPEN,
       trusted: entry.trusted,         // false = pending approval
       claude_control: entry.claude_control || null, // per-device Claude Code availability
+      machine: entry.machine || null,   // what it has free now (pan-client machine-status.js)
+      health: entry.health || null,     // drives, memory, processor, crashes (pan-client health.js)
     });
   }
   return result;

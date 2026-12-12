@@ -58,14 +58,28 @@ await t('the background send resumes the thread with its own model, effort and m
   assert.deepEqual(b, ['-p', 'hi', '--resume', 'cc-1', '--output-format', 'json']);   // 'default' is not a program mode
 });
 
-await t('what the voice says, from the computer state, in one voice (board 1254)', () => {
-  assert.equal(tr.sendAck('Garden', { alive: true }), "I'm on it.");
-  assert.equal(tr.sendAck('Garden', { alive: true }, { convo: true }), "I'm on it, with what we were just talking about.");
-  assert.equal(tr.sendAck('Garden', { alive: true, background: true }), "I'm on it. The app on that computer is closed, so I'm doing it in the background.");
-  assert.match(tr.sendAck('Garden', { alive: false, guard_alive: true }), /^I'm on it\. The app on that computer is closed/);
-  assert.equal(tr.sendAck('Garden', { alive: false, guard_alive: false }), "I'm on it, but that computer looks off or asleep, so it waits until it's back.");
-  assert.equal(tr.sendAck('Garden', undefined), "I'm on it, but that computer looks off or asleep, so it waits until it's back.");
+await t('what the voice says, from the computer state, in one voice (boards 1254, 1360)', () => {
+  // Board 1360: only that it was passed on; never "I'm on it", never a guess at the outcome.
+  assert.equal(tr.sendAck('Garden', { alive: true }), "I've passed it on.");
+  assert.equal(tr.sendAck('Garden', { alive: true }, { convo: true }), "I've passed it on, with what we were just talking about.");
+  assert.equal(tr.sendAck('Garden', { alive: true, background: true }), "I've passed it on. The app on that computer is closed, so it goes in the background.");
+  assert.match(tr.sendAck('Garden', { alive: false, guard_alive: true }), /^I've passed it on\. The app on that computer is closed/);
+  assert.equal(tr.sendAck('Garden', { alive: false, guard_alive: false }), "I've passed it on, but that computer looks off or asleep, so it waits until it's back.");
+  assert.equal(tr.sendAck('Garden', undefined), "I've passed it on, but that computer looks off or asleep, so it waits until it's back.");
   assert.equal(tr.sendAck('Garden', { alive: true }, { status: true }), 'Checking.');
+  // Board 1315: the guard says the app's relay is down: nothing about it being under way, and (1360)
+  // no guess that it may not get through either; the guard often sends it in the background.
+  const down = { alive: true, background: true, guard_alive: true, guard: { relay_up: false, app_up: true } };
+  assert.equal(tr.relayDown(down), true);
+  assert.equal(tr.sendAck('Garden', down), "I've passed it on.");
+  assert.equal(tr.sendAck('Garden', down, { status: true }), 'Checking.');
+  for (const r of [down, { alive: true }, { alive: true, background: true }, { alive: false, guard_alive: true }, undefined]) {
+    for (const s of [tr.sendAck('Garden', r), tr.sendAck('Garden', r, { convo: true }), tr.sendAck('Garden', r, { status: true })]) {
+      assert.doesNotMatch(s, /\bon it\b|get through|I'll try|either way/i, s);
+    }
+  }
+  assert.equal(tr.relayDown({ alive: true, guard_alive: true, guard: { relay_up: true } }), false);
+  assert.equal(tr.relayDown({ alive: true, guard_alive: false, guard: { relay_up: false } }), false);
 });
 
 await t('a thread answer is said in ΠAN\'s own first person, never as a quote from a thread', () => {
@@ -110,6 +124,21 @@ await t('"Send to Panthread": a glued thread name is split, and "send to X" alon
   const b = tr.parseThreadCommand('Just send it to Panthread. Notify the Panthread to read the logs', { peek: true });
   assert.equal(b.kind, 'send'); assert.equal(b.thread.title, 'ΠΑΝ');
   assert.equal(tr.parseThreadCommand('tell the garden planner thread', { peek: true }).kind, 'empty');   // "tell" still asks what
+});
+
+await t('sessions that take messages on their sockets: the guard delivers even while the relay thread runs (1357)', () => {
+  assert.equal(g.guardPlan({ waitPidAlive: true, lockAgeMs: 0, appUp: true, socket: true }).takeOver, true);
+  assert.equal(g.guardPlan({ waitPidAlive: true, lockAgeMs: 0, appUp: true, socket: true }).relayUp, true);
+  const reg = [
+    { pid: 11, sessionId: 'cli-a', hostSessionId: 'local_a', messagingSocketPath: '/run/a.sock', peerToken: 'x' },
+    { pid: 12, sessionId: 'cli-b', hostSessionId: 'local_b', messagingSocketPath: '/run/b.sock', peerToken: 'y' },
+    { pid: 13, sessionId: 'cli-c', hostSessionId: 'local_c', messagingSocketPath: '/run/c.sock' },   // no key: not reachable
+  ];
+  assert.equal(g.liveSession({ cliSessionId: 'cli-b' }, reg)?.pid, 12);
+  assert.equal(g.liveSession({ hostSessionId: 'local_a' }, reg)?.pid, 11);   // the app's id when the meta has no cli id
+  assert.equal(g.liveSession({ cliSessionId: 'cli-c' }, reg), null);
+  assert.equal(g.liveSession({ cliSessionId: 'cli-a' }, reg, (pid) => pid !== 11), null);   // its process is gone
+  assert.equal(g.liveSession({}, reg), null);
 });
 
 console.log(`${passed} passed`);

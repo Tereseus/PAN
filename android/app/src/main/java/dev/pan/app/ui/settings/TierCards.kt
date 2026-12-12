@@ -149,6 +149,8 @@ internal fun TierCards(viewModel: SettingsViewModel, snackbar: SnackbarHostState
     var phoneTesting by remember { mutableStateOf(false) }
     // A hub model change waits here for a yes: (line, option).
     var asked by remember { mutableStateOf<Pair<TierLine, TierOpt>?>(null) }
+    // Talks and Answers are tried first on the hub's own turn path (board 1132, POST /tiers/try).
+    var trying by remember { mutableStateOf<JSONObject?>(null) }
     var voiceNow by remember { mutableStateOf(0) }
     // Jobs running on another of his computers, by the hub line's label: "Answers" -> "Mint".
     var where by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
@@ -203,7 +205,20 @@ internal fun TierCards(viewModel: SettingsViewModel, snackbar: SnackbarHostState
             }
             return
         }
-        if (line.key != null) asked = line to o
+        if (line.key != null) { trying = null; asked = line to o }
+    }
+    // A Talks or Answers pick: the hub runs the same made-up lines on what runs now and on the pick
+    // first, and the ask shows both (board 1132, the owner Nov 28: "picking one runs the bench first").
+    LaunchedEffect(asked) {
+        val (line, o) = asked ?: return@LaunchedEffect
+        if (line.key !in TRY_KEYS || o.id == null) return@LaunchedEffect
+        val r = viewModel.hub("POST", "/api/v1/setup/models/tiers/try", JSONObject().put("key", line.key).put("model", o.id))
+        trying = r?.second?.optJSONObject("trial")?.takeIf { r.first == 200 }
+            ?: JSONObject().put("error", if (r?.first == 409) "Another test is running on your hub. Try again in a few minutes." else "Your hub could not try it right now.")
+        while (asked != null && trying?.optBoolean("running") == true) {
+            delay(5_000)
+            viewModel.hub("GET", "/api/v1/setup/models/tiers/try")?.takeIf { it.first == 200 }?.second?.optJSONObject("trial")?.let { trying = it }
+        }
     }
     LaunchedEffect(Unit) { load() }
     // While the hub's test runs, read how far it is every 5 s.
@@ -354,20 +369,51 @@ internal fun TierCards(viewModel: SettingsViewModel, snackbar: SnackbarHostState
             onDismissRequest = { asked = null },
             title = { Text("Use ${o.name} for ${line.label}?") },
             text = { Text("This changes it on your hub, for every device." +
-                if (o.meta.isBlank() || o.meta == "not benched yet") "\n\nΠAN has not tested it for this job yet." else "\n\nOur test: ${o.meta}") },
+                (if (o.meta.isBlank() || o.meta == "not benched yet") "\n\nΠAN has not tested it for this job yet." else "\n\nOur test: ${o.meta}") +
+                (if (line.key in TRY_KEYS) "\n\n" + trialText(trying, line.opts.firstOrNull { it.on }?.name ?: "What runs now", o.name) else "")) },
             confirmButton = {
-                androidx.compose.material3.TextButton(onClick = {
+                val busy = line.key in TRY_KEYS && trying?.optBoolean("running") != false
+                androidx.compose.material3.TextButton(enabled = !busy, onClick = {
                     asked = null
+                    val before = line.opts.firstOrNull { it.on }
                     scope.launch {
                         val r = viewModel.hub("PUT", "/api/v1/settings", JSONObject().put(line.key!!, o.id))
-                        if (r == null || r.first !in 200..299) snackbar.showSnackbar("Your hub did not take it right now.")
-                        else { snackbar.showSnackbar("${line.label} uses ${o.name} now."); load() }
+                        if (r == null || r.first !in 200..299) { snackbar.showSnackbar("Your hub did not take it right now."); return@launch }
+                        load()
+                        // Undo puts back what ran before, the same way.
+                        val back = before?.id ?: return@launch
+                        val res = snackbar.showSnackbar("${line.label} uses ${o.name} now.", actionLabel = "Undo",
+                            duration = androidx.compose.material3.SnackbarDuration.Long)
+                        if (res == androidx.compose.material3.SnackbarResult.ActionPerformed) {
+                            val u = viewModel.hub("PUT", "/api/v1/settings", JSONObject().put(line.key!!, back))
+                            snackbar.showSnackbar(if (u != null && u.first in 200..299) "${line.label} uses ${before.name} again." else "Your hub did not take it right now.")
+                            load()
+                        }
                     }
                 }) { Text("Change") }
             },
-            dismissButton = { androidx.compose.material3.TextButton(onClick = { asked = null }) { Text("Cancel") } },
+            dismissButton = { androidx.compose.material3.TextButton(onClick = { asked = null; trying = null }) { Text("Cancel") } },
         )
     }
+}
+
+/** The hub lines a pick is tried on first (routes/model-setup.js TRY_KEYS). */
+private val TRY_KEYS = setOf("voice_world_model", "voice_student_model")
+
+/** The try before a Talks or Answers change, in words: running, both results, or what went wrong. */
+private fun trialText(t: JSONObject?, nowName: String, pickName: String): String {
+    if (t == null) return "Trying it on your hub first…"
+    t.optString("error").takeIf { it.isNotBlank() }?.let { return it }
+    if (t.optBoolean("running")) {
+        val wait = if (t.optBoolean("waiting")) " It waits while you talk." else ""
+        return "Trying it on your hub first: ${t.optInt("done")} of ${t.optInt("of")} made-up lines.$wait"
+    }
+    fun one(name: String, r: JSONObject?): String {
+        if (r == null) return "$name: not tried."
+        val ms = if (r.isNull("avg_ms")) null else r.optLong("avg_ms")
+        return "$name: ${r.optInt("answered")} of ${r.optInt("of")} answered" + (ms?.let { ", first word %.1f s".format(it / 1000.0) } ?: "") + "."
+    }
+    return "On the same made-up lines:\n" + one(nowName, t.optJSONObject("now")) + "\n" + one(pickName, t.optJSONObject("candidate"))
 }
 
 @Composable

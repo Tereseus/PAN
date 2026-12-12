@@ -41,6 +41,8 @@ type ClientState struct {
 	PSK      string   `json:"psk,omitempty"`
 	PSKAlts  []string `json:"psk_alts,omitempty"`
 	PSKAsked int64    `json:"psk_asked,omitempty"`
+	// PSKSince: when the key in use came into use (unix seconds), for a weekly change.
+	PSKSince int64 `json:"psk_since,omitempty"`
 
 	// The HTTPS link (tls.go): this device's own certificate and key (PEM), the hub's pin and
 	// port, and which link is in use ("" or "wireguard", or "https").

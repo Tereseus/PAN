@@ -48,6 +48,9 @@ import java.util.concurrent.Executors
 class ScanPairActivity : ComponentActivity() {
 
     private val meet by lazy { intent?.getBooleanExtra("meet", false) == true }
+    // Started with the extra "friend" it reads a friend's ΠAN link (ui/people/FriendsHubs, board 1398)
+    // and hands it back as the result "code", like "meet". Their hub's own app checks the 6 digits after.
+    private val friend by lazy { intent?.getBooleanExtra("friend", false) == true }
 
     private val analysis = Executors.newSingleThreadExecutor()
     private val reader = PairCodeReader()
@@ -69,7 +72,7 @@ class ScanPairActivity : ComponentActivity() {
                 Box(Modifier.fillMaxSize()) {
                     AndroidView(factory = { previewView }, modifier = Modifier.fillMaxSize())
                     Text(
-                        if (meet) "Point the camera at the code on their ΠAN" else "Point the camera at the pairing code ΠAN shows on your computer",
+                        if (friend) "Point the camera at the code on your friend's ΠAN" else if (meet) "Point the camera at the code on their ΠAN" else "Point the camera at the pairing code ΠAN shows on your computer",
                         modifier = Modifier.align(Alignment.TopCenter).padding(32.dp),
                         color = Color.White,
                         textAlign = TextAlign.Center,
@@ -118,8 +121,9 @@ class ScanPairActivity : ComponentActivity() {
     }
 
     private fun found(text: String) {
-        if (meet) {
-            if (done || !text.startsWith(dev.pan.app.ui.people.MeetCard.PREFIX)) return // another QR: keep looking
+        if (meet || friend) {
+            val wanted = if (friend) "https://thepanproject.com/add#" else dev.pan.app.ui.people.MeetCard.PREFIX
+            if (done || !text.startsWith(wanted)) return // another QR: keep looking
             done = true
             runOnUiThread {
                 setResult(RESULT_OK, Intent().putExtra("code", text))

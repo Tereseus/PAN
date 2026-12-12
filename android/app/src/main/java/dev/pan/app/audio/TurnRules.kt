@@ -27,10 +27,25 @@ object TurnRules {
      * speech). [questionWaiting]: a turn WITH words is still waiting for its reply.
      * [wouldJoin]: the carry_on rule would join it to the line before.
      */
-    fun decide(unheard: Boolean, questionWaiting: Boolean, wouldJoin: Boolean): Action = when {
+    fun decide(unheard: Boolean, questionWaiting: Boolean, wouldJoin: Boolean, scrap: Boolean = false): Action = when {
         unheard && questionWaiting -> Action.TENTATIVE
         wouldJoin -> Action.JOIN
+        scrap && questionWaiting -> Action.TENTATIVE
         else -> Action.NEW
+    }
+
+    /**
+     * A scrap: two words or fewer, not a stop word. Car, Dec 11: a question was 12 s into the smart
+     * model when road noise the ear wrote as "as we" came in as a new turn and cancelled it; the hub
+     * then dropped "as we" as noise, and the car said "Your computer isn't answering". While a
+     * question waits a scrap goes tentative like a no-words clip (the hub has the same rule,
+     * service/src/turn-slots.js isScrap).
+     */
+    private val STOP_WORDS = Regex("^(stop|cancel|wait|quiet|enough|shut up|be quiet|never ?mind|forget it|hold on|pause|nothing|no stop|okay stop|ok stop)$")
+    fun isScrap(text: String): Boolean {
+        val t = text.lowercase().replace(Regex("[^\\p{L}\\p{N}' ]+"), " ").replace(Regex("\\s+"), " ").trim()
+        if (t.isEmpty() || STOP_WORDS.matches(t)) return false
+        return t.split(' ').size <= 2
     }
 
     /**
@@ -63,4 +78,23 @@ object TurnRules {
      */
     fun nothingSaid(reason: String?): Boolean = reason in NOTHING_SAID
     private val NOTHING_SAID = setOf("nothing_heard", "short_noise", "pan_own_voice", "pan_echo", "own_echo")
+
+    /**
+     * The hub read the line as the opening of a thought that stops before it is said (hub
+     * whole-line.js, board 1310, car Dec 7): nothing is answered, the line stays open for
+     * [FRAGMENT_OPEN_MS] so his next words join it, and it is not shown as a line of its own.
+     */
+    fun waitsForMore(reason: String?): Boolean = reason == "fragment_wait"
+    const val FRAGMENT_OPEN_MS = 10_000L
+    fun keepsOpenForMore(waiting: Boolean, sinceMs: Long): Boolean = waiting && sinceMs < FRAGMENT_OPEN_MS
+
+    /**
+     * The words a joined line is sent with. The ear's no-words placeholder ([unheard], "…") is not a
+     * word: joined to the next line it went to the hub in front of his word (car Dec 7, board 1310).
+     */
+    fun joinedText(prev: String, next: String, unheard: String): String = when {
+        prev == unheard -> next
+        next == unheard -> prev
+        else -> "$prev $next"
+    }
 }

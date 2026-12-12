@@ -184,9 +184,23 @@ async function embedOne(db, eventRow) {
       poolConsecFails = 0;
     }
 
+    // Where the last run stopped (board 1350, Dec 11): the batch read walked the events table from id 1
+    // on every run, 770k rows on the hub, to find the few new ones (each swap and each interval). Now it
+    // starts after the mark. A row that failed holds the mark back, so the next run tries it again.
+    const markGet = db.prepare(`SELECT value FROM settings WHERE key = 'embeddings_scan_after'`);
+    const markSet = db.prepare(`INSERT OR REPLACE INTO settings (key, value) VALUES ('embeddings_scan_after', ?)`);
+    let after = 0;
+    try { after = Math.max(0, parseInt(String(markGet.get()?.value || '0').replace(/"/g, ''), 10) || 0); } catch {}
+    let firstFail = null;
+    const saveMark = () => {
+      const m = firstFail != null ? Math.min(after, firstFail - 1) : after;
+      try { markSet.run(String(m)); } catch {}
+    };
+
     async function processRow(row) {
       try {
         const ok = await embedOne(db, row);
+        if (ok !== true && ok !== 'skip' && (firstFail == null || row.id < firstFail)) firstFail = row.id;
         if (ok === true) {
           added++;
           rateWindowAdded++;
@@ -199,6 +213,7 @@ async function embedOne(db, eventRow) {
           if (poolConsecFails >= POOL_FAIL_LIMIT) _triggerPoolBackoff();
         }
       } catch (err) {
+        if (firstFail == null || row.id < firstFail) firstFail = row.id;
         log('PAN MemorySearch', `backfill embed failed for event ${row.id}: ${err.message}`);
         poolConsecFails++;
         if (poolConsecFails >= POOL_FAIL_LIMIT) _triggerPoolBackoff();
@@ -234,23 +249,35 @@ async function embedOne(db, eventRow) {
         if (aborted) break;
       }
 
+      // The newest id BEFORE the read: an event written while it runs has a higher id and is read next time.
+      let top = after;
+      try { top = db.prepare('SELECT MAX(id) AS m FROM events').get()?.m || after; } catch {}
       const batch = db.prepare(`
         SELECT id, event_type, data
         FROM events
-        WHERE id NOT IN (SELECT rowid FROM event_embeddings)
+        WHERE id > ?
+          AND id NOT IN (SELECT rowid FROM event_embeddings)
           AND event_type NOT IN (${NEVER_EMBED_SQL})
         ORDER BY id ASC
         LIMIT ?
-      `).all(DB_BATCH);
-      if (batch.length === 0) break;
+      `).all(after, DB_BATCH);
+      if (batch.length === 0) {
+        // Nothing left after the mark: it moves up to the newest event, so the next run reads nothing old.
+        after = Math.max(after, top);
+        saveMark();
+        break;
+      }
 
       for (let i = 0; i < batch.length; i += concurrency) {
         if (aborted) break;
         if (Date.now() < poolBackoffUntil) break;
         const chunk = batch.slice(i, i + concurrency);
         await Promise.all(chunk.map(row => processRow(row)));
+        after = Math.max(after, chunk[chunk.length - 1].id);   // only rows that were tried
         emitProgress();
       }
+
+      saveMark();
 
       // Yield between DB batches — keeps the worker's own event loop healthy
       // (it still has timers, gc, etc.) and lets the abort message land.

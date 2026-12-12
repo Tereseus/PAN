@@ -10,6 +10,7 @@ import { get, run, getOllamaUrl } from './db.js';
 import { terminalsHere } from './cli-models.js';
 import { ownLine, testMinutes } from './smart-model-test.js';
 import { checkSmartModel } from './smart-model.js';
+import { claudeLimited } from './smart-ready.js';
 
 export const DEFAULT_SMART_MODEL = 'anthropic:claude-sonnet-5-5';
 
@@ -49,6 +50,9 @@ export function smartModelMissing() {
   if (smartModel().startsWith('anthropic:')) {
     refreshClaude();
     if (claudeState === 'signed_out' || claudeState === 'missing') return claudeState;
+    // Claude said the plan's limit is reached (smart-ready.js, status 429): every smart line failed
+    // and went to the hub model with the whole smart prompt, 20 to 30 s a turn (Dec 12).
+    if (claudeLimited()) return 'limited';
   }
   return null;
 }
@@ -56,6 +60,7 @@ export function smartModelMissing() {
 /** What ΠAN says, instead of guessing, when a turn needs the smart model and there is none. */
 export function noSmartModelLine(why) {
   if (why === 'signed_out') return "That one needs your smart model, and Claude isn't signed in on your computer. You can sign in again from Settings, at the top.";
+  if (why === 'limited') return "That one needs your smart model, and your Claude plan has used up its limit for now. I'll use it again once the limit resets.";
   if (why === 'missing') return "That one needs your smart model, and the Claude program on your computer is missing. Running Setup again on your computer puts it back.";
   return "That one needs a smart model, and you haven't added one yet. You can add one in Settings, at the top.";
 }

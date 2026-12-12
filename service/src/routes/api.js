@@ -29,7 +29,11 @@ import { setPhoneTimeZone } from '../intuition/time.js';
 import { followUpOf, historyLines } from '../intuition/conversation.js';
 import { plainLook, spokenLook, namesCamera } from '../camera-ask.js';
 import { withSource, screenLookFrom, asksWhatHeSees } from '../looks.js';
-import { noteSaid, dropOwnTail } from '../own-tail.js';
+import { noteSaid, dropOwnTail, lastSaid, unsay } from '../own-tail.js';
+import { lastHistoryLine } from '../say-again.js';
+import { ownEcho, ECHO_AFTER_MS } from '../own-echo.js';
+import { turnJoin, noteTurnId, turnIdOf } from '../turn-join.js';
+import { cleanHeard, noWords } from '../clean-heard.js';
 import { scopeFor, may, refusal } from '../people.js';
 import { addNote, takeNotesFor, noteSender, maySpeakNow, noteOwnerSpokeOn, notesDevices, SPEAK_PER_MINUTE } from '../phone-notes.js';
 import { takeMessagesFor, peopleFor, conversation, sendMessage, peopleHere, ownerMayRead, talkLine, talkFast, talkState, startTalk, endTalk, declineTalk, setCallsBlocked, messageMode, setMessageMode, setNicknames } from '../person-messages.js';
@@ -42,8 +46,10 @@ import { whoseLine, speechLevel } from '../same-line.js';
 import { linkDevice } from '../pan-link-auth.js';
 import { getDataDir as notesDataDir } from '../platform.js';
 import { createScreenControl } from '../screen-control.js';
+import { screenControl, screenCommand, screenResult } from '../screen-bridge.js';
 import { ACTIONS as SHELL_ACTIONS, checkAction, createYes } from '../android-shell.js';
-import { turnSlots } from '../turn-slots.js';
+import { turnSlots, isScrap } from '../turn-slots.js';
+import { noteTurnEnd as noteRetryEnd, retryLine } from '../retry-line.js';
 import { turnResults } from '../turn-results.js';
 import { callsOwnName } from '../pan-name.js';
 import { faultReports, dropFault } from '../fault-reports.js';
@@ -52,13 +58,15 @@ import { projectNotes, writeProjectNotes, setProjectNotes } from '../projects.js
 import { quietGate } from '../quiet-gate.js';
 import { receiptGate } from '../action-receipt.js';
 import { momentLine, momentOn } from '../one-moment.js';
-import { noteSound, noteTurnStart, noteTurnEnd, lateLines } from '../later-answer.js';
+import { noteSound, noteTurnStart, noteTurnEnd, lateLines, noteSaidLater } from '../later-answer.js';
 import deviceProofRouter from './device-proof.js';
 
 const execFilePromise = promisify(execFile);
 warmHubAsr();
 // Voice ID loads with the Craft, not at the first line (voice-id.js warmVoiceId).
 import('../voice-id.js').then((v) => v.warmVoiceId()).catch((e) => console.warn('[voice-id] warm failed:', e.message));
+// The whole-line labels are embedded once after start, not on the first short line (whole-line.js).
+setTimeout(() => { import('../whole-line.js').then((w) => w.prepareWhole()).catch(() => {}); }, 11_000).unref?.();
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const PHOTOS_DIR = join(__dirname, '..', 'data', 'photos');
 if (!existsSync(PHOTOS_DIR)) mkdirSync(PHOTOS_DIR, { recursive: true });
@@ -359,7 +367,7 @@ router.post('/chat/stream', async (req, res) => {
       send({ type: 'cancelled', stream_id: streamId, partial: assembledText });
     } else {
       console.error('[chat/stream]', err.message);
-      send({ type: 'done', result: { intent: 'query', response: 'Something went wrong.' } });
+      send({ type: 'done', result: { intent: 'query', response: 'Something went wrong.', failed: true } });
     }
   } finally {
     clearInterval(keepalive);
@@ -435,7 +443,7 @@ router.get('/cancel/active', (_req, res) => {
 // and goes to the conversation state with PAN's reply. A line it let pass (the TV, other
 // people) is not stored; it only joins the conversation state's short in-memory buffer as
 // overheard, which costs nothing until the next distill.
-function recordVoiceTurn(req, { text, result, deviceId, turnId, sensors, voice = {} }) {
+function recordVoiceTurn(req, { text, result, deviceId, turnId, sensors, voice = {}, replaces = null, turnKey = '', phoneText = '' }) {
   try {
     const intent = result?.intent || 'query';
     const response = String(result?.response || '').trim();
@@ -456,9 +464,18 @@ function recordVoiceTurn(req, { text, result, deviceId, turnId, sensors, voice =
         // 1102: a memory or an action only from a line that is his; Dec 2). voice_his: true his,
         // false someone else, null not sure or not heard by the hub; likeness: the score.
         voice_his: typeof voice.voice_his === 'boolean' ? voice.voice_his : null,
+        // Someone else's line in a voice the hub knows: that person's user id (person-voices.js).
+        voice_person: Number.isInteger(voice.voice_person) ? voice.voice_person : undefined,
         voice_likeness: Number.isFinite(voice.likeness) ? voice.likeness : null,
         // Who answered (answered-by.js): phone, hub or smart, the model, and whether it went up scrubbed.
         answered_by: answererOf(turnId),
+        // The app joined an earlier line into this one (turn-join.js, board 1309): that turn's stored
+        // row and its answer were never heard; recall and recaps take this one instead.
+        replaces_turn: replaces || undefined,
+        // The phone's own name for the turn and its own words (device-proof.js eventItemHash): the
+        // item the phone signed, so this line can count as signed for the data dividend. Found Dec 9
+        // by the economy test: without them no answered line was ever signed, so none could earn.
+        context: turnKey ? { turn_key: turnKey, device_id: deviceId, ...(phoneText && phoneText !== text ? { phone_text: phoneText } : {}) } : undefined,
       }), undefined, { trustOrigin: turnTrust(voice, result) });
       // Talk threads (talk-threads.js, board 1143): the turn joins its topic's thread, in the
       // background. Only his main memory: an incognito or other scope keeps no thread.
@@ -593,11 +610,15 @@ function flushUtterance() {
 }
 
 router.post('/audio', (req, res) => {
-  const { transcript, timestamp, duration_ms, source } = req.body;
+  const { timestamp, duration_ms, source } = req.body;
+  // Characters that are not speech (clean-heard.js, board 1310): the app's "…" placeholder joined
+  // to real words, U+FFFD. A line with no words left is not kept.
+  const raw = req.body.transcript;
+  const transcript = typeof raw === 'string' && !raw.startsWith('[raw_audio:') ? cleanHeard(raw) : raw;
   console.log(`[PAN Audio] POST /audio: source=${source} transcript="${(transcript||'').slice(0,80)}" from=${req.ip}`);
   const now = Date.now();
 
-  if (!transcript || transcript.startsWith('[raw_audio:')) {
+  if (!transcript || transcript.startsWith('[raw_audio:') || noWords(transcript)) {
     return res.json({ ok: true });
   }
 
@@ -695,6 +716,104 @@ router.post('/photo', async (req, res) => {
 // hub's own text model (readScreenshot). Nothing here leaves the hub.
 const SCREENSHOTS_DIR = join(__dirname, '..', 'data', 'screenshots');
 const MAX_SCREENSHOT_B64 = 8 * 1024 * 1024;
+// Messages from his other apps (board 1367, messages-in.js): the phone reads them off its notifications
+// (MessageListener, off until he turns it on) and posts them here. Owner's devices only. Each new one is
+// kept for Intuition and written to the events table as MessageIn, so Memory and search find it.
+router.post('/messages/in', async (req, res) => {
+  if (req.user?.person) return res.status(403).json({ ok: false, error: 'not open to this person' });
+  try {
+    const { takeMessages, messageLine, judgeLater } = await import('../messages-in.js');
+    const { projectNotes: projectNotesNow } = await import('../projects.js');
+    const device = String(req.body?.device_id || req.headers['x-device-id'] || '').slice(0, 60) || null;
+    const fresh = takeMessages(req.body?.messages, device);
+    // Kept for good with the account each came from, for People (known-people.js, board 1368).
+    const known = await import('../known-people.js');
+    try { knownReady(known); known.keepMessages(db, fresh); } catch (e) { console.warn('[messages] not kept:', e.message); }
+    for (const m of fresh) {
+      try { insertEvent(req, 'MessageIn', JSON.stringify({ text: messageLine(m), ...m, message: m.text }), req.user?.id); } catch {}
+    }
+    // Which of them matter to him: the hub's own model, in the background (messages-in.js judgeLater).
+    const userId = req.user?.id;
+    judgeLater(fresh, {
+      read: (k) => db.prepare('SELECT value FROM settings WHERE key = ?').get(k)?.value,
+      notes: () => projectNotesNow(),
+      ask: async (prompt, model) => {
+        const { askAIWithFallback } = await import('../llm-fallback.js');
+        return askAIWithFallback(prompt, { chain: [model], maxTokens: 40, temperature: 0, timeout: 30_000,
+          caller: 'message-judge', callerClass: 'background', _skipAnonymize: true });
+      },
+      whoIs: (m) => (m.person ? db.prepare('SELECT name FROM known_people WHERE id = ?').get(m.person)?.name || '' : ''),
+      onJudged: (chat, j) => { try { known.keepJudged(db, chat, j); } catch {} },
+      onPick: (m, j, chat) => {
+        try { insertEvent(req, 'MessagePicked', JSON.stringify({ text: `${messageLine(m)} (${j.about}${j.project ? `, ${j.project}` : ''}: ${j.why})`, ...j, app: m.app, app_name: m.app_name, conversation: m.conversation, sender: m.sender, at: m.at, lines: chat.length }), userId); } catch {}
+      },
+    });
+    if (fresh.length) console.log(`[messages] ${fresh.length} new from ${device || 'a device'}: ${[...new Set(fresh.map((m) => m.app_name))].join(', ')}`);
+    res.json({ ok: true, taken: fresh.length });
+  } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
+});
+// What the morning digest would say now (morning-digest.js, board 1147). Owner only; speaks nothing, keeps nothing.
+router.get('/digest', async (req, res) => {
+  if (req.user?.person) return res.status(403).json({ ok: false, error: 'not open to this person' });
+  try {
+    const { makeDigest, digestOn } = await import('../morning-digest.js');
+    const d = await makeDigest({});
+    res.json({ ok: true, on: digestOn(), say: d.say, waits: d.waits, messages: d.messages });
+  } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
+});
+// The people he talks with on his other apps (known-people.js, board 1368): who they are, their accounts
+// on each app, their messages. Owner only. The tables are made on first use.
+let _knownReady = false;
+function knownReady(known) { if (!_knownReady) { known.ensureKnownPeople(db); _knownReady = true; } }
+async function knownFor(req, res) {
+  if (req.user?.person) { res.status(403).json({ ok: false, error: 'not open to this person' }); return null; }
+  const known = await import('../known-people.js');
+  knownReady(known);
+  return known;
+}
+const knownRefused = (r) => (r === 'nobody' || r === 'account' ? 404 : 400);
+router.get('/people/known', async (req, res) => {
+  const k = await knownFor(req, res); if (!k) return;
+  res.json({ ok: true, ...k.knownPeople(db) });
+});
+router.get('/people/known/:id/messages', async (req, res) => {
+  const k = await knownFor(req, res); if (!k) return;
+  const r = k.personMessages(db, Number(req.params.id), { all: req.query.all === '1' || req.query.all === 'true', before: Number(req.query.before) || 0 });
+  if (!r) return res.status(404).json({ ok: false, error: 'nobody' });
+  res.json({ ok: true, ...r });
+});
+router.post('/people/known', async (req, res) => {
+  const k = await knownFor(req, res); if (!k) return;
+  const made = k.addPerson(db, req.body || {});
+  if (!made.ok) return res.status(400).json({ ok: false, error: made.reason });
+  res.json({ ok: true, id: made.id });
+});
+router.put('/people/known/:id', async (req, res) => {
+  const k = await knownFor(req, res); if (!k) return;
+  const c = k.changePerson(db, Number(req.params.id), req.body || {});
+  if (!c.ok) return res.status(knownRefused(c.reason)).json({ ok: false, error: c.reason });
+  res.json({ ok: true, person: c.person });
+});
+router.delete('/people/known/:id', async (req, res) => {
+  const k = await knownFor(req, res); if (!k) return;
+  res.json({ ok: true, removed: k.removePerson(db, Number(req.params.id)).ok });
+});
+// Whose an account is: { person: id } someone he knows, { name } a new person, { person: null } nobody.
+router.put('/people/accounts/:id', async (req, res) => {
+  const k = await knownFor(req, res); if (!k) return;
+  const l = k.linkAccount(db, Number(req.params.id), req.body || {});
+  if (!l.ok) return res.status(knownRefused(l.reason)).json({ ok: false, error: l.reason });
+  res.json({ ok: true, ...l });
+});
+// What came in lately, for Intuition and for a look from the owner's devices.
+router.get('/messages/recent', async (req, res) => {
+  if (req.user?.person) return res.status(403).json({ ok: false, error: 'not open to this person' });
+  const { recentMessages, recentPicks, messagesLine } = await import('../messages-in.js');
+  const hours = Math.min(Math.max(Number(req.query.hours) || 24, 1), 72);
+  const list = req.query.picks ? recentPicks(hours * 3600_000) : recentMessages(hours * 3600_000);
+  res.json({ ok: true, line: messagesLine(list), messages: list.slice(0, 100) });
+});
+
 router.post('/triggers', async (req, res) => {
   if (req.user?.person) return res.status(403).json({ ok: false, error: 'not open to this person' });
   const { kind, at, device_id, image_base64 } = req.body || {};
@@ -829,7 +948,10 @@ function spokenVision(text) {
 // lying behind the desk) gets a second look of its own. Both run on the mini PC: neither the
 // photo nor what is in it leaves it.
 const PHOTO_DESCRIBER = 'moondream';
-const PHOTO_ANSWERER = 'ollama:phi4-mini:3.8b';   // must stay local (ollama:); used when the hub's own model is not a local one
+// Must stay local (ollama:); used when the hub's own model is not a local one. phi4-mini until Dec 7,
+// deleted from the hub Dec 1 (board 1287); ΠAN's own Gemma ships with Setup, and a model that is
+// missing still answers with the main model (llm.js presentModel).
+const PHOTO_ANSWERER = 'ollama:pan-gemma-r4:latest';
 // The hub's one text model (setting ai_model, or job_models['vision-answer']), so a model change is
 // one setting. Never a cloud model: what the photo shows stays on the hub.
 async function photoAnswerer() {
@@ -879,6 +1001,17 @@ const LOOK_TOKENS = 120;
 
 // known: a description the reader already wrote for this picture (a screenshot is read when it
 // arrives, readScreenshot), so it is not read twice. what: 'screenshot' or 'photo'.
+/** A look's parts in the shape of a turn's timing.parts (turn-parts.js), or null. Never throws. */
+async function lookParts(ms, smartSaid, screenshot) {
+  try {
+    const tp = await import('../turn-parts.js');
+    const id = smartSaid ? (await import('../smart-model-pick.js')).smartModel() : `ollama:${PHOTO_DESCRIBER}`;
+    const what = screenshot ? 'your screenshot' : 'the photo';
+    return { hub_ms: ms, model_whole_ms: ms, model_id: id, model: tp.shortModelName(id), tier: tp.tierOf(id), model_tier_label: tp.tierLabel(id),
+      why: smartSaid ? `${what}, sent to your own smart model` : `${what}, read on your hub (${PHOTO_DESCRIBER} looks, the hub model answers)` };
+  } catch { return null; }
+}
+
 async function lookAndAnswer(image, asked, remember = true, { known = '', what = 'photo' } = {}) {
   const { analyzeImage, askAI } = await import('../llm.js');
   if (plainLook(asked)) {
@@ -966,7 +1099,10 @@ router.post('/vision', async (req, res) => {
     // Not on a bench run: the bench scores the answer itself.
     const description = req.body.bench ? answer : withSource(answer, pick.source, pick.frameAgeMs);
     console.log(`[PAN Vision] Result (${Date.now() - t0}ms): ${description.slice(0, 100)}`);
-    if (bench) return res.json({ description, source: pick.source, ...(person ? {} : { bench: true }) });
+    // Where the look ran and how long, for the app's tapped reply (board 1221): a photo answer left
+    // no trace (Dec 4: answered by his smart model in 2.6 s, nothing to open).
+    const parts = await lookParts(Date.now() - t0, smartSaid, useShot);
+    if (bench) return res.json({ description, source: pick.source, parts, ...(person ? {} : { bench: true }) });
 
     // The look joins the conversation state, so "which camera did you use?" gets the truth.
     try {
@@ -984,7 +1120,7 @@ router.post('/vision', async (req, res) => {
       try {
         insertEvent(req, 'ScreenshotLook', JSON.stringify({ question: asked, answer: mayGoOut ? description.slice(0, 500) : null, image_file: shot.file, sensitive: !mayGoOut, timestamp: Date.now() }), req.user?.id);
       } catch {}
-      return res.json({ description, source: pick.source });
+      return res.json({ description, source: pick.source, parts });
     }
 
     // Save the image to disk
@@ -1007,7 +1143,7 @@ router.post('/vision', async (req, res) => {
         timestamp: Date.now()
       }), req.user?.id);
 
-    res.json({ description, source: pick.source });
+    res.json({ description, source: pick.source, parts });
   } catch (err) {
     console.error('[PAN Vision] Error:', err.message, err.stack);
     res.status(500).json({ error: 'Vision analysis failed', detail: err.message, description: 'I could not analyze the image right now.' });
@@ -1170,11 +1306,27 @@ router.post('/slack/inbound', async (req, res) => {
 export function enqueuePhoneNote({ type = 'info', title = 'PAN', body = '', data = null } = {}, from = null, to = {}) {
   const limit = type === 'speak' ? 2000 : 500;
   let { user, device } = to || {};
+  const asked = String(device || '');   // the device key as its voice turns name it (streamDevice)
   const theirs = /^person(\d+)-(.+?)(?:-bench)?$/.exec(String(device || ''));
   if (theirs) { user = Number(theirs[1]); device = theirs[2]; }
   const note = addNote({ type: String(type).slice(0, 20), title: String(title).slice(0, 200), body: String(body).slice(0, limit), data },
     { from, toUser: user, toDevice: device });
   console.log(`[notify] queued #${note.id} [${note.type}] from ${from ? `${from.name || 'a device'} (${from.device})` : 'the hub'} for ${note.to_user === 1 ? 'the owner' : `person ${note.to_user}`}${note.to_device ? ` on ${note.to_device}` : ''} ${title}: ${String(body).slice(0, 50)}`);
+  // ΠAN's own words said on a device outside a voice turn (a thread's answer, a late answer, its own
+  // note): into the talk the next turn's model reads (later-answer.js) and into the one talk across
+  // his devices (talk-sync.js). On Dec 7 a thread's answer ("the app's relay is down") was
+  // said, was in neither, and the next turn said the relay was on (board 1313). Not a person's message
+  // or call (data.kind), not a device's note (from), not a bench or the test device.
+  const said = String(note.body || '').trim();
+  if (note.type === 'speak' && !from && !data?.kind && said && asked && !/-bench$/.test(asked) && !voiceTestDevice(asked)) {
+    if (!data?.late) { try { noteSaidLater(asked, said); } catch {} }   // a late answer is already in (deliverWhenFree)
+    try {
+      const who = Number(user) || 1;
+      let car = false;
+      try { car = isCarUnit(who, device); } catch {}
+      noteTalkTurn({ person: who, device: asked, from: deviceLabel(asked, { car }), turn: `note-${note.id}`, his: '', said });
+    } catch {}
+  }
   return note;
 }
 router.post('/notify/inbound', (req, res) => {
@@ -1201,6 +1353,19 @@ router.post('/notify/inbound', (req, res) => {
 // A device asks for its notes, every few seconds. It gets the ones for the person it belongs to
 // (phone-notes.js): a person's device is known by its PAN Link key alone, the owner's devices
 // also by the name they send.
+// A computer's file for his phone (board 1297, smart-tools.js computer_show): the app downloads it from
+// here after a 'show' note. Only ids made by keepShown; a person's device never reaches this (PERSON_ALLOW).
+router.get('/shown/:id', async (req, res) => {
+  try {
+    const { shownFile } = await import('../computer-use.js');
+    const f = shownFile(req.params.id);
+    if (!f) return res.status(404).json({ ok: false, error: 'not found' });
+    res.setHeader('Content-Type', f.mime);
+    res.setHeader('Content-Disposition', `inline; filename="${String(f.name).replace(/[^\w.\- ]/g, '_')}"`);
+    res.sendFile(f.file);
+  } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
+});
+
 router.get('/slack/pending', (req, res) => {
   const person = req.user?.person ? req.user : null;
   const key = person ? '' : String(req.headers['x-device-id'] || req.query.device_id || '');
@@ -1550,6 +1715,151 @@ router.put('/projects', async (req, res) => {
 });
 // Data Dividend: questions, the two yeses, the ledger (routes/dividend.js, dividend.js).
 router.use('/dividend', dividendRouter);
+// Files coming back from his other computers (results-store.js, board 1353): a one-time token per
+// file, then pieces in order, resumable. POST /results/uploads {job, name, size, sha256} -> {token, path};
+// GET /results/put/:token -> how much arrived; PUT /results/put/:token (X-Offset, raw bytes); GET /results.
+router.post('/results/uploads', async (req, res) => {
+  const { newUpload } = await import('../results-store.js');
+  const r = newUpload({ ...(req.body || {}), device: req.headers['x-device-id'] || req.body?.device || null });
+  res.status(r.ok ? 200 : 400).json(r);
+});
+router.get('/results/put/:token', async (req, res) => {
+  const { uploadState } = await import('../results-store.js');
+  const st = uploadState(req.params.token);
+  if (!st) return res.status(404).json({ ok: false, error: 'no such upload' });
+  res.json({ ok: true, ...st });
+});
+router.put('/results/put/:token', express.raw({ type: () => true, limit: '9mb' }), async (req, res) => {
+  try {
+    const { putPiece } = await import('../results-store.js');
+    const r = await putPiece(req.params.token, Number(req.headers['x-offset']), req.body);
+    res.status(r.ok ? 200 : (r.code || 400)).json(r);
+  } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
+});
+// One finished result file (Kali Cluster, Dec 9): GET /api/v1/results/<job>/<name>. Plain names only.
+router.get('/results/:job/:name', async (req, res) => {
+  const { job, name } = req.params;
+  const SAFE = /^[A-Za-z0-9._-]{1,120}$/;
+  if (!SAFE.test(job) || !SAFE.test(name) || name.startsWith('.')) return res.status(400).json({ ok: false, error: 'plain names only' });
+  const { getDataDir } = await import('../platform.js');
+  const { join } = await import('path');
+  const file = join(getDataDir(), 'results', job, name);
+  res.sendFile(file, (e) => { if (e && !res.headersSent) res.status(404).json({ ok: false, error: 'no such result' }); });
+});
+router.get('/results', async (req, res) => {
+  const { listResults } = await import('../results-store.js');
+  res.json({ ok: true, results: await listResults(req.query.job ? String(req.query.job) : null) });
+});
+// Which of his computers is free now (the compute pool, Dec 9; pan-client machine-status.js): each
+// connected ΠAN computer with its newest sample, its hardware and the owner's switch (compute_allowed).
+async function machinesNow() {
+  const [{ clientsNow }, { get }] = await Promise.all([import('../computer-use.js'), import('../db.js')]);
+  let allowed = {}; try { allowed = JSON.parse(get(`SELECT value FROM settings WHERE key = 'compute_allowed'`)?.value || '{}') || {}; } catch {}
+  let rules = {}; try { rules = JSON.parse(get(`SELECT value FROM settings WHERE key = 'compute_rules'`)?.value || '{}') || {}; } catch {}
+  let jobsOk = {}; try { jobsOk = JSON.parse(get(`SELECT value FROM settings WHERE key = 'jobs_allowed'`)?.value || '{}') || {}; } catch {}
+  const { heldBy } = await import('../compute-rules.js');
+  const { healthProblems } = await import('../health-check.js');
+  return (await clientsNow()).map((c) => {
+    const held = heldBy({ allowed: jobsOk[c.device_id] === true, rules: rules[c.device_id] || {}, status: c.machine || null, online: c.online !== false });
+    return { device_id: c.device_id, name: c.name, platform: c.platform, online: c.online !== false,
+      trusted: c.trusted !== false, last_heartbeat: c.last_heartbeat || null, compute_allowed: allowed[c.device_id] === true,
+      jobs_allowed: jobsOk[c.device_id] === true, rules: rules[c.device_id] || {}, free_now: held.length === 0, held_by: held, status: c.machine || null,
+      health: c.health || null, health_problems: healthProblems(c.health) };
+  });
+}
+// The pool's door (board 1353): a computer asks for work here, and ΠAN checks the owner's switch and
+// rules for THAT computer first (compute-rules.js); only then is the ask passed to the job service
+// beside ΠAN (Kali Cluster's queue, setting pool_service, default 127.0.0.1:7810). Everything else
+// under /pool/ (beats, done reports, job inputs, the queue's own pages) is passed through as is.
+router.post('/pool/pull', async (req, res) => {
+  try {
+    const dev = String(req.headers['x-device-id'] || req.body?.device_id || '');
+    const m = (await machinesNow()).find((x) => x.device_id === dev);
+    if (!m) return res.json({ ok: true, job: null, held_by: ['not a ΠAN computer connected to this hub'] });
+    if (!m.free_now) return res.json({ ok: true, job: null, held_by: m.held_by });
+    return poolPass(req, res, { ...(req.body || {}), device_id: dev, machine: m.status });
+  } catch (e) { res.status(500).json({ ok: false, job: null, error: e.message }); }
+});
+async function poolPass(req, res, body = undefined) {
+  const { get } = await import('../db.js');
+  const target = String(get(`SELECT value FROM settings WHERE key = 'pool_service'`)?.value || 'http://127.0.0.1:7810').replace(/^"|"$/g, '');
+  try {
+    const sub = req.originalUrl.replace(/^\/api\/v1\/pool/, '');
+    const r = await fetch(target + sub, { method: req.method, headers: { 'content-type': 'application/json', 'x-device-id': String(req.headers['x-device-id'] || '') },
+      body: req.method === 'GET' || req.method === 'HEAD' ? undefined : JSON.stringify(body ?? req.body ?? {}), signal: AbortSignal.timeout(120_000) });
+    res.status(r.status);
+    const ct = r.headers.get('content-type'); if (ct) res.set('content-type', ct);
+    if (!r.body) return res.end();
+    const { Readable } = await import('stream');
+    Readable.fromWeb(r.body).pipe(res);
+  } catch (e) { res.status(503).json({ ok: false, job: null, error: `the job service is not answering (${e.message})` }); }
+}
+router.all('/pool/*rest', (req, res) => { poolPass(req, res).catch(() => {}); });
+router.get('/machines', async (req, res) => {
+  try { res.json({ ok: true, at: Date.now(), machines: await machinesNow() }); }
+  catch (e) { res.status(500).json({ ok: false, error: e.message }); }
+});
+// The health of his computers (health-check.js, the owner, Dec 9): an alert for each new problem, every 30 minutes.
+if (!process.env.VITEST) import('../health-check.js').then((m) => m.startHealthCheck()).catch(() => {});
+// The idea catcher (ideas.js, board 1251): a mod. Its switch, the ideas waiting, and Keep or Drop.
+if (!process.env.VITEST) import('../ideas.js').then((m) => m.startIdeaCatcher()).catch(() => {});
+router.get('/ideas/switch', async (req, res) => { const m = await import('../ideas.js'); res.json({ ok: true, on: m.catcherOn() }); });
+router.put('/ideas/switch', async (req, res) => { const m = await import('../ideas.js'); res.json({ ok: true, on: m.setCatcher(req.body?.on === true) }); });
+router.get('/ideas', async (req, res) => { const m = await import('../ideas.js'); res.json({ ok: true, ideas: m.listIdeas(String(req.query.status || 'new')) }); });
+router.put('/ideas/:id', async (req, res) => { const m = await import('../ideas.js'); const r = await m.decideIdea(req.params.id, String(req.body?.status || '')); res.status(r.ok ? 200 : 400).json(r); });
+// Mods (mods.js, board 1299): the add-ons he may turn on, each with the endpoint that holds its switch.
+// The gate (board 1133, the owner Dec 11): each mod says what it needs; a mod from outside ΠAN switches
+// on only after the gate passes; its memory is what the person allows for it, nothing by default.
+const modSetting = (k) => { try { return String(get('SELECT value FROM settings WHERE key = :k', { ':k': k })?.value ?? '').replace(/^"|"$/g, '').trim(); } catch { return ''; } };
+const modSet = (k, v) => run("INSERT OR REPLACE INTO settings (key, value) VALUES (:k, :v)", { ':k': k, ':v': String(v) });
+const modJson = (k) => { try { return JSON.parse(modSetting(k) || 'null'); } catch { return null; } };
+router.get('/mods', async (req, res) => {
+  const { listMods, memoryFor } = await import('../mods.js');
+  res.json({ ok: true, mods: listMods().map((m) => ({
+    ...m, rule: undefined,
+    gate: m.builtin ? { ok: true, builtin: true } : modJson(`mod_gate_${m.id}`),
+    memory_allowed: m.builtin ? m.needs.memory : (modSetting(`mod_memory_${m.id}`) || 'none'),
+    memory_gets: m.builtin ? m.needs.memory : memoryFor(m.needs, modSetting(`mod_memory_${m.id}`)),
+  })) });
+});
+router.post('/mods/:id/check', async (req, res) => {
+  if (!shellOwner(req, res)) return;
+  const { findMod, gateMod } = await import('../mods.js');
+  const m = findMod(req.params.id);
+  if (!m) return res.status(404).json({ ok: false, error: 'no such mod' });
+  const g = await gateMod(m);
+  if (!m.builtin) modSet(`mod_gate_${m.id}`, JSON.stringify(g));
+  console.log(`[mods] gate ${m.id}: ${g.ok ? 'passed' : g.problems.join(' ')}`);
+  res.json({ ok: true, gate: g });
+});
+// A mod from outside ΠAN: its switch. Turning it on runs the gate first, every time.
+router.get('/mods/:id/switch', async (req, res) => {
+  res.json({ ok: true, on: modSetting(`mod_on_${req.params.id}`) === 'true' });
+});
+router.put('/mods/:id/switch', async (req, res) => {
+  if (!shellOwner(req, res)) return;
+  const { findMod, gateMod } = await import('../mods.js');
+  const m = findMod(req.params.id);
+  if (!m || m.builtin) return res.status(404).json({ ok: false, error: 'no such mod here' });
+  if (req.body?.on !== true) { modSet(`mod_on_${m.id}`, 'false'); return res.json({ ok: true, on: false }); }
+  const g = await gateMod(m);
+  modSet(`mod_gate_${m.id}`, JSON.stringify(g));
+  console.log(`[mods] switch on ${m.id}: ${g.ok ? 'gate passed' : 'refused: ' + g.problems.join(' ')}`);
+  if (!g.ok) { modSet(`mod_on_${m.id}`, 'false'); return res.status(409).json({ ok: false, on: false, gate: g, error: g.problems[0] }); }
+  modSet(`mod_on_${m.id}`, 'true');
+  res.json({ ok: true, on: true, gate: g });
+});
+// What the person lets a mod read: none (default), own (its own notes) or allowed (what they allow).
+router.put('/mods/:id/memory', async (req, res) => {
+  if (!shellOwner(req, res)) return;
+  const { findMod, MEMORY_LEVELS, memoryFor } = await import('../mods.js');
+  const m = findMod(req.params.id);
+  const level = String(req.body?.level || '');
+  if (!m || m.builtin) return res.status(404).json({ ok: false, error: 'no such mod here' });
+  if (!MEMORY_LEVELS.includes(level)) return res.status(400).json({ ok: false, error: `level is one of ${MEMORY_LEVELS.join(', ')}` });
+  modSet(`mod_memory_${m.id}`, level);
+  res.json({ ok: true, memory_allowed: level, memory_gets: memoryFor(m.needs, level) });
+});
 router.post('/slack/reply', async (req, res) => {
   try {
     const { channelId, text } = req.body || {};
@@ -1924,6 +2234,9 @@ router.post('/browser/result', (req, res) => {
 
 // Internal: send a browser command and wait for result
 async function browserCommand(action, params = {}, timeoutMs = 10000) {
+  // The money lock (money-lock.js, board 1389): never to a money website. The extension checks the
+  // tab itself too (browser-extension/background.js), so an old extension is the only gap left here.
+  { const { moneySiteIn, lockedWords } = await import('../money-lock.js'); const m = moneySiteIn(`${params.url || ''} ${params.query || ''}`); if (m) return { ok: false, locked: true, error: lockedWords(m) }; }
   const id = `br-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
   pendingBrowserCommands.push({ id, action, ...params });
 
@@ -1961,9 +2274,7 @@ globalThis._panBrowserCommand = browserCommand;
 // Phone accessibility service bridge
 // Every command waits for the ONE device it is meant for (screen-control.js): the app names its
 // device when it asks, and a command names its device or goes to the only one that is on.
-const screenControl = createScreenControl();
-const pendingA11yResults = new Map();
-
+// One bridge for the routes and his smart model's phone tools (screen-bridge.js, board 1326).
 router.get('/accessibility/commands', (req, res) => {
   res.json(screenControl.poll(req.query.device || req.headers['x-device-id'], req.headers['x-device-name']));
 });
@@ -1975,34 +2286,14 @@ router.get('/accessibility/devices', (req, res) => {
 
 router.post('/accessibility/result', (req, res) => {
   const { id, result } = req.body;
-  const pending = pendingA11yResults.get(id);
-  if (pending) {
-    pending.resolve(result);
-    pendingA11yResults.delete(id);
-  }
+  screenResult(id, result);
   res.json({ ok: true });
 });
 
 router.post('/accessibility', async (req, res) => {
   const { action, device, ...params } = req.body;
   if (!action) return res.status(400).json({ error: 'missing action' });
-
-  const id = `a11y-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-  const queued = screenControl.add({ id, action, ...params }, device);
-  if (queued.error) return res.json({ ok: false, error: queued.error });
-
-  const timeout = setTimeout(() => {
-    pendingA11yResults.delete(id);
-    res.json({ ok: false, device: queued.device, error: 'The device did not answer in 15 seconds.' });
-  }, 15000);
-
-  pendingA11yResults.set(id, {
-    resolve: (result) => {
-      clearTimeout(timeout);
-      pendingA11yResults.delete(id);
-      res.json(result);
-    }
-  });
+  res.json(await screenCommand(action, params, device));
 });
 
 // ΠAN's own shell on Android (board 1233, android-shell.js): named actions only, owner only, an
@@ -2042,6 +2333,89 @@ router.post('/android/shell', (req, res) => {
   if (queued.error) return res.json({ ok: false, error: queued.error.replace('screen control', "ΠAN's Android shell") });
   const timeout = setTimeout(() => { pendingShell.delete(id); res.json({ ok: false, device: queued.device, error: 'The device did not answer in 15 seconds.' }); }, 15000);
   pendingShell.set(id, (result) => { clearTimeout(timeout); pendingShell.delete(id); res.json({ ok: true, device: queued.device, result }); });
+});
+
+// One read-level shell command from the hub itself, as the route above runs it (app-finder.js).
+function shellRead(action, args = {}, device = '') {
+  const c = checkAction(action, args);
+  if (c.error) return Promise.resolve({ ok: false, error: c.error });
+  if (c.level === 'act') return Promise.resolve({ ok: false, error: 'only reads run without a yes' });
+  if (!androidShell.devices().length) return Promise.resolve({ ok: false, error: "No device has ΠAN's Android shell on." });
+  const id = `sh-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+  const queued = androidShell.add({ id, action, args }, device);
+  if (queued.error) return Promise.resolve({ ok: false, error: queued.error });
+  return new Promise((resolve) => {
+    const timeout = setTimeout(() => { pendingShell.delete(id); resolve({ ok: false, error: 'The device did not answer in 15 seconds.' }); }, 15000);
+    pendingShell.set(id, (result) => { clearTimeout(timeout); pendingShell.delete(id); resolve({ ok: true, device: queued.device, result }); });
+  });
+}
+
+// Show me how (board 1365, show-me-how.js): the guide sections closest to a how-to question. Owner only.
+router.get('/guide/find', async (req, res) => {
+  if (!shellOwner(req, res)) return;
+  const { guideFind } = await import('../show-me-how.js');
+  res.json({ ok: true, ...(await guideFind(String(req.query.q || '').slice(0, 300), { top: Math.min(Number(req.query.top) || 3, 8) })) });
+});
+
+// The model upgrade ladder (board 1369, model-ladder.js). GET the log; POST a try of a fix (the thread
+// that made it says which model); POST how a try turned out. Owner only.
+router.get('/ladder', async (req, res) => {
+  if (!shellOwner(req, res)) return;
+  const { ladderLog, rungsFor } = await import('../model-ladder.js');
+  const project = req.query.project ? String(req.query.project) : null;
+  res.json({ ok: true, rungs: rungsFor(project || 'pan'), log: ladderLog({ project, limit: Math.min(Number(req.query.limit) || 50, 500) }) });
+});
+// What he does on his phone (phone-trail.js, board 1395): the app sends what ΠAN's shell saw.
+router.post('/phone/trail', async (req, res) => {
+  if (!req.user) return res.status(403).json({ ok: false, error: 'not paired' });
+  const { keepTrail } = await import('../phone-trail.js');
+  const device = String(req.body?.device_id || req.headers['x-device-id'] || '');
+  res.json({ ok: true, kept: keepTrail(device, req.user.id, req.body?.entries) });
+});
+router.get('/phone/trail', async (req, res) => {
+  if (!shellOwner(req, res)) return;
+  const { recentTrail } = await import('../phone-trail.js');
+  res.json({ entries: recentTrail({ deviceId: req.query.device || null, minutes: Math.min(Number(req.query.minutes) || 15, 7 * 24 * 60), limit: Math.min(Number(req.query.limit) || 200, 2000) }) });
+});
+router.post('/ladder/attempt', async (req, res) => {
+  if (!shellOwner(req, res)) return;
+  const { recordAttempt } = await import('../model-ladder.js');
+  const b = req.body || {};
+  res.json(recordAttempt({ project: b.project || 'pan', task: b.task, model: b.model, summary: b.summary || '', rung: Number.isInteger(b.rung) ? b.rung : null }));
+});
+router.post('/ladder/outcome', async (req, res) => {
+  if (!shellOwner(req, res)) return;
+  const { markOutcome } = await import('../model-ladder.js');
+  res.json(markOutcome(req.body?.id, req.body?.outcome));
+});
+
+// App and device finder (board 1279, app-finder.js): what the owner's phone has and how ΠAN can
+// drive each. GET gives the last look; POST /finder/scan looks again. Owner only.
+router.get('/finder', async (req, res) => {
+  if (!shellOwner(req, res)) return;
+  const { lastScan } = await import('../app-finder.js');
+  res.json(lastScan() || { items: [], say: 'Not looked yet.' });
+});
+router.post('/finder/scan', async (req, res) => {
+  if (!shellOwner(req, res)) return;
+  try {
+    const { scan } = await import('../app-finder.js');
+    const ha = await import('../home-assistant.js');
+    res.json({ ok: true, ...(await scan({ shell: shellRead, ha, device: req.body?.device || '' })) });
+  } catch (e) { res.json({ ok: false, error: e.message }); }
+});
+
+// Start ΠAN's shell on the phone asking (android-shell-start.js): the app sends its home address,
+// Wireless debugging's ports, its own path and user id, and the pairing code the first time. The
+// hub builds the start line itself and runs adb on the home network. Owner only.
+router.post('/android/shell/start', async (req, res) => {
+  if (!shellOwner(req, res)) return;
+  const { startShell, adbPath } = await import('../android-shell-start.js');
+  let setting = '';
+  try { setting = get("SELECT value FROM settings WHERE key = 'adb_path'")?.value || ''; } catch {}
+  const r = await startShell(req.body || {}, { adb: adbPath(setting) });
+  console.log(`[PAN shell] start for ${req.headers['x-device-id'] || 'a phone'}: ${r.ok ? 'up' : r.error} (${(r.steps || []).join('; ')})`);
+  res.json(r);
 });
 
 router.post('/sensor', (req, res) => {
@@ -2370,6 +2744,15 @@ function voiceHistoryRaw(context) {
 
 // POST /api/v1/voice/warm — his turn is coming: PAN's reply just ended, or he started talking.
 // Nobody waits on it. The phone sends the history it will send with the turn.
+// Words said over ΠAN while it talks (board 1261, over-ask.js): { text } -> { for_pan }. The phone holds
+// ΠAN's voice meanwhile and keeps talking when the line was not meant for it (TV, radio, other people).
+router.post('/voice/over', async (req, res) => {
+  const t0 = Date.now();
+  const { overForPan } = await import('../over-ask.js');
+  const forPan = await overForPan(req.body?.text);
+  console.log(`[voice-over] ${forPan ? 'for ΠAN: it stops' : 'not for ΠAN: it keeps talking'} (${Date.now() - t0} ms, ${String(req.body?.text || '').split(/\s+/).filter(Boolean).length} words)`);
+  res.json({ ok: true, for_pan: forPan });
+});
 router.post('/voice/warm', async (req, res) => {
   res.json({ ok: true });
   // The read ahead is the owner's talk and situation: a person's device warms nothing.
@@ -2568,6 +2951,12 @@ router.get('/query/stream/result', (req, res) => {
   res.json({ ok: true, ...r });
 });
 
+// A voice check's setting (hub_silent_gate, own_echo_gate, whole_line_gate): on unless set to 'off'.
+function settingOn(key) {
+  try { return String(get('SELECT value FROM settings WHERE key = :k', { ':k': key })?.value || 'on').replace(/^"|"$/g, '').trim().toLowerCase() !== 'off'; }
+  catch { return true; }
+}
+
 // Which device a voice turn is from: a person's by its PAN Link key, the owner's by its header.
 function streamDevice(req) {
   const person = req.user?.person ? req.user : null;
@@ -2576,6 +2965,24 @@ function streamDevice(req) {
 }
 
 router.post('/query/stream', async (req, res) => {
+  // One line, one answer (turn-join.js, board 1309). A turn key this device was already answered under
+  // is a resend (the link dropped on the way back): the same answer again, never a second turn. A
+  // turn that carries an earlier line of this device (the app joined it, joins_turn) says which.
+  const joined = req.body.bench ? { joins: null } : turnJoin({ results: voiceTurnResults, device: streamDevice(req),
+    turnKey: typeof req.body.turn_key === 'string' ? req.body.turn_key : '', joinsTurn: req.body.joins_turn });
+  if (joined.replay) {
+    res.setHeader('Content-Type', 'text/event-stream');
+    res.setHeader('Cache-Control', 'no-cache');
+    res.setHeader('X-Accel-Buffering', 'no');
+    res.flushHeaders();
+    const r = joined.replay.result || {};
+    const said = String(r.response || '').trim();
+    console.log(`[turn-join] ${streamDevice(req)} sent turn ${String(req.body.turn_key).slice(0, 8)} again: its answer again, not a second turn`);
+    res.write(`data: ${JSON.stringify({ type: 'ping' })}\n\n`);
+    if (said && !said.startsWith('[') && !['ambient', 'cancelled'].includes(r.intent) && !r.hold_ms) res.write(`data: ${JSON.stringify({ type: 'chunk', text: said })}\n\n`);
+    res.write(`data: ${JSON.stringify(joined.replay)}\n\n`);
+    return res.end();
+  }
   // App 0.5.81+: the turn's sound already came up while he talked (/voice/audio-chunk). The turn
   // names the stream and its number of pieces; the hub usually heard the line already. A stream the
   // hub does not have whole (a restart, a lost piece) gets 409 before anything else, and the phone
@@ -2601,8 +3008,22 @@ router.post('/query/stream', async (req, res) => {
     try { req.body.audio = ulawToPcm16(Buffer.from(String(req.body.audio_ulaw), 'base64')).toString('base64'); }
     catch (e) { console.warn('[/query/stream] mu-law audio unreadable:', e.message); }
   }
-  const { text: phoneText, context, intent_hint, sensors, can_camera, audio, bench } = req.body;
-  if (!phoneText) return res.status(400).json({ error: 'missing text' });
+  const { text: sentText, context, intent_hint, sensors, can_camera, audio, bench } = req.body;
+  if (!sentText) return res.status(400).json({ error: 'missing text' });
+  // Characters that are not speech come out by code (clean-heard.js, board 1310): U+FFFD, controls,
+  // and the app's "…" placeholder joined to real words (car Dec 7). Words left: those are
+  // the phone's line. None left, with sound: the phone's ear wrote no words (as words_unheard).
+  const cleanSent = cleanHeard(sentText);
+  const wordsUnheard = !!req.body.words_unheard || (!!audio && noWords(sentText));
+  const phoneText = noWords(cleanSent) ? '\u2026' : cleanSent;
+  if (phoneText !== String(sentText).trim()) console.log(`[hub-asr] took ${String(sentText).length - cleanSent.length} characters that are not speech out of the phone's line${wordsUnheard && !req.body.words_unheard ? ', no words left' : ''}`);
+  // When his line's sound began against when ΠAN stopped on this device (negative: while ΠAN was
+  // still talking), as own-tail works it out: since_pan_ms minus the sound's length (16 kHz, 16 bit).
+  const beganMs = (() => {
+    const sincePan = Number(req.body.since_pan_ms);
+    const audioMs = audio ? Math.round(Buffer.byteLength(String(audio), 'base64') / 32) : null;
+    return Number.isFinite(sincePan) && audioMs !== null ? sincePan - audioMs : undefined;
+  })();
   // Someone other than the owner (people.js). Their device is named by its PAN Link key, never by
   // a header it sends: a header could name the owner's phone, and with it cancel his turns or
   // pick up his standing instruction. Nothing of the owner's is read for the turn and nothing of
@@ -2619,6 +3040,7 @@ router.post('/query/stream', async (req, res) => {
   const turnId = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
   const turnStart = Date.now();
   startSteps(turnId, turnStart);
+  if (!bench) noteTurnId(deviceName, turnKey, turnId);
 
   // SSE headers
   res.setHeader('Content-Type', 'text/event-stream');
@@ -2660,6 +3082,20 @@ router.post('/query/stream', async (req, res) => {
   // streamControllers registry so /cancel and the TTL sweeper keep working
   // instead of needing a second parallel mechanism.
   const streamKey = `phone:${deviceName || 'unknown'}`;
+  // The app joined his line before to this one and sent them as one (turn-join.js, board 1309): the
+  // earlier turn's answer was never spoken (it waited for him to finish). Still running, it is
+  // cancelled below like any turn this one supersedes. Done, its answer is not ΠAN's last words any
+  // more (own-tail, own-echo), the turn book does not call it missed, and this turn is stored saying
+  // it replaces that one.
+  const joinedTurn = !bench && joined.joins ? joined.joins : null;
+  const replacesTurn = joinedTurn ? (turnIdOf(deviceName, joinedTurn.key) || null) : null;
+  if (joinedTurn) {
+    const unsaid = joinedTurn.state === 'done' && unsay(streamKey, joinedTurn.key);
+    console.log(`[turn-join] ${deviceName}: this line carries turn ${replacesTurn || String(joinedTurn.key).slice(0, 8)} (${joinedTurn.state})${unsaid ? '; its unspoken answer is not ΠAN\'s last words any more' : ''}`);
+    // Its answer leaves Talk sync too: it was never said, and the phone filled it in on Home 20 s later
+    // as a reply of its own that never reached it (board 1376, Dec 10). This line carries both parts.
+    if (replacesTurn) import('../talk-sync.js').then(({ forgetTalkTurns }) => { if (forgetTalkTurns([replacesTurn])) console.log(`[turn-join] ${replacesTurn} left Talk sync`); }).catch(() => {});
+  }
   // Turns are ordered by when the phone SENT them, not by when they got here. On a slow link the upload
   // of an older sentence can land after a newer one. The phone had already dropped that older turn, yet
   // here it cancelled the newer one: the real question got "Sorry, I ran into a problem" and the answer
@@ -2670,7 +3106,8 @@ router.post('/query/stream', async (req, res) => {
   try { sentAt = Number((typeof sensors === 'string' ? JSON.parse(sensors) : sensors)?.timestamp) || 0; } catch {}
   const tentative = req.body.tentative === true;
   const controller = new AbortController();
-  const slot = turnSlotsLive.open({ streamKey, sentAt, tentative, controller });
+  // A scrap of two words or fewer cancels nothing while a turn is in flight (turn-slots.js, Dec 11).
+  const slot = turnSlotsLive.open({ streamKey, sentAt, tentative, scrap: !bench && isScrap(phoneText), controller });
   if (slot.late) {
     console.log(`[/query/stream] older turn for ${streamKey} arrived late (sent ${slot.gapMs} ms before the newest) - dropped`);
     clearInterval(keepaliveInterval);
@@ -2698,6 +3135,8 @@ router.post('/query/stream', async (req, res) => {
   // decided when the turn ended; Parakeet on the hub decides what was said (hub-asr.js).
   // 'heard' tells the phone the corrected words for its own history.
   let heardLang = null;   // the language the interpreting model heard, when it says
+  let heardPending = false;     // the hub's words go to the phone after the drop checks (board 1310)
+  let hubHeardNothing = false;  // the hub heard the sound and found no words in it
   // The device's standing-instruction key: the deviceId routeStream gets, below.
   const { interpretingFor, learnInterpretingLanguage } = await import('../router.js');
   const realId = deviceName;
@@ -2734,6 +3173,10 @@ router.post('/query/stream', async (req, res) => {
       voicePrintNow = print;   // a module namespace is not extensible: voice.print threw on every turn (Nov 14)
       voiceWearer = who.wearer;
       voiceWho = who;
+      // The phone's top line shows whose voice each line was, with the score (the owner, Dec 11: always
+      // show it, so he can see if it is right). Sent before the drop checks, so a line dropped as
+      // someone else's shows too.
+      if (!bench && who.likeness !== null) send({ type: 'voice', likeness: Math.round(who.likeness * 100) / 100, verdict: who.verdict === undefined ? 'unsure' : who.verdict ? 'his' : 'other' });
       if (who.likeness !== null) console.log(`[voice-id] likeness ${who.likeness.toFixed(2)} -> ${who.verdict === undefined ? 'unsure' : who.verdict ? 'his voice' : 'someone else'} (gate ${voice.gateMode()}, ${who.from === realId ? 'own profile' : `profile of ${who.from}`})`);
     } catch (e) { console.warn('[voice-id] skipped:', e.message); voice = null; }
   }
@@ -2775,7 +3218,11 @@ router.post('/query/stream', async (req, res) => {
     const echo = voice.echoLikeness(voicePrintNow, realId);
     const echoDrop = !drop && !!echo && voice.soundsLikeEcho({ echo, his: voiceWho?.likeness, named: namedPan }) && voice.panEchoGateOn();
     // One line per turn: separate lines went missing from carrier.log (Nov 15).
-    if (self) console.log(`[voice-id] self ${self.likeness.toFixed(2)} echo ${echo ? `${echo.likeness.toFixed(2)} (${echo.echoes})` : '-'} his ${voiceWho?.likeness?.toFixed(2) ?? '-'} -> ${drop ? 'DROPPED, PAN heard itself' : echoDrop ? "DROPPED, ΠAN's echo on this device" : 'kept'}: ${JSON.stringify(String(phoneText).slice(0, 60))}`);
+    if (self) console.log(`[voice-id] self ${self.likeness.toFixed(2)} echo ${echo ? `${echo.likeness.toFixed(2)} (${echo.echoes})` : '-'} his ${voiceWho?.likeness?.toFixed(2) ?? '-'} began ${beganMs ?? '?'} ms ->${drop ? 'DROPPED, PAN heard itself' : echoDrop ? "DROPPED, ΠAN's echo on this device" : 'kept'}: ${JSON.stringify(String(phoneText).slice(0, 60))}`);
+    // A line dropped as ΠAN's own voice is ΠAN as this device's speaker plays it: its echo print
+    // learns from it too. Only own-tail and own-echo taught it before, and in 10 days no device
+    // reached the 5 lines its print needs while 38 lines were dropped here (board 1108, Dec 10).
+    if (drop && !bench && !voiceTestDevice(realId)) { try { voice.learnEcho(voicePrintNow, realId); } catch {} }
     if (drop || echoDrop) {
       recordTiming({ turn: turnId, device: realId, bench: !!bench || undefined, stage: drop ? 'pan_own_voice' : 'pan_echo', ms: Date.now() - turnStart });
       send({ type: 'done', result: { intent: 'ambient', response: '', reason: drop ? 'pan_own_voice' : 'pan_echo' } });
@@ -2800,25 +3247,73 @@ router.post('/query/stream', async (req, res) => {
     heardLang = any?.lang || null;
     if (any && !interp.code) learnInterpretingLanguage(key, any.lang, any.text);
     // Streamed sound: the one hearing the hub started when the phone said the line had ended.
-    const better = any && (any.lang !== 'en' || any.model === 'sensevoice') ? any.text : await (streamHear ? streamHear() : transcribePcm16(audio));
+    let better = any && (any.lang !== 'en' || any.model === 'sensevoice') ? any.text : await (streamHear ? streamHear() : transcribePcm16(audio));
+    // '' = the hub heard the sound and found no words; null = it could not hear it (hub-asr.js).
+    if (typeof better === 'string') better = cleanHeard(better);
+    hubHeardNothing = better === '';
     if (any) console.log(`[hub-asr] interpreting ${interp.code || '?'}: ${any.model} heard ${any.lang || '(no tag)'} ${JSON.stringify(any.text.slice(0, 60))}`);
     if (better) {
       console.log(`[hub-asr] ${Date.now() - t0}ms${streamHear ? (streamEarly ? ' (streamed, heard early)' : ' (streamed)') : ''} phone=${JSON.stringify(String(phoneText).slice(0, 80))} hub=${JSON.stringify(better.slice(0, 80))}`);
       text = better;
-      send({ type: 'heard', text });
+      // Told to the phone only once the line has passed the noise and echo checks below (board
+      // 1310): sent here, the hub's words of a line it then dropped replaced the phone's line in its
+      // history, so the app's "nothing was said" clean-up no longer found it, and scraps the hub
+      // dropped (a number and two words made up from road noise, car Dec 7) stayed in the talk every
+      // later turn was given.
+      heardPending = true;
     }
     recordTiming({ turn: turnId, device: realId, bench: !!bench || undefined, stage: 'asr', ms: Date.now() - t0, streamed: streamHear ? (streamEarly ? 'early' : 'late') : undefined });
     step(turnId, 'hub_hears_again');
     // Every real turn's sound is kept for good, for his own bench and training (turn-audio.js,
     // the owner Nov 28). Never a bench, Don't remember, another person's device or the test device.
-    if (!bench && !forget && !person && !voiceTestDevice(realId)) {
+    // His switch "keep nothing of other people" (board 1283, Dec 8: off by default; then neither the
+    // sound nor the words of a line in someone else's voice are kept, never one without the other).
+    const otherOff = !settingOn('keep_others') && (voiceWho?.verdict === false || req.body.voice_his === false);
+    if (!bench && !forget && !person && !voiceTestDevice(realId) && !otherOff) {
       try { keepTurnAudio({ turnId, audio, device: realId, phoneText, hubText: better, likeness: voiceWho?.likeness, verdict: voiceWho?.verdict }); } catch {}
     }
     // The device's ear wrote no words for this sound and sent it anyway (app 0.5.52+, words_unheard,
     // text is a placeholder). If the hub hears no words either, nothing was said: end quietly.
-    if (req.body.words_unheard && !String(better || '').trim()) {
+    if (wordsUnheard && !String(better || '').trim()) {
       console.log(`[hub-asr] no words in ${Math.round(Buffer.byteLength(String(audio), 'base64') / 32)} ms of sound the device could not write down either`);
       send({ type: 'done', result: { intent: 'ambient', response: '', reason: 'nothing_heard' } });
+      clearInterval(keepaliveInterval);
+      slot.release();
+      if (!res.writableEnded) res.end();
+      return;
+    }
+    // The phone's ear wrote a word or a few, and the hub's bigger model heard the same sound and found
+    // no words in it at all (board 1310, car Dec 7 on bad reception: a one-word scrap and a clipped echo came in
+    // like this, kept as his lines and answered). That is an acoustic fact about the sound, not a
+    // reading of the words: nothing was said. A line that names ΠAN is kept. Setting
+    // hub_silent_gate = off turns it off.
+    if (hubHeardNothing && !interp && !bench && !person && (String(phoneText).match(/[\p{L}\p{N}]+/gu) || []).length <= 3 &&
+        !/\b(pan|pam|pann)\b/i.test(String(phoneText)) && !callsOwnName(phoneText, req.body?.pan_name) && settingOn('hub_silent_gate')) {
+      console.log(`[hub-asr] the hub heard no words in ${Math.round(Buffer.byteLength(String(audio), 'base64') / 32)} ms of sound the phone wrote ${JSON.stringify(String(phoneText).slice(0, 40))} for -> nothing`);
+      recordTiming({ turn: turnId, device: realId, stage: 'hub_heard_nothing', ms: Date.now() - turnStart });
+      send({ type: 'done', result: { intent: 'ambient', response: '', reason: 'nothing_heard' } });
+      clearInterval(keepaliveInterval);
+      slot.release();
+      if (!res.writableEnded) res.end();
+      return;
+    }
+  }
+
+  // ΠAN's own reply coming back through the device's speaker (own-echo.js, board 1311): a scrap whose
+  // sound began inside ΠAN's own voice, or a line that began while ΠAN talked and sounds like its
+  // last words. Told by timing and by the hub's own record of what it said, never by meaning. The
+  // device's echo print learns from it (voice-id.js learnEcho; it had 1 of the 5 lines it needs on
+  // the car). Setting own_echo_gate = off turns it off.
+  if (audio && !bench && !interp && !person && settingOn('own_echo_gate')) {
+    const named = /\b(pan|pam|pann)\b/i.test(`${phoneText} ${text}`) || callsOwnName(phoneText, req.body?.pan_name) || callsOwnName(text, req.body?.pan_name);
+    const v = ownEcho({ began_ms: beganMs, phoneWords: (String(phoneText).match(/[\p{L}\p{N}]+/gu) || []).length,
+      his: Number.isFinite(voiceWho?.likeness) ? voiceWho.likeness : null, named, heard: [phoneText, text], said: lastSaid(streamKey),
+      answering: await import('../smart-tools.js').then((m) => !!m.heldAct(realId)?.said).catch(() => false) });
+    if (v.echo) {
+      if (voice && voicePrintNow && !voiceTestDevice(realId)) { try { voice.learnEcho(voicePrintNow, realId); } catch {} }
+      console.log(`[own-echo] ${v.why}${v.alike ? ` (${v.alike.toFixed(2)})` : ''}, began ${beganMs} ms after ΠAN stopped, his ${voiceWho?.likeness?.toFixed(2) ?? '-'}: ${JSON.stringify(String(phoneText).slice(0, 40))} -> nothing`);
+      recordTiming({ turn: turnId, device: realId, stage: 'own_echo', ms: Date.now() - turnStart, began_ms: beganMs });
+      send({ type: 'done', result: { intent: 'ambient', response: '', reason: 'own_echo' } });
       clearInterval(keepaliveInterval);
       slot.release();
       if (!res.writableEnded) res.end();
@@ -2845,10 +3340,39 @@ router.post('/query/stream', async (req, res) => {
   // real line lost (one word, on the Pixel, whose profile the car had taken).
   if (voice && voiceWho && !interp) {
     const named = /\b(pan|pam|pann)\b/i.test(`${phoneText} ${text}`) || callsOwnName(phoneText, req.body?.pan_name) || callsOwnName(text, req.body?.pan_name);
-    if (voice.shortNoise({ phoneText, likeness: voiceWho.likeness, named }) && voice.shortNoiseGateOn()) {
+    // Dec 8: while ΠAN waits for his yes on this device (smart-tools.js read-back, its question
+    // spoken), a short line is his answer, not noise: "Yeah, go ahead." at likeness 0.59 was dropped
+    // and he had to say yes twice. The read-back itself still judges yes by meaning and voice.
+    let waitsForYes = false;
+    try { waitsForYes = !!(await import('../smart-tools.js')).heldAct(realId)?.said; } catch {}
+    if (!waitsForYes && voice.shortNoise({ phoneText, likeness: voiceWho.likeness, named }) && voice.shortNoiseGateOn()) {
       learnEchoIfOwnTail();
       console.log(`[voice-id] short and not sure it is him (his ${voiceWho.likeness.toFixed(2)}, ${voice.wordsIn(phoneText)} words from the phone) -> DROPPED as noise: ${JSON.stringify(String(phoneText).slice(0, 40))} -> ${JSON.stringify(String(text).slice(0, 60))}`);
       recordTiming({ turn: turnId, device: realId, bench: !!bench || undefined, stage: 'short_noise', ms: Date.now() - turnStart });
+      send({ type: 'done', result: { intent: 'ambient', response: '', reason: 'short_noise' } });
+      clearInterval(keepaliveInterval);
+      slot.release();
+      if (!res.writableEnded) res.end();
+      return;
+    }
+  }
+  // The phone's ear wrote no words, and the hub heard a word or two in a sound too short for voice ID:
+  // not a question, and ΠAN had not asked one, so there is nothing to answer (Dec 10:
+  // "No." came from the tail of ΠAN's own reply, he never said it, and ΠAN asked "So you're saying
+  // neither?"). Of the 61 lines like this in December all but one were "Okay", "Yeah", "Mm-hmm" or a
+  // sound; the one real question ("Why?") has a question mark and is kept. Setting short_noise_gate
+  // = off turns it off with the check above.
+  if (wordsUnheard && audio && !bench && !interp && !person && !Number.isFinite(voiceWho?.likeness)) {
+    const heard = String(text || '');
+    const few = heard.trim().split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w)).length <= 2;
+    const named = /\b(pan|pam|pann)\b/i.test(heard) || callsOwnName(heard, req.body?.pan_name);
+    let asked = false;
+    try { asked = /\?\s*$/.test(lastHistoryLine(context) || '') || !!(await import('../smart-tools.js')).heldAct(realId)?.said; } catch {}
+    let gateOn = true;
+    try { gateOn = (await import('../voice-id.js')).shortNoiseGateOn(); } catch {}
+    if (few && !named && !asked && !/\?/.test(heard) && gateOn) {
+      console.log(`[voice-id] no words from the phone, too short to know the voice, ${JSON.stringify(heard.slice(0, 30))} is not a question -> nothing`);
+      recordTiming({ turn: turnId, device: realId, bench: !!bench || undefined, stage: 'short_noise', ms: Date.now() - turnStart, why: 'no_print' });
       send({ type: 'done', result: { intent: 'ambient', response: '', reason: 'short_noise' } });
       clearInterval(keepaliveInterval);
       slot.release();
@@ -2906,9 +3430,35 @@ router.post('/query/stream', async (req, res) => {
     if (own !== text) {
       console.log(`[own-tail] took PAN's own words off the head (began ${began ?? '?'} ms after it stopped): ${JSON.stringify(String(text).slice(0, 60))} -> ${JSON.stringify(own.slice(0, 60))}`);
       text = own;
-      send({ type: 'heard', text });
+      heardPending = true;
     }
   }
+
+  // The opening of a line that stops before its thought is said waits for the rest, by meaning
+  // (whole-line.js, board 1310): on bad reception the phone's ear committed on the first gap and ΠAN
+  // answered the piece. The turn ends saying so; the app keeps the line open and his next words join
+  // it (TurnRules.waitsForMore, app sends waits_for_more). Only for an app that says it can, never a
+  // line that names ΠAN or follows the assistant button. Setting whole_line_gate = off turns it off.
+  if (req.body.waits_for_more === true && !bench && !interp && !person && settingOn('whole_line_gate')) {
+    const { readsWhole, fragmentMargin, FRAGMENT_BAR } = await import('../whole-line.js');
+    const named = /\b(pan|pam|pann)\b/i.test(`${phoneText} ${text}`) || callsOwnName(phoneText, req.body?.pan_name) || callsOwnName(text, req.body?.pan_name);
+    const n = (String(text).match(/[\p{L}\p{N}]+/gu) || []).length;
+    if (readsWhole({ words: n, named, addressedNow: !!req.body.addressed_now, text })) {
+      const m = await fragmentMargin(text);
+      step(turnId, 'whole_line');
+      if (m != null && m >= FRAGMENT_BAR) {
+        console.log(`[whole-line] the opening of a line (fragment ${m.toFixed(3)} over whole), waiting for the rest: ${JSON.stringify(String(text).slice(0, 60))}`);
+        recordTiming({ turn: turnId, device: realId, stage: 'fragment_wait', ms: Date.now() - turnStart, margin: Math.round(m * 1000) / 1000 });
+        send({ type: 'done', result: { intent: 'ambient', response: '', reason: 'fragment_wait' } });
+        clearInterval(keepaliveInterval);
+        slot.release();
+        if (!res.writableEnded) res.end();
+        return;
+      }
+    }
+  }
+  // The line passed every drop: now the phone gets the hub's words for it.
+  if (heardPending) send({ type: 'heard', text });
 
   let parsedSensors = sensors;
   if (typeof sensors === 'string') { try { parsedSensors = JSON.parse(sensors); } catch { parsedSensors = null; } }
@@ -2958,12 +3508,23 @@ router.post('/query/stream', async (req, res) => {
       convoHistory = `${convoHistory ? `${String(convoHistory).trim()}\n` : ''}PAN (what the photo showed): ${wrapOutside(_lastLook.look.slice(0, 600), 'camera', { id: stableId(_lastLook.look) })}`;   // a sign's words stay someone else's (outside-text.js)
     }
 
+    // "Try again" after his line got no answer asks that line again (retry-line.js, board 1270 report 203).
+    if (!bench && !person) {
+      const again = retryLine(deviceId, text);
+      if (again) { console.log(`[retry-line] a retry line: his last unanswered line (${again.length} chars) is asked again`); text = again; }
+    }
+
     const turnVoice = {
       wearer: person ? undefined : typeof req.body.wearer === 'boolean' ? req.body.wearer : voiceWearer,
       voice_his: person ? undefined : typeof req.body.voice_his === 'boolean' ? req.body.voice_his : (typeof voiceWho?.verdict === 'boolean' ? voiceWho.verdict : undefined),
       // The hub's own score for his voice on this line, kept with the stored line (board 1102).
       likeness: person ? undefined : (Number.isFinite(voiceWho?.likeness) ? Math.round(voiceWho.likeness * 100) / 100 : undefined),
     };
+    // Not his voice: whose it is, when it is clearly one of the people whose voice the hub learned
+    // (person-voices.js knownVoice; Dec 8, Memory names who said a line). Everyone else stays unnamed.
+    if (!person && turnVoice.voice_his === false && voicePrintNow) {
+      try { const pv = await import('../person-voices.js'); const k = pv.knownVoice(voicePrintNow); if (k) turnVoice.voice_person = k.user; } catch {}
+    }
     // The voice reader's odds for this turn land here (router.js reader_probe) for the quiet gate.
     const readerProbe = {};
     const runTurn = async () => {
@@ -3025,6 +3586,8 @@ router.post('/query/stream', async (req, res) => {
         wearer: turnVoice.wearer,
         // What voice ID thinks even while its gate only watches: true his, false someone else's (router.js aloneWithPan).
         voice_his: turnVoice.voice_his,
+        // Spoken (sound came with it), not typed: a spoken yes to a read-back needs voice ID's "his" (Dec 8).
+        spoken: !!audio,
         turn_id: turnId,
         heard_lang: heardLang,
         reader_probe: readerProbe,
@@ -3075,18 +3638,21 @@ router.post('/query/stream', async (req, res) => {
         // path and model answered. Times are ms; first_chunk_sent and total count from the
         // moment his line arrived.
         if (event.type === 'done' && event.result) {
-          try { step(turnId, 'reply_done'); event.result.timing = { ...turnTimings(turnId), total_ms: Date.now() - turnStart, steps: stepsSoFar(turnId), turn: turnId, parts: turnParts(stepsSoFar(turnId), turnTimings(turnId), answeredBy(turnId)) || undefined }; } catch {}
+          try { step(turnId, 'reply_done'); event.result.timing = { ...turnTimings(turnId), total_ms: Date.now() - turnStart, steps: stepsSoFar(turnId), turn: turnId, parts: turnParts(stepsSoFar(turnId), turnTimings(turnId), answeredBy(turnId)) || undefined, asks_yes: event.result?.asks_yes || undefined, needs_proof: event.result?.needs_proof || undefined, proof_hash: event.result?.proof_hash || undefined }; } catch {}
         }
         send(event);
         if (event.type === 'done') {
           {
             const spoken = String(event.result?.response || '').trim();
-            if (spoken && !spoken.startsWith('[') && !['ambient', 'cancelled'].includes(event.result?.intent)) noteSaid(tailKey, spoken);
+            if (spoken && !spoken.startsWith('[') && !['ambient', 'cancelled'].includes(event.result?.intent)) noteSaid(tailKey, spoken, Date.now(), turnKey);
           }
-          if (!bench && !person && !forget) recordVoiceTurn(req, { text, result: event.result, deviceId, turnId, sensors: parsedSensors, voice: turnVoice });
+          const dropOther = !settingOn('keep_others') && turnVoice.voice_his === false;   // board 1283
+          if (!bench && !person && !forget && !dropOther) recordVoiceTurn(req, { text, result: event.result, deviceId, turnId, sensors: parsedSensors, voice: turnVoice, replaces: replacesTurn, turnKey, phoneText: String(sentText || '') });
           // One talk across his devices (talk-sync.js, board 1269): the others show this turn too.
           // Kept at the hub's done, so a reply that never reached this device (board 1268) still shows.
-          if (!bench && !forget && !voiceTestDevice(realId) && event.result?.intent !== 'cancelled') {
+          // Not a line ΠAN left alone (ambient: room talk, noise, its own echo, under the bar): it went
+          // to his other devices as his own line, with nothing saying why (board 1312, Dec 7).
+          if (!bench && !forget && !dropOther && !voiceTestDevice(realId) && !['ambient', 'cancelled'].includes(event.result?.intent)) {
             try {
               const r = event.result || {};
               const said = String(r.response || '').trim();
@@ -3120,10 +3686,16 @@ router.post('/query/stream', async (req, res) => {
           }
           // His notes follow him to the device he is talking to PAN on (phone-notes.js).
           if (!bench && !person && !forget && String(event.result?.response || '').trim() && !['ambient', 'cancelled'].includes(event.result?.intent)) noteOwnerSpokeOn(deviceName);
+          // His morning digest, after the first real turn of his day (morning-digest.js, board 1147). It only tells.
+          if (!bench && !person && !forget && !interp && !voiceTestDevice(realId) && String(event.result?.response || '').trim() && !['ambient', 'cancelled'].includes(event.result?.intent)) {
+            import('../morning-digest.js').then(({ digestAfterTurn }) => digestAfterTurn(deviceName, { line: text,
+              deliver: (say) => enqueuePhoneNote({ type: 'speak', title: 'ΠAN', body: say, data: { source: 'digest' } }, null, { device: deviceName }) }))
+              .catch((e) => console.warn('[digest] failed:', e.message));
+          }
           // The situational state program's turn book: what it saw, what PAN did; the next
           // turn labels this one (intuition/turn-book.js). Not from a test device: its test lines
           // ("what is seven times eight zebrafinch") were labeling PAN as if he had said them (Nov 22).
-          if (!bench && !person && !forget && !voiceTestDevice(realId)) {
+          if (!bench && !person && !forget && !dropOther && !voiceTestDevice(realId)) {
             const r = event.result || {};
             const said = String(r.response || '').trim();
             // The line's surprise and the shadow p_for_pan (v1, and v2 as p_for_pan2) go in with it
@@ -3140,7 +3712,8 @@ router.post('/query/stream', async (req, res) => {
                   seen: { place: r.participation || null, since_pan_ms: sincePan,
                     voice: voiceWho?.verdict === true ? 'his' : voiceWho?.verdict === false ? 'other' : null,
                     likeness: voiceWho?.likeness ?? null, p_pan: r.p_pan ?? null, p_room: r.p_room ?? null, named_other: r.reason === 'named_other', device: realId || null,
-                    surprise: full ? surprise : null, p_for_pan: pFor, for_pan_v: pFor == null ? null : FOR_PAN_V, p_for_pan2: pFor2 },
+                    surprise: full ? surprise : null, p_for_pan: pFor, for_pan_v: pFor == null ? null : FOR_PAN_V, p_for_pan2: pFor2,
+                    joined: joinedTurn ? true : undefined },
                   did: { spoke: !['ambient', 'cancelled'].includes(r.intent) && !!said && said.toUpperCase() !== '[AMBIENT]',
                     reason: r.reason || null, held: !!r.hold_ms, response: said.slice(0, 300) },
                 });
@@ -3148,7 +3721,11 @@ router.post('/query/stream', async (req, res) => {
           }
           // Not from a test bench device (setting voice_test_devices, default the OnePlus Pad):
           // its speaker tests taught his voice profile other voices (Nov 15).
-          if (voicePrintNow && !forget && !bench && !voiceTestDevice(realId)) {
+          // Nor from a line whose sound began while ΠAN was talking on this device or in its speaker's
+          // tail (own-echo.js, board 1311): on the car, kept echoes taught the profile ΠAN's voice
+          // through the cabin speakers, and an echo then scored 0.63 as him.
+          const overPan = Number.isFinite(beganMs) && beganMs <= ECHO_AFTER_MS;
+          if (voicePrintNow && !forget && !bench && !voiceTestDevice(realId) && !overPan) {
             const r = event.result || {};
             try { voice.learnWearer(voicePrintNow, realId); } catch {}   // into this device's own pool (Nov 28)
           }
@@ -3179,7 +3756,7 @@ router.post('/query/stream', async (req, res) => {
     } else {
       console.error('[query/stream]', err.message);
       send({ type: 'chunk', text: 'Something went wrong.' });
-      send({ type: 'done', result: { intent: 'query', response: 'Something went wrong.' } });
+      send({ type: 'done', result: { intent: 'query', response: 'Something went wrong.', failed: true } });
     }
   } finally {
     clearInterval(keepaliveInterval);
@@ -3192,6 +3769,10 @@ router.post('/query/stream', async (req, res) => {
     try { parts = turnParts(stepsSoFar(turnId), turnTimings(turnId), answeredBy(turnId)) || undefined; } catch {}
     endSteps(turnId, { device: deviceName, bench: !!bench || undefined, parts });
     checkTurn({ turn: turnId, device: realId, bench: !!bench, heard: text, result: doneResult, firstMs: firstChunkMs });
+    // A line of his that ended with no answer (cancelled or failed, not a scrap or noise) is kept for "try again".
+    if (!bench && !person) {
+      try { noteRetryEnd(realId, { text, answered: turnSlotsLive.realReply(doneResult) && !doneResult?.failed, lostLine: slot.promoted && (controller.signal.aborted || !!doneResult?.failed) }); } catch {}
+    }
   }
 
   if (!res.writableEnded) res.end();

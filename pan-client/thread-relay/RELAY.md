@@ -130,3 +130,31 @@ with the session tools, but the app refuses a session changing its own model or 
 picks the small model and low effort in the thread's menus. Step 3 can wait: without a keeper the
 relay stops when the app restarts, PAN says it looks offline, and "restart the relay" sent to the
 thread brings it back.
+
+## Session sockets: no relay thread needed (board 1357, Dec 10 2026)
+
+Every running Claude Code session (desktop app or terminal, 2.1.335 on the Mint) listens on its own
+socket for messages from other sessions and starts a turn when one comes in while it is idle. Each
+writes `<config>/sessions/<pid>.json` (`sessionId`, `hostSessionId` = the app's `local_` id, `name`,
+`status`, `messagingSocketPath`) and `<pid>.<hash>.key` (`peerToken`), readable by its user only.
+Two newline JSON lines on the socket put a message in: `{"type":"auth","token":<peerToken>}` then
+`{"type":"user","message":{"role":"user","content":<text>}}`. The socket answers nothing; the
+session shows it as a message from another session. It can never approve a permission prompt, and
+it is held when the sender and the session are in different permission modes or the session's
+`crossSessionInbound` is `hold`.
+
+`relay.js` uses it in both loops: `wait` and `guard` deliver a job through the thread's socket when
+the thread runs in a session here (`liveSession` in guard-plan.js, `sessionRegistry` and
+`sendToSession` in relay.js) and mark it `delivery: 'socket'`; the reply is read from the
+transcript as before (a message that arrives while the session is busy is written as an
+`attachment` line with `prompt`, which `scanForReply` now also reads). Only a job with no socket
+wakes the relay thread. The guard now polls even while the relay thread's loop runs, and tells the
+hub `relay_up` whenever this computer has sessions with sockets.
+
+Tested on the Mint Dec 10 through the hub (`POST /api/v1/threads/ask`) to a throwaway Haiku thread:
+through the relay thread 7.7 s, through the socket 3.7 s, answer correct both ways. Live on the G16 too since
+Dec 11 2026: on Windows the sockets are named pipes (`\\.\pipe\LOCAL\cc-msg-...`) and work as they are.
+
+So no keeper and no relay thread are needed: the keeper task is off on the G16, scheduled jobs that must reach
+a thread `POST /api/v1/threads/ask` (never `/query/stream`, which records the words as the owner's own), and the
+G16's "Overnight" job is a Windows task with no Claude run.

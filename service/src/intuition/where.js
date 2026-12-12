@@ -27,6 +27,27 @@ const PCS = new Set(['win32', 'windows', 'linux', 'darwin', 'macos']);
  * names: optional { device_id: 'friendly name' }
  * Returns { kind: 'car'|'computer'|'phone'|null, device, since, label }.
  */
+// Sites and apps whose window means a video or a stream is playing (data, like package ids). A
+// browser tab's title ends in the site's name ("... - YouTube", "... - Twitch").
+export const VIDEO_SITES = ['YouTube', 'Twitch', 'Netflix', 'Kick', 'Prime Video', 'Disney+', 'Max', 'Crunchyroll', 'VLC media player', 'mpv'];
+const VIDEO_FRESH_MS = 90_000;
+
+/**
+ * Pure: the video on one of his computers' screens now, from the presence rows
+ * ({ device_id, screen_title, platform, as_of }): { device, site } or null. The newest fresh PC row
+ * only: a video left open on a machine he walked away from an hour ago is not playing to him.
+ */
+export function videoOnScreen({ rows = [], now = Date.now() } = {}) {
+  const pcs = rows.filter((r) => r && PCS.has(String(r.platform || '').toLowerCase()) && Number.isFinite(r.as_of) && now - r.as_of < VIDEO_FRESH_MS)
+    .sort((a, b) => b.as_of - a.as_of);
+  for (const r of pcs) {
+    const t = String(r.screen_title || '');
+    const site = VIDEO_SITES.find((s) => t.endsWith(s) || t.includes(` - ${s}`) || t.includes(` | ${s}`) || t.includes(`${s} - `));
+    if (site) return { device: r.device_id, site };
+  }
+  return null;
+}
+
 export function whereNow({ rows = [], voice = null, now = Date.now(), names = {} } = {}) {
   const cands = [];
   for (const r of rows) {

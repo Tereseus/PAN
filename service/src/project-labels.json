@@ -13,7 +13,7 @@
       "you_wait_on": ["Who am I waiting on?", "Who still owes me something?", "What am I still waiting to hear back about?", "Who hasn't gotten back to me yet?", "Am I waiting on anyone?"],
       "all_projects": ["What are my projects?", "What am I working on right now?", "What projects do I have going?", "Remind me what I've got on my plate."],
       "project": ["Did the supplier send the new quote yet?", "When are the parts supposed to ship?", "Has the factory approved the order?", "Where are we with the trademark?", "How much did we pay for the samples?", "What's the status of the board order?"],
-      "other": ["What time is it?", "Is it going to rain tomorrow?", "Set a timer for ten minutes.", "Tell me a joke.", "What's the capital of Peru?", "How's my phone battery?", "Play some music.", "Turn the lights off.", "How do I boil an egg?", "Who won the game last night?", "What's a dollar in euros?", "Remind me to call my mom at six.", "What's on my calendar today?", "How far is the airport?", "What should I cook tonight?", "I'm so tired today.", "That movie was great.", "Can you hear me?", "Are you updated?", "Thanks, that's all.", "What's the weather like in the Northwest?", "How do I get to work from here?", "Where did I park the car?", "Who is the president of France?"]
+      "other": ["What time is it?", "Is it going to rain tomorrow?", "Set a timer for ten minutes.", "Tell me a joke.", "What's the capital of Peru?", "How's my phone battery?", "Play some music.", "Turn the lights off.", "How do I boil an egg?", "Who won the game last night?", "What's a dollar in euros?", "Remind me to call my mom at six.", "What's on my calendar today?", "How far is the airport?", "What should I cook tonight?", "I'm so tired today.", "That movie was great.", "Can you hear me?", "Are you updated?", "Thanks, that's all.", "What's the weather like in the Northwest?", "How do I get to work from here?", "Where did I park the car?", "Who is the president of France?", "How much do I still owe on my mortgage?", "When is my credit card bill due?", "Did I pay the electricity bill?", "What is the interest rate on my loan?", "How much money is in my bank account?"]
     },
     "en_slang": {
       "waiting_on_you": ["Yo, who's still bugging me for stuff?", "Anybody chasing me rn?", "Who'm I ghosting?", "Who do I gotta hit back?"],
@@ -27,14 +27,14 @@
       "you_wait_on": ["Ποιον περιμένω;", "Ποιος μου χρωστάει κάτι ακόμα;", "Από ποιον περιμένω απάντηση;", "Μου απάντησε κανείς τελικά;"],
       "all_projects": ["Ποια είναι τα πρότζεκτ μου;", "Με τι ασχολούμαι αυτή την περίοδο;", "Τι έχω στα σκαριά;"],
       "project": ["Έστειλε ο προμηθευτής τη νέα προσφορά;", "Πότε θα σταλούν τα εξαρτήματα;", "Ενέκρινε το εργοστάσιο την παραγγελία;", "Τι γίνεται με το σήμα;", "Πόσο πληρώσαμε για τα δείγματα;"],
-      "other": ["Τι ώρα είναι;", "Θα βρέξει αύριο;", "Βάλε ένα χρονόμετρο για δέκα λεπτά.", "Πες μου ένα ανέκδοτο.", "Ποια είναι η πρωτεύουσα του Περού;", "Πόση μπαταρία έχει το κινητό μου;", "Βάλε λίγη μουσική.", "Κλείσε τα φώτα.", "Πώς βράζω ένα αυγό;", "Ποιος κέρδισε χθες;", "Είμαι πολύ κουρασμένος σήμερα.", "Με ακούς;", "Ευχαριστώ, αυτά.", "Πόσο απέχει το αεροδρόμιο;", "Τι να μαγειρέψω απόψε;", "Τι καιρό κάνει στο Λονδίνο;"]
+      "other": ["Τι ώρα είναι;", "Θα βρέξει αύριο;", "Βάλε ένα χρονόμετρο για δέκα λεπτά.", "Πες μου ένα ανέκδοτο.", "Ποια είναι η πρωτεύουσα του Περού;", "Πόση μπαταρία έχει το κινητό μου;", "Βάλε λίγη μουσική.", "Κλείσε τα φώτα.", "Πώς βράζω ένα αυγό;", "Ποιος κέρδισε χθες;", "Είμαι πολύ κουρασμένος σήμερα.", "Με ακούς;", "Ευχαριστώ, αυτά.", "Πόσο απέχει το αεροδρόμιο;", "Τι να μαγειρέψω απόψε;", "Τι καιρό κάνει στο Λονδίνο;", "Πόσα χρωστάω ακόμα στο δάνειο του αυτοκινήτου;", "Πότε λήγει ο λογαριασμός του ρεύματος;", "Πόσα μένουν στο στεγαστικό;"]
     },
     "ja": {
       "waiting_on_you": ["誰が私の返事を待ってる？", "返信しなきゃいけない人いる？", "誰かに返事を待たせてる？", "私に何か頼んでる人いる？"],
       "you_wait_on": ["私は誰を待ってる？", "まだ返事くれてないのは誰？", "誰から連絡待ち？", "誰かから何か届く予定ある？"],
       "all_projects": ["私のプロジェクトって何がある？", "今何に取り組んでる？", "抱えてる案件を教えて。"],
       "project": ["サプライヤーから新しい見積もり来た？", "部品はいつ出荷される？", "工場は注文を承認した？", "商標の件はどうなってる？", "サンプルにいくら払った？"],
-      "other": ["今何時？", "明日雨降る？", "10分のタイマーをセットして。", "何か面白い話して。", "ペルーの首都はどこ？", "スマホの電池どれくらい？", "音楽かけて。", "電気消して。", "卵ってどうやって茹でるの？", "昨日の試合どっちが勝った？", "今日すごく疲れた。", "聞こえる？", "ありがとう、それだけ。", "空港まで遠い？", "今夜何作ろうかな？", "東京の天気どう？"]
+      "other": ["今何時？", "明日雨降る？", "10分のタイマーをセットして。", "何か面白い話して。", "ペルーの首都はどこ？", "スマホの電池どれくらい？", "音楽かけて。", "電気消して。", "卵ってどうやって茹でるの？", "昨日の試合どっちが勝った？", "今日すごく疲れた。", "聞こえる？", "ありがとう、それだけ。", "空港まで遠い？", "今夜何作ろうかな？", "東京の天気どう？", "車のローンはあといくら残ってる？", "クレジットカードの支払いはいつ？", "電気代は払った？"]
     },
     "es": {
       "waiting_on_you": ["¿Quién está esperando una respuesta mía?", "¿A quién le debo contestar todavía?", "¿Alguien me está esperando?", "¿A quién no le he respondido?"],

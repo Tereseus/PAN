@@ -20,6 +20,8 @@ import { all, get, run } from './db.js';
 import { askAI } from './llm.js';
 // Dream promotes only his own words and ΠAN's own, never text from someone else.
 import { wrapOutside, outsideId } from './outside-text.js';
+// Every fact must be quoted from a line, and code finds the quote (board 1102 step 4).
+import { quoteIsHis, quoteCheckMode } from './memory/things.js';
 import { smartModel } from './smart-model-pick.js';
 import { embedQuery, cosineSimilarity } from './memory/embeddings.js';
 import { labelSet, lineVector } from './meaning-gate.js';
@@ -94,7 +96,10 @@ export async function gatherProjectLines({ days = 21 } = {}) {
     if (seen.has(e.id)) return false;
     const t = textOf(e).replace(/\s+/g, ' ').trim();
     if (t.length < 40) return false;
-    const row = { id: e.id, at: String(e.created_at).slice(0, 16), who: e.event_type === 'UserPromptSubmit' ? 'He typed' : 'His thread reported', t: t.slice(0, LINE_CHARS) };
+    // A row that came from another of his hubs (routes/sync.js import) says so (board 1102 step 7).
+    const synced = /"_sync_source_org"/.test(String(e.data || ''));
+    const who = e.event_type !== 'UserPromptSubmit' ? 'His thread reported' : synced ? 'He typed on another of his hubs' : 'He typed';
+    const row = { id: e.id, at: String(e.created_at).slice(0, 16), who, t: t.slice(0, LINE_CHARS) };
     seen.set(e.id, row);
     if (must) first.push(row);
     return true;
@@ -106,7 +111,7 @@ export async function gatherProjectLines({ days = 21 } = {}) {
     let ids = [];
     try { ids = all(`SELECT rowid AS id FROM events_fts WHERE events_fts MATCH :m ORDER BY rowid DESC LIMIT 30`, { ':m': `"${term}"` }).map((r) => Number(r.id)).filter(Number.isFinite); } catch { continue; }
     if (ids.length) {
-      // His own words carry his decisions ("don't ask Angell again until the battery is final"),
+      // His own words carry his decisions ("don't ask the supplier again until the battery is final"),
       // so under each name up to 3 of his lines AND up to 3 of his threads' reports.
       let typed = 0, told = 0;
       for (const e of all(`SELECT id, event_type, data, created_at FROM events WHERE id IN (${ids.join(',')}) AND event_type IN ${TYPES} AND created_at >= :s AND ${OWN} ORDER BY id DESC`, { ':s': since })) {
@@ -153,9 +158,91 @@ ${linesForWriter(lines)}`;
 
 // The lines for the writer, a thread's report marked as someone else's text (outside-text.js):
 // it may quote a page or an email.
-function linesForWriter(lines) {
+function linesForWriter(lines, { ids = false } = {}) {
   const id = outsideId();
-  return lines.map((e) => `[${e.at}] ${e.who}: ${e.who === 'He typed' ? e.t : wrapOutside(e.t, 'his thread', { id })}`).join('\n');
+  return lines.map((e, i) => `${ids ? `L${i + 1} ` : ''}[${e.at}] ${e.who}: ${e.who === 'He typed' ? e.t : wrapOutside(e.t, e.who === 'His thread reported' ? 'his thread' : 'another hub', { id })}`).join('\n');
+}
+
+// ── Whose words the notes stand on (board 1102 step 4, Dec 10) ────────────────────────────────
+// Every fact and every waiting line must be quoted, word for word, from one memory line or from the
+// notes as they stood. A second call does the quoting (a checker with no tools, like the forms call
+// below: asked inside the notes reply, the reply would run past what the login gives back whole;
+// the Dec 10 notes held 175 facts and 58 waiting lines). Code then finds each quote in the line the
+// checker named. His own typed line makes the claim his ('he'), a thread's report makes it what his
+// thread reported ('thread', never his words), a line from another of his hubs 'synced', and a claim
+// kept from the old notes keeps the source it had there ('note' for notes written before this).
+// A claim no line backs is left out. Sources sit beside the claims they belong to: p.facts_from,
+// waiting_on_owner_from, owner_waiting_on_from (same order), so every reader of facts is unchanged.
+const QUOTES = (claims, memory) => `Below are memory lines, each with an id (L for a memory line, N for the notes as they stood), and numbered claims written from them. For each claim find the one line that says it and copy 3 to 12 words from that line, exactly as they are written there.
+Reply with ONE JSON object: {"quotes": [{"n": 1, "id": "L3", "quote": "..."}, ...]}, one entry per claim, in order. When no line says the claim, give {"n": <number>, "id": null}.
+
+Memory lines:
+${memory}
+
+Claims:
+${claims.map((c, i) => `${i + 1}. ${c.text}`).join('\n')}`;
+
+const LISTS = ['waiting_on_owner', 'owner_waiting_on'];
+/** Every claim the notes make that needs a quote, in a fixed order: each project's facts, then the two lists. */
+export function claimsOf(notes) {
+  const out = [];
+  for (const p of notes?.projects || []) (p.facts || []).forEach((t, i) => out.push({ text: t, from: p.facts_from?.[i] }));
+  for (const k of LISTS) (notes?.[k] || []).forEach((t, i) => out.push({ text: t, from: notes[`${k}_from`]?.[i] }));
+  return out;
+}
+
+/**
+ * The checker's quotes applied to the notes (pure). lines: the memory lines as given ({ who, t },
+ * L1 is lines[0]); old: the old notes' claims ({ text, from }, N1 is old[0]). Claims no quote backs
+ * are taken out unless keep; the rest get their sources. Returns { kept, dropped, by } counts.
+ */
+export function applyQuotes(notes, quotes, lines, old = [], { keep = false } = {}) {
+  const byN = new Map();
+  for (const q of Array.isArray(quotes) ? quotes : []) if (Number.isFinite(Number(q?.n))) byN.set(Number(q.n), q);
+  const sourceOf = (q) => {
+    const m = /^([LN])(\d+)$/.exec(String(q?.id ?? '').trim().toUpperCase());
+    if (!m) return null;
+    const k = Number(m[2]) - 1;
+    if (m[1] === 'L') {
+      const l = lines[k];
+      if (!l || !quoteIsHis(q.quote, l.t)) return null;
+      return l.who === 'He typed' ? 'he' : l.who === 'His thread reported' ? 'thread' : 'synced';
+    }
+    const o = old[k];
+    return o && quoteIsHis(q.quote, o.text) ? (o.from || 'note') : null;
+  };
+  let n = 0;
+  const by = {};
+  let dropped = 0;
+  const pass = (list) => {
+    const kept = [], from = [];
+    for (const t of list || []) {
+      const s = sourceOf(byN.get(++n));
+      if (s) by[s] = (by[s] || 0) + 1; else dropped++;
+      if (s || keep) { kept.push(t); from.push(s || 'none'); }
+    }
+    return [kept, from];
+  };
+  for (const p of notes.projects || []) [p.facts, p.facts_from] = pass(p.facts);
+  for (const k of LISTS) [notes[k], notes[`${k}_from`]] = pass(notes[k]);
+  return { kept: n - dropped, dropped, by };
+}
+
+/** Quotes every claim of the new notes (one call). False when the checker gave nothing usable. */
+async function checkQuotes(notes, lines, oldNotes, model, { observe = false } = {}) {
+  const claims = claimsOf(notes);
+  if (!claims.length) return true;
+  const old = claimsOf(oldNotes);
+  const memory = [linesForWriter(lines, { ids: true }), ...old.map((o, i) => `N${i + 1} [the notes as they stood]: ${o.text}`)].join('\n');
+  let quotes;
+  try {
+    const raw = String(await askAI(QUOTES(claims, memory), { model, timeout: 300_000, maxTokens: 12000, caller: 'projects-quotes', _skipAnonymize: true }) || '');
+    quotes = JSON.parse(raw.slice(raw.indexOf('{'), raw.lastIndexOf('}') + 1)).quotes;
+  } catch (e) { console.warn('[projects] quote check:', e.message); return false; }
+  if (!Array.isArray(quotes) || !quotes.length) return false;
+  const r = applyQuotes(observe ? structuredClone(notes) : notes, quotes, lines, old);
+  console.log(`[projects] quote check: ${r.kept} of ${claims.length} claims backed (${Object.entries(r.by).map(([k, v]) => `${k} ${v}`).join(', ') || 'none'}), ${r.dropped} ${observe ? 'would be left out (observe only)' : 'left out'}`);
+  return true;
 }
 
 // The current notes for the writer, without the questions (the writer makes those again).
@@ -256,6 +343,13 @@ export function writeProjectNotes({ reason = 'due' } = {}) {
     const raw = await askAI(WRITE(lines, today, oldForWriter(projectNotes())), { model, timeout: 400_000, maxTokens: 16000, caller: 'projects', _skipAnonymize: true });
     const notes = cleanNotes(raw);
     if (!notes || !notes.projects.length) { console.warn(`[projects] ${model} gave no usable notes (${String(raw).slice(0, 120)})`); return null; }
+    // The quote check (board 1102). When the checker gives nothing usable the notes stay as they were
+    // and the next round tries again: unchecked claims never become his notes.
+    const mode = quoteCheckMode();
+    if (mode !== 'off' && !(await checkQuotes(notes, lines, projectNotes(), model, { observe: mode === 'observe' })) && mode === 'on') {
+      console.warn('[projects] the quote check gave no answer; the notes stay as they were');
+      return null;
+    }
     dropEveryday(notes);
     await addForms(notes, lines, model);
     await embedQuestions(notes);
@@ -328,7 +422,7 @@ let _timer = null;
 // Quiet: no line to ΠAN by voice in the last 3 minutes (the writer's Claude call is light on the hub,
 // but the evidence reads share the thread that answers his voice).
 function voiceQuiet() {
-  try { return !get(`SELECT 1 FROM events WHERE event_type = 'RouterCommand' AND created_at >= datetime('now','localtime','-3 minutes') LIMIT 1`); } catch { return true; }
+  try { return !get(`SELECT 1 FROM events WHERE +event_type = 'RouterCommand' AND created_at >= datetime('now','localtime','-3 minutes') LIMIT 1`); } catch { return true; }
 }
 export function startProjectsWatch({ quiet = voiceQuiet } = {}) {
   if (_timer) return;

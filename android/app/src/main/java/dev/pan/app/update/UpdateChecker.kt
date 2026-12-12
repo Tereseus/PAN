@@ -30,13 +30,18 @@ import javax.inject.Singleton
  * Self-update flow — checks PAN server for a newer APK and triggers an install.
  *
  * Flow:
- *   1. GET /api/v1/apk/version  →  { applicationId, versionCode, sha256, apkUrl, ... }
+ *   1. GET /api/v1/apk/version?app=<this app>  →  { applicationId, versionCode, sha256, apkUrl, ... }
+ *      The app names itself, so a hub that keeps both the owner's test build and the public
+ *      build can answer with the right one (board 1302). A hub that does not read it ignores it.
  *   2. If `applicationId == BuildConfig.APPLICATION_ID` and
- *      `versionCode  >  BuildConfig.VERSION_CODE` we have an update.
+ *      `versionCode  >  BuildConfig.VERSION_CODE` we have an update (UpdatePolicy.isUpdate).
+ *      Another app's build is "nothing for this app", never installed.
  *   3. Download `apkUrl` to cacheDir/updates/pan-${versionCode}.apk.part, resuming
  *      with a Range request if the link drops, then rename it to pan-${versionCode}.apk.
  *      A finished file from an earlier try (installer dismissed) is reused.
- *   4. Verify sha256 against the manifest. Bail (and delete) if mismatch.
+ *   4. Verify sha256 against the manifest. Bail (and delete) if mismatch. Then read the file
+ *      itself: the same package, the build the hub named, signed with this app's key
+ *      (UpdatePolicy.refuseInstall), so a stranger's phone never gets a wrong build.
  *   5. Hand the file to the system package installer via FileProvider +
  *      ACTION_VIEW. The user gets a system "Update this app?" dialog and
  *      taps once. App data + signing key are preserved.
@@ -88,6 +93,8 @@ class UpdateChecker @Inject constructor(
 
     private class Manifest(
         val base: String,
+        /** The app the hub's build is for; empty when the hub has none. */
+        val appId: String,
         val versionCode: Int,
         val versionName: String,
         val apkPath: String,
@@ -112,7 +119,8 @@ class UpdateChecker @Inject constructor(
     suspend fun check(): Result = withContext(Dispatchers.IO) {
         try {
             val m = fetchManifest()
-            if (m.versionCode > BuildConfig.VERSION_CODE) Result.UpdateAvailable(m.versionCode, m.versionName)
+            if (UpdatePolicy.isUpdate(m.appId, m.versionCode, BuildConfig.APPLICATION_ID, BuildConfig.VERSION_CODE))
+                Result.UpdateAvailable(m.versionCode, m.versionName)
             else Result.UpToDate
         } catch (e: Exception) {
             Result.Error(e.message ?: "unknown")
@@ -134,20 +142,19 @@ class UpdateChecker @Inject constructor(
 
     private fun fetchManifest(): Manifest {
         val base = remoteAccessManager.getTailscaleBaseUrl() ?: LAN_FALLBACK
-        val req = Request.Builder().url("$base/api/v1/apk/version").build()
+        val req = Request.Builder().url("$base/api/v1/apk/version?app=${BuildConfig.APPLICATION_ID}").build()
         okHttpClient.newCall(req).execute().use { resp ->
             // A hub with no build to hand out answers 404: nothing newer, not an error. (Every hub
             // but the first is like that until builds come from a store.)
-            if (resp.code == 404) return Manifest(base, -1, "", "/apk/latest", "", 0L)
+            if (resp.code == 404) return Manifest(base, "", -1, "", "/apk/latest", "", 0L)
             if (!resp.isSuccessful) throw IOException("version endpoint HTTP ${resp.code}")
             val json = JSONObject(resp.body?.string() ?: throw IOException("empty version body"))
-            val srvAppId = json.optString("applicationId")
-            // Sanity check — never install a different app over ourselves
-            if (srvAppId != BuildConfig.APPLICATION_ID) {
-                throw IOException("applicationId mismatch: server=$srvAppId, app=${BuildConfig.APPLICATION_ID}")
-            }
+            // Never install a different app over ourselves: a build for another app (the owner's
+            // test build to the public app) is nothing for this one (UpdatePolicy.isUpdate). It
+            // was an error at every start before (board 1302).
             return Manifest(
                 base = base,
+                appId = json.optString("applicationId"),
                 versionCode = json.optInt("versionCode", -1),
                 versionName = json.optString("versionName"),
                 apkPath = json.optString("apkUrl", "/apk/latest"),
@@ -173,7 +180,11 @@ class UpdateChecker @Inject constructor(
             logShipper.info("update", "Update check starting (app=${BuildConfig.VERSION_CODE} ${BuildConfig.VERSION_NAME})")
             val m = fetchManifest()
 
-            if (m.versionCode <= BuildConfig.VERSION_CODE) {
+            if (!UpdatePolicy.isUpdate(m.appId, m.versionCode, BuildConfig.APPLICATION_ID, BuildConfig.VERSION_CODE)) {
+                if (m.appId.isNotEmpty() && m.appId != BuildConfig.APPLICATION_ID) {
+                    logShipper.info("update", "Update check: the hub's build is for ${m.appId}, not ${BuildConfig.APPLICATION_ID}: nothing for this app")
+                    return Result.UpToDate
+                }
                 Log.i(TAG, "Up to date — server=${m.versionCode}, app=${BuildConfig.VERSION_CODE}")
                 logShipper.info("update", "Update check: server=${m.versionCode} app=${BuildConfig.VERSION_CODE} → up to date")
                 return Result.UpToDate
@@ -223,6 +234,12 @@ class UpdateChecker @Inject constructor(
                 Log.i(TAG, "sha256 verified ($actual)")
                 logShipper.info("update", "sha256 verified for version ${m.versionCode}")
             }
+            // The file itself: this app, the build the hub named, this app's signing key.
+            refuseInstall(context, apkFile, m.versionCode)?.let { why ->
+                logShipper.info("update", "Update check: not installing version ${m.versionCode}: $why")
+                apkFile.delete()
+                return Result.Error(why)
+            }
 
             // Trigger install
             UpdateStatus.installing()
@@ -252,7 +269,7 @@ class UpdateChecker @Inject constructor(
         if (file.exists() && file.length() == m.apkSize) return null
         return runCatching {
             val t = System.currentTimeMillis()
-            val req = Request.Builder().url("$base/apk/latest?patch_from=${BuildConfig.VERSION_CODE}")
+            val req = Request.Builder().url("$base/apk/latest?patch_from=${BuildConfig.VERSION_CODE}&app=${BuildConfig.APPLICATION_ID}")
                 .apply { if (keepUrl) header(dev.pan.app.di.NetworkModule.KEEP_URL, "1") }
                 .build()
             val patch = okHttpClient.newCall(req).execute().use { resp ->
@@ -402,6 +419,34 @@ class UpdateChecker @Inject constructor(
             }
         }
         return md.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    /** Why the downloaded file must not be installed, or null (UpdatePolicy.refuseInstall). Never throws. */
+    private fun refuseInstall(context: Context, apkFile: File, wantCode: Int): String? = runCatching {
+        val pm = context.packageManager
+        // The int flags form works on every Android this app runs on (31 and up).
+        val flags = android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES
+        @Suppress("DEPRECATION") val file = pm.getPackageArchiveInfo(apkFile.path, flags)
+        @Suppress("DEPRECATION") val mine = pm.getPackageInfo(context.packageName, flags)
+        val fileSigners = signerDigests(file)
+        if (file == null || fileSigners.isEmpty()) logShipper.info("update", "Could not read the update file's package or key: Android's installer decides")
+        UpdatePolicy.refuseInstall(
+            filePackage = file?.packageName,
+            fileCode = file?.longVersionCode,
+            fileSigners = fileSigners,
+            myPackage = context.packageName,
+            wantCode = wantCode,
+            mySigners = signerDigests(mine),
+        )
+    }.onFailure { Log.w(TAG, "could not read the update file: ${it.message}") }.getOrNull()
+
+    /** SHA-256 of each signing certificate: the signers, or one signer with the keys it rotated from. */
+    private fun signerDigests(info: android.content.pm.PackageInfo?): Set<String> {
+        val s = info?.signingInfo ?: return emptySet()
+        val sigs = if (s.hasMultipleSigners()) s.apkContentsSigners else s.signingCertificateHistory
+        return sigs.orEmpty().map { sig ->
+            MessageDigest.getInstance("SHA-256").digest(sig.toByteArray()).joinToString("") { "%02x".format(it) }
+        }.toSet()
     }
 
     /** True when Android's installer was opened; false when its permission page was. */

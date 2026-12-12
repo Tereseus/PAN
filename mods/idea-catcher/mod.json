@@ -1,0 +1,12 @@
+{
+  "id": "idea-catcher",
+  "name": "Idea catcher",
+  "about": "When a talk has ended, your own smart model reads your lines for ideas you gave for ΠAN: a new feature, a change, a fix. They wait here, each with Keep or Drop. A kept idea goes to your ΠAN thread, which checks it against the board and adds it if it is new.",
+  "switch": "/api/v1/ideas/switch",
+  "ready": true,
+  "builtin": true,
+  "needs": {
+    "memory": "allowed"
+  },
+  "memory_note": "Reads your own lines after a talk ends, while it is on."
+}

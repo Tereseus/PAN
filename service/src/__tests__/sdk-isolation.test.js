@@ -34,6 +34,9 @@ await test('the options shut every way the computer\'s Claude set-up gets in', (
   for (const k of ['ENABLE_CLAUDEAI_MCP_SERVERS', 'CLAUDE_CODE_DISABLE_CLAUDE_MDS', 'CLAUDE_CODE_DISABLE_AUTO_MEMORY'])
     ok(o.env && o.env[k] !== undefined, `env ${k} missing`);
   ok(o.env.ENABLE_CLAUDEAI_MCP_SERVERS === 'false', 'claude.ai connectors must be off');
+  const s = sdkPlainOptions('claude-haiku-4-5-20251001', new AbortController(), 'test', true);
+  ok(JSON.stringify(s.tools) === JSON.stringify(['WebSearch', 'WebFetch']), 'his own turn: web search and page reader only');
+  ok(s.allowedTools.includes('WebSearch') && s.allowedTools.includes('WebFetch'), 'web tools allowed on his own turn');
   ok(o.cwd && !/[\\/]PAN[\\/]?/i.test(o.cwd), `cwd is near a project: ${o.cwd}`);
 });
 
@@ -50,6 +53,9 @@ await test('run as SYSTEM, the calls use the owner\'s newest Claude login', () =
   ok(claudeConfigDir({ USERPROFILE: 'C:\\Users\\owner' }, fsx, 'win32') === null, 'a normal user keeps Claude\'s default');
   ok(claudeConfigDir(sys, fsx, 'linux') === null, 'not Windows: default');
   ok(claudeConfigDir(sys, { readdirSync: () => ['x'], statSync: () => { throw new Error(); } }, 'win32') === null, 'no login anywhere: default');
+  const own = { ...at, 'C:\\Users\\old\\.claude-pan\\.credentials.json': 50 };
+  const fsy = { ...fsx, statSync: (p) => { if (!(p in own)) throw new Error('none'); return { mtimeMs: own[p] }; } };
+  ok(claudeConfigDir(sys, fsy, 'win32') === 'C:\\Users\\old\\.claude-pan', 'a login made only for ΠAN comes first');
 });
 
 if (process.env.PAN_LIVE_SDK === '1') {

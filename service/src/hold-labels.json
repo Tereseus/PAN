@@ -81,7 +81,27 @@
         "i'm done for today",
         "listen to me carefully this is important the meeting is at three",
         "just answer the question",
-        "sorry go on what were you saying"
+        "sorry go on what were you saying",
+        "no, I mean how far into the book I've gotten",
+        "send that last answer to the work thread",
+        "pass what you just said on to the Mint thread",
+        "no no, the other one, the blue one",
+        "turn the kitchen light off",
+        "set a timer for twenty minutes",
+        "read me my last message",
+        "take a picture of this",
+        "play the next song",
+        "go back to what we said about the garage",
+        "so why are there two of them and not one",
+        "what does that have to do with what I asked",
+        "call my sister",
+        "put that on my list for tomorrow",
+        "no I said the north road, not the south one",
+        "tell the hub thread the backup failed",
+        "open the map to the hardware store",
+        "what's the weather like this afternoon",
+        "how long until the battery is full",
+        "remind me at six to call the shop"
       ]
     },
     "en_slang": {
@@ -122,7 +142,13 @@
         "ένα λεπτό",
         "άσε με να σκεφτώ",
         "με ακούς;",
-        "συνέχισε, σε ακούω"
+        "συνέχισε, σε ακούω",
+        "όχι, εννοώ πόσο έχω προχωρήσει στο βιβλίο",
+        "στείλε την τελευταία απάντηση στο νήμα της δουλειάς",
+        "κλείσε το φως της κουζίνας",
+        "βάλε ένα χρονόμετρο για είκοσι λεπτά",
+        "διάβασέ μου το τελευταίο μήνυμα",
+        "γιατί είναι δύο και όχι ένα"
       ]
     },
     "ja": {
@@ -146,7 +172,13 @@
         "バスを待ってる",
         "ちょっと考えさせて",
         "聞いてる？",
-        "続けて、聞いてるよ"
+        "続けて、聞いてるよ",
+        "いや、本をどこまで読んだかってこと",
+        "さっきの答えを仕事のスレッドに送って",
+        "キッチンの電気を消して",
+        "二十分のタイマーをセットして",
+        "最後のメッセージを読んで",
+        "なんで一つじゃなくて二つなの"
       ]
     },
     "es": {

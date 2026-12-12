@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import { currentTalk, talkFor, talkSince, noteTalkTurn, deviceLabel, _useStore, _reset, TALK_GAP_MS } from '../talk-sync.js';
+import { currentTalk, talkFor, talkSince, noteTalkTurn, deviceLabel, forgetTalkTurns, _useStore, _reset, TALK_GAP_MS } from '../talk-sync.js';
 
 const MIN = 60_000;
 const t = (id, at, device = 'pixel-10-pro', o = {}) => ({ id, at, device, from: device, turn: `t${id}`, his: `line ${id}`, said: `reply ${id}`, ...o });
@@ -55,6 +55,14 @@ describe('talk-sync noteTalkTurn and talkSince', () => {
     const r = talkSince({ person: 1, since: 0, device: 'pixel-10-pro' });
     expect(r.turns).toHaveLength(1);
     expect(r.turns[0]).toMatchObject({ his: 'what is the tallest mountain', said: 'It is Everest.', from: 'car', own: false });
+  });
+  it('a joined turn takes the one it replaces out: its unsaid answer is not filled in later (board 1376)', async () => {
+    noteTalkTurn({ person: 1, device: 'pixel-10-pro', turn: 'first', his: 'when the rain stops', said: 'It should stop soon.' });
+    noteTalkTurn({ person: 1, device: 'pixel-10-pro', turn: 'joined', his: 'when the rain stops I will go for a long walk', said: 'Good plan.' });
+    await settle();
+    expect(forgetTalkTurns(['first'])).toBe(1);
+    const r = talkSince({ person: 1, since: 0, device: 'pixel-10-pro' });
+    expect(r.turns.map((x) => x.turn)).toEqual(['joined']);
   });
   it('a person sees only their own talk', async () => {
     noteTalkTurn({ person: 1, device: 'pixel-10-pro', turn: 'a', his: 'owner line' });

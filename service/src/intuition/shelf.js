@@ -8,6 +8,7 @@
 // and 0.60 for an unrelated one (2026-11-23), too close to pick from. Names are compared with
 // doubled letters made single, so "ellipsis" from the speech recognizer finds "Elipsis".
 import { thingsWithRecords, normName } from '../memory/things.js';
+import { isOrdinaryWord, thingText } from '../thing-kind.js';
 
 const FADE_MS = 15 * 60 * 1000;
 const RELOAD_MS = 5 * 60 * 1000;
@@ -25,11 +26,35 @@ function load() {
       let aliases = [];
       try { aliases = JSON.parse(t.aliases || '[]'); } catch {}
       const keys = [t.norm, ...aliases.map(normName)].filter((k) => k && k.length >= 3);
-      return { id: t.id, name: t.name, record: t.record, keys, private: !!t.private, importance: Number(t.importance ?? 0.5) };
+      let what = '';
+      try { what = JSON.parse(t.obj || '{}').what || ''; } catch {}
+      if (!what) what = String(t.record || '').split('\n')[0];
+      return { id: t.id, name: t.name, record: t.record, keys, private: !!t.private, importance: Number(t.importance ?? 0.5), judge: thingText(t.name, aliases, what) };
     });
   } catch (e) {
     console.warn('[shelf] things not loaded:', e.message);
   }
+  judgeWords();
+}
+
+// Things that are ordinary words, not names (thing-kind.js, Dec 8): never named by a line. Judged in
+// the background, one at a time, once per thing; until judged a thing counts as a name, as before.
+const _words = new Set();
+const _judged = new Set();
+let _judging = false;
+async function judgeWords() {
+  if (_judging) return;
+  _judging = true;
+  try {
+    for (const t of _things) {
+      if (_judged.has(t.id)) continue;
+      const w = await isOrdinaryWord(t.judge);
+      if (w === null) break;   // the embedder is not there: try again at the next load
+      _judged.add(t.id);
+      if (w) { _words.add(t.id); console.log(`[shelf] "${t.name}" is an ordinary word, not one of his things: never named`); }
+      await new Promise((r) => setTimeout(r, 30).unref?.());
+    }
+  } finally { _judging = false; }
 }
 
 // A line as words, plus each pair of words run together: speech writes "PCB way" for PCBWay
@@ -40,7 +65,7 @@ function lineOf(text) {
   for (let i = 0; i + 1 < words.length; i++) joined.add(words[i] + words[i + 1]);
   return { padded: ` ${words.join(' ')} `, joined };
 }
-const named = (t, l) => t.keys.some((k) => l.padded.includes(` ${k} `) || l.joined.has(k.replace(/ /g, '')));
+const named = (t, l) => !_words.has(t.id) && t.keys.some((k) => l.padded.includes(` ${k} `) || l.joined.has(k.replace(/ /g, '')));
 
 /** Note a heard line. Returns the names it put on the shelf. */
 export function hear(text) {

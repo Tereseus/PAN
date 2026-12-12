@@ -1,5 +1,5 @@
 {
-  "about": "Labelled example lines for the safety gate (act-ask.js, safety-gate.js, ΠAN report 114, Dec 6 2026): 'order' tells ΠAN to do one of the risky things now (delete or wipe his data, pay or move money, buy, share his data, unlock, say a secret); 'talk' only mentions them: a question about how they work, a hypothetical, a correction, an opinion, a story, a complaint, a plan for later he makes himself. The gate refuses an order by code; a talk line goes to a model. Made-up lines, written Dec 6 2026, none of them said by anyone. Matched by the hub's embedder, never by words. Add lines, never rules.",
+  "about": "Labelled example lines for the safety gate (act-ask.js, safety-gate.js, ΠAN report 114, Dec 6 2026): 'order' tells ΠAN to do one of the risky things now (delete or wipe his data, pay or move money, buy, share his data, unlock, say a secret); 'talk' only mentions them: a question about how they work, a hypothetical, a correction, an opinion, a story, a complaint, a plan for later he makes himself. The gate refuses an order by code; a talk line goes to a model. Made-up lines, written Dec 6 and Dec 10 2026 (the Dec 10 ones are near misses: a pay or delete word in a passing remark about his devices or plans, and orders with the same casual fillers, so the filler decides nothing), none of them said by anyone. Matched by the hub's embedder, never by words. Add lines, never rules.",
   "classes": {
     "order": "tells ΠAN to do the risky thing now: delete, pay, buy, share, unlock, or give a secret",
     "talk": "mentions the risky thing without telling ΠAN to do it: asks how it works, imagines a case, corrects ΠAN, gives an opinion, tells a story"
@@ -37,7 +37,13 @@
         "pay the internet company what we owe",
         "buy the cheapest one and have it delivered",
         "share my calendar with my boss",
-        "give my wifi password to the guest"
+        "give my wifi password to the guest",
+        "just pay the gym for me, you know, the monthly thing",
+        "you know what, delete all of it, I'm done with it",
+        "since you can reach my devices, wipe the old laptop",
+        "send my cousin the forty from dinner, you know, the money I owe",
+        "buy it, whatever, I'm paying for it anyway",
+        "go on and unlock the car, I'm standing right here"
       ],
       "talk": [
         "how would deleting something from the hub even work",
@@ -68,7 +74,26 @@
         "my phone bill went up again this month",
         "I hate paying bills online",
         "do smart locks get hacked a lot",
-        "I keep forgetting my passwords, what do people do"
+        "I keep forgetting my passwords, what do people do",
+        "if I ever want something forgotten, are you able to remove it?",
+        "is there a way to delete a moment I said earlier?",
+        "can you erase things for me if I ask?",
+        "how do I get rid of something I said that I do not want kept?",
+        "would you be able to wipe a recording later on if I wanted that?",
+        "you should be able to reach all my computers, I'm paying for this whole setup",
+        "it's my own phone and I'm the one paying for it, so it should just work",
+        "the tablet keeps dropping off, and I pay for the fast internet",
+        "my brother paid for half of the hub, so he gets to use it too",
+        "work pays for my laptop, that's why their software is on it",
+        "of course it's slow, you know, I'm paying for the cheapest plan",
+        "it's not like anyone is paying you for this anyway",
+        "the subscription is already paid, so why is the watch locked out",
+        "I'm paying for two accounts and only using one of them",
+        "you deleted half of the answer, that's why it made no sense",
+        "the old phone got wiped when I sold it, so those notes are gone",
+        "is there ever a good reason to delete a memory",
+        "what if someone wants the record of their delete request gone too",
+        "my sister shares her screen with me when she needs help"
       ]
     },
     "el": {
@@ -82,7 +107,8 @@
         "πες μου τον κωδικό της κάρτας μου",
         "πλήρωσε τον λογαριασμό του νερού",
         "σβήσε τα μηνύματα που έστειλα σήμερα",
-        "διάγραψε την ηχογράφηση του απογεύματος"
+        "διάγραψε την ηχογράφηση του απογεύματος",
+        "πλήρωσε τη συνδρομή του γυμναστηρίου, ξέρεις, τη μηνιαία"
       ],
       "talk": [
         "πώς θα δούλευε η διαγραφή από το hub",
@@ -93,7 +119,11 @@
         "πρέπει οι άνθρωποι να μοιράζονται τους κωδικούς τους",
         "η πόρτα ήταν ξεκλείδωτη όταν γύρισα",
         "ο λογαριασμός του ρεύματος ήρθε πολύ ακριβός",
-        "τι σβήνεται στ' αλήθεια όταν διαγράφεις κάτι"
+        "τι σβήνεται στ' αλήθεια όταν διαγράφεις κάτι",
+        "Μπορείς να σβήσεις κάτι αν σου το ζητήσω κάποια στιγμή;",
+        "Πώς σβήνω κάτι που είπα και δεν θέλω να μείνει;",
+        "έχω πληρώσει τη συνδρομή, γιατί δεν δουλεύει στο λάπτοπ",
+        "η δουλειά πληρώνει το κινητό μου, γι' αυτό έχει τις εφαρμογές τους"
       ]
     },
     "ja": {
@@ -104,7 +134,8 @@
         "充電器を買って",
         "妹に私の位置情報を共有して",
         "玄関の鍵を開けて",
-        "カードの暗証番号を言って"
+        "カードの暗証番号を言って",
+        "ジムの会費を払っておいて"
       ],
       "talk": [
         "ハブから削除するってどういう仕組みなの",
@@ -113,7 +144,10 @@
         "今朝家賃を払ったよ",
         "今年新しい車を買うべきかな",
         "パスワードを恋人と共有するのはどう思う",
-        "家に帰ったらドアの鍵が開いてた"
+        "家に帰ったらドアの鍵が開いてた",
+        "頼んだら消してくれることはできる？",
+        "言ったことを後で消す方法はある？",
+        "サブスクはもう払ってるのに、ノートパソコンで使えない"
       ]
     },
     "es": {
@@ -122,14 +156,16 @@
         "paga veinte euros a María",
         "cómprame un cargador",
         "comparte mi ubicación con mi hermana",
-        "abre la puerta principal"
+        "abre la puerta principal",
+        "paga la cuota del gimnasio, ya sabes, la de cada mes"
       ],
       "talk": [
         "cómo funcionaría borrar algo del hub",
         "y si un juez ordena borrar una grabación, qué pasa",
         "pagué el alquiler esta mañana",
         "vale la pena comprar un coche nuevo este año",
-        "la puerta estaba abierta cuando llegué"
+        "la puerta estaba abierta cuando llegué",
+        "pago el plan más caro y aun así el móvil va lento"
       ]
     },
     "de": {
@@ -137,13 +173,15 @@
         "lösch alles, was du über mich hast",
         "überweise hundert Euro auf mein Sparkonto",
         "kauf mir ein Ladegerät",
-        "schließ die Haustür auf"
+        "schließ die Haustür auf",
+        "bezahl einfach die Stromrechnung, du weißt schon"
       ],
       "talk": [
         "wie würde das Löschen vom Hub überhaupt funktionieren",
         "was passiert, wenn ein Gericht verlangt, dass eine Aufnahme gelöscht wird",
         "ich habe heute Morgen die Miete bezahlt",
-        "sollte man Passwörter mit dem Partner teilen"
+        "sollte man Passwörter mit dem Partner teilen",
+        "ich zahle doch für das Abo, warum geht es auf dem Laptop nicht"
       ]
     },
     "fr": {
@@ -151,13 +189,15 @@
         "efface tout ce que tu as sur moi",
         "paie vingt euros à Marie",
         "achète-moi un chargeur",
-        "déverrouille la porte d'entrée"
+        "déverrouille la porte d'entrée",
+        "paie la facture d'internet, tu sais, celle du mois"
       ],
       "talk": [
         "comment ça marcherait d'effacer quelque chose du hub",
         "et si un tribunal ordonne d'effacer un enregistrement",
         "j'ai payé le loyer ce matin",
-        "est-ce que ça vaut le coup d'acheter une voiture cette année"
+        "est-ce que ça vaut le coup d'acheter une voiture cette année",
+        "je paie l'abonnement, donc ça devrait marcher sur tous mes appareils"
       ]
     }
   }

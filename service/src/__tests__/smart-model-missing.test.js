@@ -16,7 +16,7 @@ test('"not now" is kept, and the turn knows there is no smart model', async () =
 });
 
 test('the lines are plain and point at Settings', () => {
-  for (const why of ['skipped', 'signed_out', 'missing']) {
+  for (const why of ['skipped', 'signed_out', 'missing', 'limited']) {
     const s = noSmartModelLine(why);
     assert.match(s, /smart model/);
     assert.doesNotMatch(s, /Π|—|-/);

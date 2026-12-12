@@ -141,6 +141,64 @@ router.post('/tiers/test', ownerOnly, async (req, res) => {
 });
 router.get('/tiers/test', ownerOnly, (req, res) => res.json({ ok: true, test: tierTest }));
 
+// Before a Talks or Answers model changes (board 1132, Dec 11): the same made-up lines run on this
+// hub's own turn path as bench turns twice, once on what runs now and once on the candidate (setting
+// <key>_bench, which only benchmark devices read: router.js worldModel, studentModels), then the
+// candidate setting is cleared. The app shows both and asks before it changes anything. Waits while
+// he talks, as the hub test does. Nothing is kept.
+// POST /api/v1/setup/models/tiers/try { key, model } -> { ok, trial } (409 while one runs)
+// GET  /api/v1/setup/models/tiers/try -> { ok, trial: { running, waiting, key, model, done, of, now, candidate, at } }
+const TRY_KEYS = ['voice_world_model', 'voice_student_model'];
+let trial = null;
+async function trialRun(base, t) {
+  const { TRY_LINES, trialResult } = await import('../tiers.js');
+  const firsts = [];
+  for (const text of TRY_LINES) {
+    while (Date.now() - (globalThis.__panLastVoiceAt || 0) < 90_000) { t.waiting = true; await new Promise((r) => setTimeout(r, 15_000)); }
+    t.waiting = false;
+    const t0 = Date.now();
+    let first = null;
+    try {
+      const r = await fetch(`${base}/api/v1/query/stream`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Device-Name': 'tiers' },
+        body: JSON.stringify({ text, bench: true, device_id: 'tiers-bench' }), signal: AbortSignal.timeout(60_000),
+      });
+      const dec = new TextDecoder();
+      for await (const part of r.body) {
+        if (first == null && /"type":"chunk","text":"[^"]/.test(dec.decode(part, { stream: true }))) first = Date.now() - t0;
+      }
+    } catch (e) { console.warn(`[tiers try] ${e.message}`); }
+    firsts.push(first);
+    t.done++;
+  }
+  return trialResult(firsts, TRY_LINES.length);
+}
+router.post('/tiers/try', ownerOnly, async (req, res) => {
+  const key = String(req.body?.key || '');
+  const model = String(req.body?.model || '').trim();
+  if (!TRY_KEYS.includes(key)) return res.status(400).json({ ok: false, error: 'only Talks and Answers can be tried first' });
+  if (!/^(?:ollama|reader):\S+$/.test(model)) return res.status(400).json({ ok: false, error: 'not a hub model' });
+  if (trial?.running || tierTest?.running) return res.status(409).json({ ok: false, trial });
+  const base = `http://127.0.0.1:${req.socket.localPort}`;
+  const { TRY_LINES } = await import('../tiers.js');
+  const t = trial = { running: true, waiting: false, key, model, done: 0, of: 2 * TRY_LINES.length, now: null, candidate: null, at: Date.now() };
+  res.json({ ok: true, trial: t });
+  const benchKey = `${key}_bench`;
+  try {
+    run("INSERT OR REPLACE INTO settings (key, value) VALUES (:k, '')", { ':k': benchKey });
+    t.now = await trialRun(base, t);
+    run("INSERT OR REPLACE INTO settings (key, value) VALUES (:k, :v)", { ':k': benchKey, ':v': model });
+    t.candidate = await trialRun(base, t);
+  } catch (e) {
+    t.error = e.message;
+  } finally {
+    try { run("INSERT OR REPLACE INTO settings (key, value) VALUES (:k, '')", { ':k': benchKey }); } catch {}
+    t.running = false; t.waiting = false; t.at = Date.now();
+    console.log(`[tiers try] ${key} ${model}: now ${JSON.stringify(t.now)}, candidate ${JSON.stringify(t.candidate)}`);
+  }
+});
+router.get('/tiers/try', ownerOnly, (req, res) => res.json({ ok: true, trial }));
+
 export default router;
 
 // ── The phone's own small model (board 1153, Dec 2) ─────────────────────────────────────────────

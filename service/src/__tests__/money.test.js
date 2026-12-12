@@ -161,3 +161,11 @@ test('the block holds the finished sums, in figures and in words', () => {
   assert.equal(sayAmount(27000.4), '27,000');
   assert.equal(sayAmount(16.456), '16.46');
 });
+
+test('everyday words are not money (Dec 10)', () => {
+  const line = "Well, I know it won't get cheaper next year. But the price, what's it called, the markup. That all depends on the shop that you're using.";
+  assert.deepEqual(moneyAsk(line), []);
+  assert.deepEqual(moneyMentions("it won't work, try it at the top of the cup"), []);
+  assert.deepEqual(moneyAsk('what is 100 USD in ALL'), [{ amount: 100, from: 'USD', to: 'ALL' }]);
+  assert.deepEqual(moneyAsk('how much is fifty thousand won in dollars'), [{ amount: 50000, from: 'KRW', to: 'USD' }]);
+});

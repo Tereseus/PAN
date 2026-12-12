@@ -1,0 +1,111 @@
+{
+ "about": "Labelled example lines for talk-threads.js reachesBack (board 1292, Dec 7 2026; takes in 1138): 'back' points back at something said or picked earlier in this talk, goes back to an earlier topic, or asks about the talk itself; 'other' is about now: a new question (also one about the world that names who said or chose something), a complaint about the last answer, an order, a statement, small talk, asking to hear it again. Made-up lines, written Dec 7 2026, none of them said by anyone. Matched by the hub's embedder, never by words. Add lines, never rules.",
+ "classes": {
+  "back": "points back at something said or picked earlier in this talk, goes back to an earlier topic, or asks what the talk was about",
+  "other": "about now: a new question, a complaint about the last answer, an order, a statement, small talk"
+ },
+ "lines": {
+  "en": {
+   "back": [
+    "What did you say the boat should be called?",
+    "Back to the dinner plan for Saturday.",
+    "Which one did you pick for me earlier?",
+    "You suggested a name before, what was it again?",
+    "Remind me what we decided about the paint colour.",
+    "Earlier you told me a good time to leave, what was it?",
+    "Going back to what we said about the trip.",
+    "What was that restaurant you mentioned?",
+    "The one you recommended a while ago, is it open on Sundays?",
+    "Did we settle on a name for the dog?",
+    "What were we just talking about?",
+    "What did you just say?",
+    "Like I told you a minute ago, it's the blue one.",
+    "You already said that it opens at nine.",
+    "Let's go back to the garden thing.",
+    "What did we land on for the gift?",
+    "The idea you came up with before, how would that work?",
+    "Wait, what was the first option you gave me?",
+    "Can we return to the budget question from before?",
+    "What was the last thing I asked you?",
+    "You mentioned a book earlier, what was the title?",
+    "Earlier we talked about my sister's birthday, what did we say?",
+    "So which of the three did you end up choosing?",
+    "That plan we made this morning, is it still good?"
+   ],
+   "other": [
+    "No idea why you'd show me a photo for that.",
+    "Why would you even suggest that?",
+    "That answer made no sense.",
+    "You never pick the right one.",
+    "Who came up with the theory of relativity?",
+    "Who suggested building the Eiffel Tower?",
+    "Who picked the name for the city of Rome?",
+    "Back up my photos tonight.",
+    "Say that again, I didn't hear you.",
+    "Can you repeat that? A truck went by.",
+    "What's the weather tomorrow?",
+    "Set a timer for twenty minutes.",
+    "How far is the airport from here?",
+    "I'm going to the store now.",
+    "That's funny.",
+    "Turn the music down a bit.",
+    "What does the word 'ephemeral' mean?",
+    "Tell me something interesting about octopuses.",
+    "Okay, thanks.",
+    "What should I make for dinner tonight?",
+    "Send a message to my brother that I'm late.",
+    "How much is a flight to Lisbon?",
+    "That's wrong, it's not Tuesday.",
+    "You're talking too fast.",
+    "I like that idea.",
+    "Let's do something different this weekend."
+   ]
+  },
+  "el": {
+   "back": [
+    "Τι όνομα είπες πριν για τη βάρκα;",
+    "Πίσω στο θέμα με το ταξίδι.",
+    "Ποιο είχες διαλέξει νωρίτερα;",
+    "Θύμισέ μου τι αποφασίσαμε για το χρώμα.",
+    "Τι λέγαμε μόλις τώρα;",
+    "Το εστιατόριο που ανέφερες πριν, πώς λεγόταν;",
+    "Ας γυρίσουμε σε αυτό που λέγαμε για τον κήπο.",
+    "Τι είπες μόλις;"
+   ],
+   "other": [
+    "Δεν καταλαβαίνω γιατί μου έδειξες φωτογραφία.",
+    "Αυτό δεν βγάζει νόημα.",
+    "Ποιος ανακάλυψε την πενικιλίνη;",
+    "Πες το ξανά, δεν άκουσα.",
+    "Τι καιρό θα κάνει αύριο;",
+    "Βάλε ξυπνητήρι για τις επτά.",
+    "Πάω για ψώνια τώρα.",
+    "Ωραία ιδέα.",
+    "Στείλε μήνυμα στη μητέρα μου."
+   ]
+  },
+  "ja": {
+   "back": [
+    "さっきボートの名前、何て言ってたっけ？",
+    "旅行の話に戻ろう。",
+    "前に選んでくれたのはどれだっけ？",
+    "塗料の色、何に決めたんだっけ？",
+    "今何の話してたっけ？",
+    "さっき言ってたレストランの名前は？",
+    "今なんて言った？",
+    "朝に立てた計画、まだ大丈夫？"
+   ],
+   "other": [
+    "なんで写真を見せるのか分からない。",
+    "その答えは意味が分からない。",
+    "相対性理論を考えたのは誰？",
+    "もう一回言って、聞こえなかった。",
+    "明日の天気は？",
+    "十分のタイマーをセットして。",
+    "今から買い物に行ってくる。",
+    "いいね、それ。",
+    "弟に遅れるってメッセージ送って。"
+   ]
+  }
+ }
+}

@@ -29,7 +29,8 @@ const ANTHROPIC_URL = 'https://api.anthropic.com/v1/messages';
 // the same one, Dec 2).
 export { claudeConfigDir } from './smart-model.js';
 import { claudeConfigDir } from './smart-model.js';
-import { readyFor } from './smart-ready.js';
+import { readyFor, streamsFresh, TOOL_GAP, WEB_TOOLS, noteToolUse } from './smart-ready.js';
+import { turnOf } from './bench-context.js';
 import { scrubLevel, patternScrubAt, namesMaskAt } from './scrub-level.js';
 import { memoryMcpConfig, SMART_TOOLS_ALLOWED, MEMORY_TOOL, noteToolPrompt } from './memory-tool.js';
 const SEARCH_KEY_IN = new RegExp(`${MEMORY_TOOL.name} tool, key [A-Za-z0-9_-]{8,}`);
@@ -49,8 +50,9 @@ export function sdkPlainOptions(model, abortController, caller = 'unknown', sear
     // tools (smart-tools.js, board 1250): the one endpoint, its tools allowed, and turns enough to
     // search, act and answer.
     model, maxTurns: search ? 6 : 1, persistSession: false, permissionMode: 'default', abortController,
-    tools: [], settingSources: [], mcpServers: search ? memoryMcpConfig().mcpServers : {}, strictMcpConfig: true, cwd: osTmpdir(),
-    ...(search ? { allowedTools: SMART_TOOLS_ALLOWED.slice() } : {}),
+    // His own turn (search) also gets Claude's web search and page reader, like the kept program (smart-ready.js WEB_TOOLS, Dec 8).
+    tools: search ? WEB_TOOLS.slice() : [], settingSources: [], mcpServers: search ? memoryMcpConfig().mcpServers : {}, strictMcpConfig: true, cwd: osTmpdir(),
+    ...(search ? { allowedTools: [...SMART_TOOLS_ALLOWED, ...WEB_TOOLS] } : {}),
     env: { ...process.env, ...(cfg ? { CLAUDE_CONFIG_DIR: cfg } : {}), CLAUDE_AGENT_SDK_CLIENT_APP: `pan-server/${caller}`,
       ENABLE_CLAUDEAI_MCP_SERVERS: 'false', CLAUDE_CODE_DISABLE_CLAUDE_MDS: '1',
       CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1', CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS: '1' },
@@ -692,7 +694,75 @@ async function installedOrMain(model) {
   return `ollama:${await presentModel(url, bare)}`;
 }
 
-async function* askAIStreamRaw(rawPrompt, { model, timeout = 20000, maxTokens = 300, caller = 'unknown', _skipAnonymize = false, source, device_id, signal: externalSignal = null, readerOpts, temperature = null, keepAlive = null } = {}) {
+// Whether a Claude model goes through the Agent SDK (askAIRaw's last branch) and not another road.
+function claudeThroughSdk() {
+  try {
+    const v = String(get("SELECT value FROM settings WHERE key = 'ai_backend'")?.value || '').replace(/^"|"$/g, '');
+    return !['gemini', 'groq', 'openai', 'custom', 'ollama', 'cli', 'api'].includes(v);
+  } catch { return true; }
+}
+
+/**
+ * A fresh Claude (Agent SDK) for one voice line, its words as they are written. Until Dec 11 the
+ * line's whole answer, its tools included, was awaited before the first word (9.8 s at the middle).
+ * The prompt is ready to send: scrubbed by the caller. A line that is cut off stops here at once and
+ * nothing more of it comes out; the Claude program itself is left to end (a tool it is using
+ * finishes, as before), at most `timeout` after it started. query: the tests' fake.
+ */
+export async function* freshClaudeStream(prompt, { model, timeout = 20000, caller = 'unknown', source, device_id, toolGap = false, signal = null, query = sdkQuery } = {}) {
+  const name = String(model).replace(/^anthropic:/, '');
+  const startedAt = Date.now();
+  const own = new AbortController();   // the program's own: its time limit only, not the cut-off
+  // A line of the owner's own turn carries a search key (smart-context.js): its tools are on for it.
+  const search = scrubLevel() === 'off' && SEARCH_KEY_IN.test(prompt);
+  if (search) noteToolPrompt(prompt);
+  const turn = turnOf()?.turn;
+  const queue = []; let wake = null;
+  const push = (r) => { queue.push(r); const w = wake; wake = null; if (w) w(); };
+  const stopped = (what) => { const e = new Error(what); e.name = 'AbortError'; return e; };
+  let late = false;
+  const hardCap = setTimeout(() => { late = true; try { own.abort(); } catch {} push({ error: stopped(`SDK timeout > ${timeout}ms`) }); }, timeout);
+  const onAbort = () => push({ error: stopped('aborted') });
+  if (signal?.aborted) { clearTimeout(hardCap); throw stopped('aborted'); }
+  signal?.addEventListener('abort', onAbort, { once: true });
+  (async () => {
+    let whole = '', usage = null;
+    try {
+      for await (const ev of query({ prompt, options: { ...sdkPlainOptions(name, own, caller, search), includePartialMessages: true } })) {
+        if (late) return;
+        if (ev.type === 'stream_event') {
+          const d = ev.event?.type === 'content_block_delta' ? ev.event.delta : null;
+          if (d?.type === 'text_delta' && d.text) push({ text: d.text });
+          else if (ev.event?.type === 'message_start') push({ turn: true });
+        } else if (ev.type === 'result') {
+          if (ev.subtype === 'success') { whole = ev.result || ''; usage = ev.usage; }
+        } else if (ev.type === 'assistant' && search) {
+          // Each tool it used, for the turn: the screen text's source, and web text counts as outside text.
+          for (const b of ev.message?.content || []) if (b?.type === 'tool_use') { try { noteToolUse(turn, b.name, b.input); } catch {} }
+        }
+      }
+      logUsage(caller, `sdk:${name}`, usage, prompt, { source, device_id, started_at: startedAt });
+      push({ end: true, whole });
+    } catch (e) { push({ error: e }); }
+    finally { clearTimeout(hardCap); }
+  })();
+  let any = false;
+  try {
+    while (true) {
+      if (!queue.length) await new Promise((r) => { wake = r; });
+      const r = queue.shift();
+      if (r.error) throw r.error;
+      if (r.text) {
+        if (!any) console.log(`[llm] fresh first word: caller=${caller} program=${Date.now() - startedAt}ms`);
+        any = true; yield r.text;
+      } else if (r.turn) { if (any) yield toolGap ? ` ${TOOL_GAP}` : ' '; }
+      else if (r.end) { if (!any && r.whole.trim()) yield r.whole.trim(); return; }   // no pieces came: the whole answer
+    }
+  } finally { signal?.removeEventListener('abort', onAbort); }
+}
+
+async function* askAIStreamRaw(rawPrompt, { model, timeout = 20000, maxTokens = 300, caller = 'unknown', _skipAnonymize = false, source, device_id, signal: externalSignal = null, readerOpts, temperature = null, keepAlive = null, toolGap = false } = {}) {
+  const _enteredAt = Date.now();   // where a smart turn's first word goes (speed, Dec 8): prep, then the program
   const prompt = withOutsideRule(skipPatternScrub(_skipAnonymize, model, caller) ? rawPrompt : anonymizeForAI(rawPrompt));
   if (!model) model = getModelForCaller(caller);
   model = await installedOrMain(model);
@@ -718,6 +788,13 @@ async function* askAIStreamRaw(rawPrompt, { model, timeout = 20000, maxTokens = 
   // logUsage and the row never lands in ai_usage.
   let streamUsage = null;
   let keptOpen = null;
+  // The smart model started fresh for this line: its words as they are written, like the kept program.
+  // Any other Claude road set in Settings (ai_backend) gives its whole answer at once, as before.
+  const freshAnswer = async function* () {
+    if (claudeThroughSdk()) { yield* freshClaudeStream(prompt, { model, timeout, caller, source, device_id, toolGap, signal: externalSignal }); return; }
+    const text = await askAI(rawPrompt, { model, timeout, maxTokens, caller, _skipAnonymize, source, device_id });
+    if (text) yield text;
+  };
   try {
     if (model.startsWith('gemini:')) {
       streamUsage = { input_tokens: 0, output_tokens: 0 };
@@ -759,14 +836,19 @@ async function* askAIStreamRaw(rawPrompt, { model, timeout = 20000, maxTokens = 
       // Outside text in a keyed prompt: its tools change nothing this turn (smart-tools.js).
       noteToolPrompt(prompt);
       let any = false;
+      const _askAt = Date.now();
       try {
-        for await (const chunk of keptOpen.ask(prompt, { signal: controller.signal, usage: streamUsage })) { any = true; yield chunk; }
+        for await (const chunk of keptOpen.ask(prompt, { signal: controller.signal, usage: streamUsage, toolGap })) {
+          if (!any) console.log(`[llm] kept first word: caller=${caller} prep=${_askAt - _enteredAt}ms program=${Date.now() - _askAt}ms prompt=${prompt.length} chars`);
+          any = true; yield chunk;
+        }
       } catch (e) {
         if (any || !e.beforeFirst || controller.signal.aborted) throw e;
         console.warn(`[llm] smart model kept open: ${e.message} - started fresh for this line`);
-        const text = await askAI(rawPrompt, { model, timeout, maxTokens, caller, _skipAnonymize, source, device_id });
-        if (text) yield text;
+        yield* freshAnswer();
       }
+    } else if (model.startsWith('anthropic:') && streamsFresh(model, caller)) {
+      yield* freshAnswer();
     } else {
       // Genuinely non-streaming providers: yield full result at once.
       const text = await askAI(rawPrompt, { model, timeout, maxTokens, caller, _skipAnonymize, source, device_id });
@@ -1113,6 +1195,8 @@ async function askAIRaw(rawPrompt, { model, timeout = 15000, maxTokens = 300, ca
               if (settled) return;
               if (event.type === 'result' && event.subtype === 'success') { text = event.result || ''; usage = event.usage; }
               else if (event.type === 'assistant' && event.message?.content) {
+                // Each tool it used, for the turn (smart-ready.js noteToolUse): the screen text's source, and web text counts as outside text.
+                if (search) for (const b of event.message.content) if (b?.type === 'tool_use') { try { noteToolUse(turnOf()?.turn, b.name, b.input); } catch {} }
                 const t = event.message.content.filter(b => b.type === 'text').map(b => b.text).join('');
                 if (t) parts.push(t);
               }

@@ -1,5 +1,6 @@
 package dev.pan.app.ui.settings
 
+import dev.pan.app.ui.components.pointedAt
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -14,6 +15,7 @@ import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -39,7 +41,9 @@ private data class SettingsPage(val key: String, val title: String, val about: S
 private val SETTINGS_PAGES = listOf(
     SettingsPage("pan", "ΠAN", "Your smart model, the hub's models, your machines and what is running", Icons.Default.Settings),
     SettingsPage("phone", "This phone", "Its name, how it reaches ΠAN, voice and sounds, headphones and glasses", Icons.Default.Phone),
-    SettingsPage("privacy", "Privacy", "What goes to your smart model, Incognito, the lock on Memory, what each device may use, the Data Dividend", Icons.Default.Lock),
+    SettingsPage("privacy", "Privacy", "What goes to your smart model, Incognito, the lock on Memory, what each device may use", Icons.Default.Lock),
+    // Mods (ModsPage.kt, board 1299): add-ons he turns on, the Data Dividend first. Owner's devices only.
+    SettingsPage("mods", "Mods", "Add-ons you choose to turn on, starting with the Data Dividend", Icons.Default.Star),
     SettingsPage("about", "Updates and help", "How to use ΠAN, new versions, send a report", Icons.Default.Refresh),
     // Only while Developer options are on.
     SettingsPage("developer", "Developer", "Services, the Hub screen, test switches", Icons.Default.Build),
@@ -100,6 +104,11 @@ fun SettingsScreen(
             dev.pan.app.MainActivity.openPage.value = null
         }
     }
+    // Show me how (Pointer.kt, board 1365): a spot on a Settings page opens that page first.
+    val pointed by dev.pan.app.ui.components.Pointer.target.collectAsState()
+    LaunchedEffect(pointed) {
+        dev.pan.app.ui.components.Pointer.SPOTS[pointed]?.page?.let { page = it }
+    }
 
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
@@ -139,8 +148,10 @@ fun SettingsScreen(
                 // Models is the owner's page: a person's device has no model to pick.
                 var ownerList by remember { mutableStateOf(false) }
                 LaunchedEffect(Unit) { ownerList = runCatching { viewModel.ownersDevice() }.getOrDefault(false) || dev.pan.app.network.PanServerClient.ownerViewForTest }
-                SETTINGS_PAGES.filter { (it.key != "pan" || ownerList) && (it.key != "developer" || developerMode) }.forEach { entry ->
-                    SettingsPageCard(entry.title, lines[entry.key] ?: entry.about, entry.icon) { page = entry.key }
+                SETTINGS_PAGES.filter { (it.key !in setOf("pan", "mods") || ownerList) && (it.key != "developer" || developerMode) }.forEach { entry ->
+                    androidx.compose.foundation.layout.Box(Modifier.pointedAt("settings_${entry.key}")) {
+                        SettingsPageCard(entry.title, lines[entry.key] ?: entry.about, entry.icon) { page = entry.key }
+                    }
                 }
                 Text("ΠAN " + dev.pan.app.BuildConfig.VERSION_NAME, style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -367,6 +378,9 @@ fun SettingsScreen(
             if (page == "phone") {
             HorizontalDivider()
             AccessoriesSection(viewModel.accessoryHub)
+            HorizontalDivider()
+            ShellSection()   // boards 1233, 1332
+            ScreenControlSection()   // board 1323
             }
             if (page == "privacy") {
             // What goes to the smart model, one dropdown at the top (SmartModelSwitches.kt, board 1222),
@@ -440,9 +454,13 @@ fun SettingsScreen(
                     viewModel = mainViewModel
                 )
             }
-            // The data dividend switch (DividendSwitch.kt, task 1095, the owner Nov 27). Owner only.
-            DividendSwitch(viewModel, snackbarHostState)
+            // Keep nothing of other people (KeepOthersSwitch.kt, board 1283, Dec 8). Owner only.
+            KeepOthersSwitch(viewModel, snackbarHostState)
+            // Messages from your apps (MessagesSwitch.kt, board 1367, Dec 10). Owner only.
+            MessagesSwitch(viewModel, snackbarHostState)
             }
+            // The Data Dividend moved to Mods (board 1299, the owner Dec 7: a mod, not built in).
+            if (page == "mods") { ModsPage(viewModel, snackbarHostState) }
             if (page == "pan") {
             HorizontalDivider()
             // What is running now (owner's devices, only while something runs), then How ΠAN works
@@ -454,7 +472,7 @@ fun SettingsScreen(
             }
             if (page == "about") {
             // The guide (it was its own card): what ΠAN does and how to use it, with pictures.
-            OutlinedButton(onClick = { page = "guide" }, modifier = Modifier.fillMaxWidth()) { Text("How to use ΠAN") }
+            OutlinedButton(onClick = { page = "guide" }, modifier = Modifier.fillMaxWidth().pointedAt("guide")) { Text("How to use ΠAN") }
             HorizontalDivider()
             // App Updates — manual OTA pull. The app auto-checks ~8s after
             // launch; this button lets the user pull the update immediately.

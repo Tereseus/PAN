@@ -23,6 +23,7 @@ export const PAN_MCP_INSTRUCTIONS =
   'PAN is the user\'s persistent memory across every Claude and device. ' +
   'Use pan_search whenever the user refers to something from the past ("what did we decide", "the thing I mentioned", "last time") — their full history lives here. ' +
   'Also search it BEFORE asking the user any question about their own life, home, devices, plans or past choices: the answer is usually already here. ' +
+  'Where the user is right now (home, driving, at a computer, out with the phone) is the pan tool\'s "where" action: read it instead of asking. ' +
   'IMPORTANT: this surface is NOT auto-captured. When a conversation reaches something worth remembering (a decision, an answer the user will want later, a finished task), call pan_log_exchange with a concise summary so it joins the user\'s searchable memory. Reuse one session_id across a conversation.';
 
 // One pan_search hit as the words a thread can read: id, when, type, session, match and one excerpt.
@@ -266,13 +267,15 @@ export function registerPanTools(server, { panBaseUrl }) {
     'pan',
     `PAN router — single dispatch for all PAN data + actions. The umbrella tool: past conversations, projects, tasks, services, devices, sessions, alerts, voice, logs, runner, library, context, and more. Use @pan://actions to see the full action list with parameters.
 
-Actions: conversations, projects, tasks, services, devices, stats, sessions, sensors, photos, scout, alerts, recording, windows, settings, logs, runner, library, context, processes, carrier, ops, voice`,
+Actions: conversations, projects, tasks, services, devices, stats, sessions, sensors, photos, scout, alerts, recording, windows, settings, logs, runner, library, context, processes, carrier, ops, voice, where
+
+where: where he is right now (home, in the car, at a computer, out with the phone), the device he talks from, and what he is doing, from Intuition. Read it before asking him whether he is home, driving or at a computer.`,
     {
       // Enum, not a free string: the client tool-discovery layer indexes the
       // schema, so a bare z.string() hides every action from it and turns a
       // wrong name into a runtime error instead of a validation one. Keep in
       // sync with the switch below; pan://actions carries the parameters.
-      action: z.enum(['conversations', 'projects', 'tasks', 'services', 'devices', 'stats', 'sessions', 'sensors', 'photos', 'scout', 'alerts', 'recording', 'windows', 'settings', 'logs', 'runner', 'library', 'processes', 'carrier', 'ops', 'voice', 'context'])
+      action: z.enum(['conversations', 'projects', 'tasks', 'services', 'devices', 'stats', 'sessions', 'sensors', 'photos', 'scout', 'alerts', 'recording', 'windows', 'settings', 'logs', 'runner', 'library', 'processes', 'carrier', 'ops', 'voice', 'context', 'where'])
         .describe('Action name (see @pan://actions for per-action parameters)'),
       params: z.record(z.string(), z.any()).optional().describe('Action parameters as key-value pairs'),
     },
@@ -323,6 +326,19 @@ Actions: conversations, projects, tasks, services, devices, stats, sessions, sen
               const name = encodeURIComponent(params.name || 'new-device');
               const ttl  = params.ttl_minutes || 30;
               return ok(await panFetch(`/api/v1/client/invite?name=${name}&ttl_minutes=${ttl}`));
+            }
+            // Which machine is free now (Kali Cluster's machines.json, refreshed every minute on the
+            // G16 and the Mint at 127.0.0.1:8777; PAN_MACHINES_URL to read it from elsewhere): up or
+            // down, free RAM and card, holds, what each is free for, and what changed lately.
+            if (params.device_action === 'available') {
+              const url = String(process.env.PAN_MACHINES_URL || 'http://127.0.0.1:8777/machines.json');
+              try {
+                const r = await fetch(url, { signal: AbortSignal.timeout(5000) });
+                const j = await r.json();
+                return ok({ measured: j.measured, machines: Object.entries(j.machines || {}).map(([id, m]) => ({
+                  id, name: m.name, up: m.up, free_for: m.free_for || [], holds: m.holds || [], ram_free_gb: m.ram_free_gb,
+                  vram_free_gb: m.vram_free_gb, games: m.games })), recent_changes: (j.recent_changes || []).slice(-10) });
+              } catch (e) { return ok({ error: `the machines list did not answer at ${url}: ${e.message}` }); }
             }
             if (params.device_action === 'list_all') {
               return ok(await panFetch('/dashboard/api/devices'));
@@ -490,6 +506,19 @@ Actions: conversations, projects, tasks, services, devices, stats, sessions, sen
             if (sub === 'pack') return ok(await panFetch(`/api/v1/voice/pack/${encodeURIComponent(params.name)}`));
             return err(new Error(`Unknown voice_action: "${sub}"`));
           }
+          // Where he is now (board 1316, Dec 7: a terminal asked whether he was home or driving while
+          // Intuition knew): Intuition's newest read of his place, the device he talks from and what he does.
+          case 'where': {
+            const cur = await panFetch('/api/v1/intuition/current');
+            const snap = cur?.snapshot || {};
+            const now = snap.now || {}, sig = snap.signals || {};
+            return ok({
+              where: now.where || null, kind: sig.where_kind || null, talking_from: sig.device_source || null,
+              activity: now.activity || null, focus: now.focus || null, awake: now.awake || null,
+              as_of: snap.as_of || cur?.as_of || null,
+              note: 'kind: car | computer | phone | null. Read from his devices (car mode, GPS speed, computer input), not asked.',
+            });
+          }
           case 'context': {
             if (params.context_action === 'inject') return ok(await panFetch('/api/v1/inject-context', { method: 'POST', body: { cwd: params.cwd || '%USERPROFILE%\\Desktop\\PAN' } }));
             return ok(await panFetch('/api/v1/context-briefing'));
@@ -612,7 +641,7 @@ Use with: \`pan\` tool, \`action\` parameter + \`params\` object.
 | projects | List projects with progress/milestones | (none) |
 | tasks | List/create/update project tasks | project_id, task_action?(list/create/update), task_id?, title?, description?, status?, milestone_id?, priority? |
 | services | Service status (steward, devices) | (none) |
-| devices | List devices, send commands, enroll | device_action?(list/list_all/command/exec/invite/record), target_device?, command_type?, command? |
+| devices | List devices, send commands, enroll | device_action?(list/list_all/available/command/exec/invite/record; available = which machine is up and free now), target_device?, command_type?, command? |
 | stats | Database statistics | (none) |
 | sessions | Active terminal sessions | (none) |
 | sensors | 22 sensor definitions | (none) |

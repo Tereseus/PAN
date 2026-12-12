@@ -20,6 +20,23 @@ function deviceOf(req) {
     : (req.headers['x-device-id'] || req.headers['x-device-name'] || null);
 }
 
+// His Allow tap with his fingerprint for a risky held act (act-proof.js, board 1339):
+// { q_hash, at, sig } signed by this phone's key; the act then runs on his yes.
+router.post('/approve', async (req, res) => {
+  try {
+    const d = deviceOf(req);
+    if (!d) return res.status(400).json({ ok: false, error: 'no device' });
+    const [{ checkApproval }, st, { get }] = await Promise.all([import('../act-proof.js'), import('../smart-tools.js'), import('../db.js')]);
+    const k = get(`SELECT public_key, attest_ok FROM device_keys WHERE device = :d AND active = 1 ORDER BY id DESC LIMIT 1`, { ':d': String(d) });
+    const h = st.heldAct(d);
+    const r = checkApproval({ device: String(d), qHash: String(req.body?.q_hash || ''), at: req.body?.at, sig: req.body?.sig, publicKey: k?.public_key, heldQ: h?.q });
+    if (!r.ok) { console.log(`[act-proof] ${d}: approval refused: ${r.reason}`); return res.status(409).json({ ok: false, error: r.reason }); }
+    st.markProved(d);
+    console.log(`[act-proof] ${d}: Allow with fingerprint proven for ${h.name} (key attestation ${k.attest_ok ? 'passed' : 'not passed'})`);
+    res.json({ ok: true });
+  } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
+});
+
 router.get('/challenge', (req, res) => {
   const d = deviceOf(req);
   if (!d) return res.status(400).json({ ok: false, error: 'no device' });

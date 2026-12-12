@@ -4,8 +4,33 @@
 // When a new fact contradicts an existing one (same subject, >0.85 similarity,
 // different object), the old fact is superseded automatically.
 
-import { all, get, insert, run } from '../db.js';
+import { all, get, insert, run, db as mainDb } from '../db.js';
 import { embed, cosineSimilarity, toBlob, fromBlob } from './embeddings.js';
+
+// The 300 newest active facts, kept in memory (board 1350): every fact stored read them again with
+// their embeddings, 0.3 to 2.3 s on the hub's main thread, many times in a row during consolidation.
+// Every write to semantic_facts is in this file and drops the copy; it is read again at most every
+// ACTIVE_MS in case anything else changed the table.
+const ACTIVE_MS = 10 * 60_000;
+let _active = null;
+let _activeAt = 0;
+// Read on the memory read thread (memory-read-worker.js), not the main one: cold, this read held the
+// whole hub 2.3 to 2.7 s (Dec 11, [loop-block] right after it). The thread down or too slow: the copy
+// kept so far, else the read here as before (an empty table is quick).
+async function newestActive() {
+  if (!_active || Date.now() - _activeAt > ACTIVE_MS) {
+    let rows = null;
+    try {
+      const { readOffThread } = await import('../memory-search.js');
+      rows = await readOffThread(mainDb, { kind: 'facts' });
+    } catch {}
+    if (rows && rows.length) _active = rows;
+    else if (!_active || rows === null) _active = all(`SELECT * FROM semantic_facts WHERE valid_until IS NULL ORDER BY created_at DESC LIMIT 300`);
+    _activeAt = Date.now();
+  }
+  return _active;
+}
+const dropActive = () => { _active = null; };
 
 // Store a new fact with automatic contradiction detection
 async function store(fact) {
@@ -23,9 +48,7 @@ async function store(fact) {
 
   // Check for contradictions AND near-duplicates — similarity-based dedup
   // Search ALL active facts (not just same subject) for high-similarity matches
-  const allActive = all(
-    `SELECT * FROM semantic_facts WHERE valid_until IS NULL ORDER BY created_at DESC LIMIT 300`
-  );
+  const allActive = await newestActive();
 
   for (const ex of allActive) {
     const exEmbedding = fromBlob(ex.embedding);
@@ -41,7 +64,9 @@ async function store(fact) {
         `UPDATE semantic_facts SET valid_until = datetime('now','localtime') WHERE id = :id`,
         { ':id': ex.id }
       );
+      dropActive();
 
+      dropActive();
       return insert(
         `INSERT INTO semantic_facts (subject, predicate, object, description, category, confidence, version, previous_version_id, embedding)
          VALUES (:subject, :predicate, :object, :desc, :category, :confidence, :version, :prev, :embedding)`,
@@ -73,6 +98,7 @@ async function store(fact) {
   }
 
   // No contradiction — store as new fact
+  dropActive();
   return insert(
     `INSERT INTO semantic_facts (subject, predicate, object, description, category, confidence, embedding)
      VALUES (:subject, :predicate, :object, :desc, :category, :confidence, :embedding)`,
@@ -100,7 +126,7 @@ async function recall(query, { limit = 10, category = null } = {}) {
   }
   sql += ` ORDER BY created_at DESC LIMIT 300`;
 
-  const candidates = all(sql, params);
+  const candidates = category ? all(sql, params) : await newestActive();
 
   const scored = candidates.map(fact => {
     const factEmbedding = fromBlob(fact.embedding);

@@ -82,7 +82,7 @@ def device_builds(hub_target, days=30):
           ".then(r=>r.json()).then(a=>{const o={};for(const x of a){const m=/^Build: versionCode=(\\d+)/.exec(x.message);"
           "if(m&&!(x.device_id in o))o[x.device_id]=+m[1]}console.log(JSON.stringify(o))}).catch(()=>console.log('{}'))") % days
     try:
-        r = subprocess.run(["ssh", hub_target, f'node -e "{js}"'], capture_output=True, text=True, timeout=120)
+        r = run(["ssh", hub_target, f'node -e "{js}"'], timeout=120)
         return {k: int(v) for k, v in json.loads((r.stdout or "{}").strip().splitlines()[-1]).items()}
     except Exception as e:
         print(f"  could not read which builds the devices are on ({e}): patches from the last builds only")
@@ -118,7 +118,15 @@ def apply_patch(z, old, patch, size):
 
 
 def run(cmd, **kw):
-    return subprocess.run(cmd, capture_output=True, text=True, **kw)
+    """Run a command and give its output. The output goes through temp files, not pipes: Windows
+    ssh.exe started with its output on a pipe hangs for good when the script itself runs inside an
+    ssh session (Dec 10: twice 30 minutes on the first hub read, zero CPU); with files it returns."""
+    import tempfile
+    with tempfile.TemporaryFile(mode="w+", encoding="utf-8", errors="replace") as out, \
+         tempfile.TemporaryFile(mode="w+", encoding="utf-8", errors="replace") as err:
+        r = subprocess.run(cmd, stdout=out, stderr=err, stdin=subprocess.DEVNULL, text=True, **kw)
+        out.seek(0); err.seek(0)
+        return subprocess.CompletedProcess(r.args, r.returncode, out.read(), err.read())
 
 
 def hub(target, command):
@@ -165,8 +173,11 @@ def main():
     old_code = code_of(text) if rc == 0 and text.strip() else 0
     if old_code == new_code:
         sys.exit(f"build {new_code} is already the published one: raise versionCode")
+    # The published build is kept under its code by a second name for the same file (a hard link):
+    # copying 330 MB on the hub's disk froze the hub for 12 s (Dec 11, [loop-block] 11881 ms during a
+    # publish). The new build then moves into place, and the old one lives on under its code.
     if old_code:
-        rc, _ = hub(a.hub, f'if not exist "{D}\\app-debug.v{old_code}.apk" (copy /y "{D}\\app-debug.apk" "{D}\\app-debug.v{old_code}.apk" && copy /y "{D}\\output-metadata.json" "{D}\\output-metadata.v{old_code}.json")')
+        rc, _ = hub(a.hub, f'if not exist "{D}\\app-debug.v{old_code}.apk" (mklink /H "{D}\\app-debug.v{old_code}.apk" "{D}\\app-debug.apk" >nul && copy /y "{D}\\output-metadata.json" "{D}\\output-metadata.v{old_code}.json")')
         print(f"published now: {old_code}; kept as v{old_code}")
 
     # The builds a patch is made from: the newest --keep the hub still has.
@@ -218,8 +229,10 @@ def main():
     # The build and its metadata go up beside the published pair and are put in place in one
     # step. Copied straight over it, the hub answered "busy" to every version check for the
     # minute and a half a 219 MB build takes (Nov 19), and could have served half a file.
+    # At most 20 MB/s (-l is in Kbit/s): the hub's disk also holds its database, and a full speed write
+    # of the 330 MB build stalls its reads (Dec 11). About 17 s on the home network.
     for f in (apk, meta):
-        r = run(["scp", "-q", f, dest + os.path.basename(f) + ".new"])
+        r = run(["scp", "-q", "-l", "160000", f, dest + os.path.basename(f) + ".new"])
         if r.returncode != 0:
             sys.exit(f"could not copy {os.path.basename(f)} to the hub: {r.stderr.strip()}")
     for tries in range(5):

@@ -41,7 +41,13 @@ object TalkMerge {
     fun plan(t: TalkTurnDto, now: Long, hasHis: Boolean, hasSaid: Boolean, saidShown: Boolean): Plan {
         val his = t.his?.trim().orEmpty()
         val said = t.said?.trim().orEmpty()
-        if (his.isEmpty() || t.turn.isNullOrBlank()) return Plan()
+        if (t.turn.isNullOrBlank() || (his.isEmpty() && said.isEmpty())) return Plan()
+        // ΠAN's words said outside a turn (a thread's answer, the hub's "note-<id>" turns, board 1313):
+        // its line only. The device that said it put it on Home when it spoke it.
+        if (his.isEmpty()) {
+            if (t.own || hasSaid || saidShown) return Plan()
+            return Plan(addSaid = true, toHistory = true)
+        }
         if (!t.own) {
             val addHis = !hasHis
             val addSaid = said.isNotEmpty() && !hasSaid && !saidShown

@@ -116,5 +116,13 @@ test('forgotten when asked, and kept across a restart', async () => {
   ok(pv.forgetPersonVoice(mia) === true && pv.personVoiceState(mia).turns === 0 && pv.forgetPersonVoice(mia) === false, 'forgetting');
 });
 
+test('Memory names a line in a known voice, and nobody else (knownVoice)', () => {
+  for (let i = 0; i < 12; i++) pv.learnPersonVoice(mia, line(MIA_V), { owner: 0.1 });
+  const k = pv.knownVoice(line(MIA_V));
+  ok(k && k.user === mia, J(k));
+  ok(pv.knownVoice(line(voice(9))) === null, 'a stranger is unnamed');
+  ok(pv.knownVoice(null) === null, 'no print, no name');
+});
+
 console.log(`\n${passed} passed, ${failed} failed`);
 if (failed) process.exit(1);

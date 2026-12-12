@@ -38,6 +38,8 @@
 
 import pty from 'node-pty';
 import { hostname, platform } from 'os';
+import { execFileSync } from 'child_process';
+import { existsSync } from 'fs';
 
 const IS_WINDOWS = platform() === 'win32';
 
@@ -77,8 +79,31 @@ function _commandShape() {
   return { file: 'sh', args: ['-c', process.env.CLAUDE_BIN || 'claude'] };
 }
 
+// Is the claude program on this computer? (board 1200, found Dec 2 on ProDesk 1: with no claude
+// program the PTY exited 127 every few minutes for good, and each exit was a fresh alert.)
+// Looked up at most every 10 minutes; `fresh` looks again now.
+let _missing = null, _missingAt = 0;
+export function claudeMissing({ fresh = false, now = Date.now() } = {}) {
+  if (!fresh && _missing !== null && now - _missingAt < 10 * 60_000) return _missing;
+  _missingAt = now;
+  const bin = process.env.CLAUDE_BIN || 'claude';
+  if (process.env.CLAUDE_BIN && existsSync(bin)) return (_missing = false);
+  try {
+    if (IS_WINDOWS) execFileSync('where', [bin], { stdio: 'ignore', windowsHide: true, timeout: 5000 });
+    else execFileSync('sh', ['-c', `command -v "${bin.replace(/"/g, '')}"`], { stdio: 'ignore', timeout: 5000 });
+    _missing = false;
+  } catch { _missing = true; }
+  return _missing;
+}
+
 export function startClaudeControl() {
   if (state.proc) return state.proc;
+  if (claudeMissing()) {
+    if (!state.saidMissing) console.log('[ClaudeControl] no claude program on this computer: not started');
+    state.saidMissing = true;
+    return null;
+  }
+  state.saidMissing = false;
   const { file, args } = _commandShape();
   try {
     state.proc = pty.spawn(file, args, {
@@ -96,6 +121,8 @@ export function startClaudeControl() {
       console.warn(`[ClaudeControl] exited code=${exitCode} signal=${signal}; restarting in ${state.backoffMs}ms`);
       state.proc = null;
       state.restarts += 1;
+      // The program was taken away: no respawn until it is back (the steward looks again).
+      if (claudeMissing({ fresh: true })) { console.log('[ClaudeControl] the claude program is gone: not restarting'); return; }
       // If the previous run lasted >10 min, treat as clean — reset backoff.
       // Otherwise grow it so a busted install doesn't burn the host.
       const lifetime = Date.now() - state.startedAt;
@@ -166,6 +193,8 @@ export async function waitForOutput(sinceTs, timeoutMs = 6_000) {
 export function getStatus() {
   return {
     running:        !!state.proc,
+    missing:        _missing === true,
+    was_missing:    !!state.saidMissing,
     pid:            state.proc?.pid || null,
     started_at:     state.startedAt,
     last_send_at:   state.lastSendAt,

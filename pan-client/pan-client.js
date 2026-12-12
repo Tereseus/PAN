@@ -14,6 +14,9 @@
 //   ble_scan (stub), smart_home (stub)
 
 import { WebSocket } from 'ws';
+import { machineStatusCached } from './machine-status.js';
+import { startJobRunner } from './job-runner.js';
+import { healthCached } from './health.js';
 import { execFile, execFileSync, exec, execSync, spawn } from 'child_process';
 import { existsSync as fsExistsSync, readFileSync, writeFileSync, existsSync, mkdirSync, createWriteStream, unlinkSync, openSync, closeSync, writeSync } from 'fs';
 import { join, dirname } from 'path';
@@ -420,6 +423,17 @@ async function refreshCapabilitiesAndReregister() {
 
 // ── HTTP registration (works through Cloudflare tunnel) ──────────────────────
 const HUB_HTTP = config.hub_http || HUB_WS.replace(/^wss:\/\//, 'https://').replace(/^ws:\/\//, 'http://');
+// Jobs from the computer pool (job-runner.js): started once at launch, whichever way the client connects;
+// it asks the hub for work every 30 s.
+setTimeout(() => {
+  let idleCache = { at: 0, v: null };
+  const idleNow = () => { if (Date.now() - idleCache.at > 8000) idleCache = { at: Date.now(), v: getIdleSeconds() }; return idleCache.v; };
+  startJobRunner({ hubHttp: HUB_HTTP, deviceId: DEVICE_ID, config, idle: idleNow,
+    machineStatus: () => machineStatusCached({ config, idle: getIdleSeconds }),
+    uploadFile: (local_path, path) => new Promise((res) => cmdResultPut({ local_path, path }, (ok, err) => res(ok ? { ok: true } : { ok: false, error: err }))),
+    log: (m) => console.log(m) });
+}, 5000);
+
 
 // ── Service-state self-detection (#497) ──────────────────────────────────────
 // Probe how the OS launched us. Cached for 60s so we don't shell out on every
@@ -780,6 +794,7 @@ function connect() {
 
     // Heartbeat every 30s
     heartbeatTimer = setInterval(sendHeartbeat, 30_000);
+
 
     // Ping every 15s to keep the connection alive through NAT
     pingTimer = setInterval(() => {
@@ -1340,6 +1355,10 @@ async function sendHeartbeat() {
     // Local Claude Code availability — the hub-side router uses this to
     // decide whether to dispatch send_to_local_claude commands here.
     claude_control: getLocalClaudeStatus(),
+    // What this computer has free now, for the hub's machine list (machine-status.js, the compute pool).
+    machine: machineStatusCached({ config, idle: getIdleSeconds }),
+    // System health: drives, memory and processor errors, crashes, temperatures (health.js).
+    health: healthCached(),
   });
   // Stamp local heartbeat clock so the tray can render age accurately. We
   // stamp on SEND (not server-ack) because WS doesn't ack at the message
@@ -1537,6 +1556,14 @@ async function handleCommand(msg) {
 
       case 'file_transfer':
         await cmdFileTransfer(params, reply);
+        break;
+
+      case 'backup_store':
+        await cmdBackupStore(params, reply);
+        break;
+
+      case 'result_put':
+        await cmdResultPut(params, reply);
         break;
 
       case 'restart_service': {
@@ -1990,6 +2017,168 @@ function cmdFileTransfer({ direction, url, local_path }, reply) {
   });
 }
 
+// ── result_put ──────────────────────────────────────────────────────────────
+// A file going back to the hub (the compute pool, board 1353; hub results-store.js). The hub has made
+// a one-time token for this file (its size and SHA-256); this asks how much has arrived and sends the
+// next pieces, 4 MB each, so a dropped link goes on from there. Answered when all of it is there and
+// checked by the hub, or with why not.
+function hubPut(path, buf, offset) {
+  return new Promise((resolve, reject) => {
+    const mod = HUB_HTTP.startsWith('https') ? https : http;
+    const u = new URL(HUB_HTTP + path);
+    const req = mod.request({ hostname: u.hostname, port: u.port || (HUB_HTTP.startsWith('https') ? 443 : 80), path: u.pathname, method: 'PUT',
+      headers: { 'User-Agent': 'PAN-Client/1.0', 'Content-Type': 'application/octet-stream', 'Content-Length': buf.length, 'X-Offset': String(offset), 'X-Device-Id': DEVICE_ID },
+      rejectUnauthorized: false, timeout: 120_000 }, (res) => {
+      let data = ''; res.on('data', (d) => (data += d));
+      res.on('end', () => { try { resolve({ status: res.statusCode, body: JSON.parse(data) }); } catch { resolve({ status: res.statusCode, body: data }); } });
+    });
+    req.on('error', reject);
+    req.on('timeout', () => req.destroy(new Error('hub did not take the piece within 120 s')));
+    req.write(buf); req.end();
+  });
+}
+async function cmdResultPut({ local_path, path }, reply) {
+  const PIECE = 4 * 1024 * 1024;
+  if (!/^\/api\/v1\/results\/put\/[0-9a-f]{64}$/.test(String(path || ''))) return reply(null, 'not a result upload');
+  const fsp = await import('fs/promises');
+  let fh;
+  try {
+    const st = await fsp.stat(String(local_path || ''));
+    fh = await fsp.open(local_path, 'r');
+    let tries = 0;
+    for (;;) {
+      const s = await httpRequest('GET', path, null, 15_000);
+      if (s.status !== 200) return reply(null, `the hub has no such upload (${s.status})`);
+      if (s.body.state === 'done') return reply({ ok: true, sent: s.body.received, path: local_path });
+      if (s.body.size !== st.size) return reply(null, `size differs: hub expects ${s.body.size}, file is ${st.size}`);
+      const at = s.body.received;
+      const n = Math.min(PIECE, st.size - at);
+      const buf = Buffer.alloc(n);
+      await fh.read(buf, 0, n, at);
+      const r = await hubPut(path, buf, at).catch((e) => ({ status: 0, body: { error: e.message } }));
+      if (r.status === 200) { tries = 0; continue; }
+      if (r.status === 422) return reply(null, r.body?.error || 'the file did not match its SHA-256');
+      if (++tries > 8) return reply(null, `stopped after 8 failed pieces: ${r.body?.error || r.status}`);
+      await new Promise((ok) => setTimeout(ok, Math.min(60_000, 2000 * tries)));
+    }
+  } catch (e) {
+    reply(null, e.message);
+  } finally { try { await fh?.close(); } catch {} }
+}
+
+// ── backup_store ──────────────────────────────────────────────────────────────
+// The hub's nightly copy of its database (hub backup-job.js, board 1305). The command is
+// answered at once; the copy is fetched in the background in Range pieces into <name>.part,
+// going on from what is already there (also after a restart: the job is kept in pending.json).
+// The hub sends a piece only between 01:00 and 07:00 and when he is quiet, at most 1.5 MB/s,
+// and says 503 with Retry-After otherwise. When all of it is here: size and sha256 checked,
+// named, newest `keep` kept, and the hub told. The copy is encrypted with the hub's key, which
+// never comes here.
+const BACKUP_DAILY = /^pan-\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}\.db$/;
+const BACKUP_DIR = join(os.homedir(), 'PAN-backups');
+const BACKUP_PENDING = join(BACKUP_DIR, 'pending.json');
+let _backupJob = null;     // the job being fetched
+let _backupRunning = false;
+function backupsBeyondKeep(names, keep) {
+  return names.filter((n) => BACKUP_DAILY.test(n)).sort().reverse().slice(Math.max(0, keep));
+}
+async function cmdBackupStore(params, reply) {
+  const { name, size, sha256, path, report, token, keep = 3 } = params;
+  if (!BACKUP_DAILY.test(String(name || '')) || !/^\/api\/v1\/replication\/fetch\/[0-9a-f]{64}$/.test(String(path || ''))
+      || !/^[0-9a-f]{64}$/.test(String(sha256 || '')) || !(Number(size) > 0)) {
+    return reply(null, 'not a backup this computer takes');
+  }
+  const fsm = await import('fs');
+  mkdirSync(BACKUP_DIR, { recursive: true });
+  // A different copy than the one in progress: the older .part goes.
+  if (_backupJob && _backupJob.name !== name) { try { unlinkSync(join(BACKUP_DIR, _backupJob.name + '.part')); } catch {} }
+  _backupJob = { name, size: Number(size), sha256, path, report: report || '/api/v1/replication/stored', token, keep };
+  fsm.writeFileSync(BACKUP_PENDING, JSON.stringify(_backupJob));
+  const have = fsm.existsSync(join(BACKUP_DIR, name + '.part')) ? fsm.statSync(join(BACKUP_DIR, name + '.part')).size : 0;
+  console.log(`[Backup] will fetch ${name} (${(Number(size) / 1e9).toFixed(2)} GB, ${(have / 1e9).toFixed(2)} GB already here)`);
+  reply({ accepted: true, have });
+  runBackupFetch();
+}
+function resumeBackupFetch() {
+  try {
+    if (!existsSync(BACKUP_PENDING)) return;
+    _backupJob = JSON.parse(readFileSync(BACKUP_PENDING, 'utf8'));
+    console.log(`[Backup] going on with ${_backupJob.name} after a restart`);
+    runBackupFetch();
+  } catch {}
+}
+function backupPiece(job, from) {
+  return new Promise((resolve) => {
+    const mod = HUB_HTTP.startsWith('https') ? https : http;
+    const u = new URL(HUB_HTTP + job.path);
+    const req = mod.get({ hostname: u.hostname, port: u.port || (HUB_HTTP.startsWith('https') ? 443 : 80), path: u.pathname,
+      headers: { 'User-Agent': 'PAN-Client/1.0', Range: `bytes=${from}-` }, rejectUnauthorized: false, timeout: 60_000 }, async (res) => {
+      if (res.statusCode !== 206 && res.statusCode !== 200) {
+        res.resume();
+        const wait = Math.max(60, Math.min(3600, Number(res.headers['retry-after']) || 300));
+        return resolve({ status: res.statusCode, wait });
+      }
+      const fsm = await import('fs');
+      const out = fsm.createWriteStream(join(BACKUP_DIR, job.name + '.part'), { flags: 'a' });
+      let done = false;
+      const finish = (r) => { if (done) return; done = true; out.end(() => resolve(r)); };
+      res.on('data', (d) => out.write(d));
+      res.on('end', () => finish({ status: res.statusCode }));
+      res.on('aborted', () => finish({ status: 'cut', wait: 60 }));
+      res.on('error', () => finish({ status: 'cut', wait: 60 }));
+      res.on('close', () => finish({ status: 'cut', wait: 60 }));
+    });
+    req.on('timeout', () => req.destroy(new Error('timeout')));
+    req.on('error', () => resolve({ status: 'error', wait: 120 }));
+  });
+}
+async function runBackupFetch() {
+  if (_backupRunning || !_backupJob) return;
+  _backupRunning = true;
+  const fsm = await import('fs');
+  const { createHash } = await import('crypto');
+  const tell = (body) => httpRequest('POST', _backupJob.report, { token: _backupJob.token, name: _backupJob.name, ...body }).catch(() => {});
+  try {
+    while (_backupJob) {
+      const job = _backupJob;
+      const part = join(BACKUP_DIR, job.name + '.part');
+      const have = fsm.existsSync(part) ? fsm.statSync(part).size : 0;
+      if (have > job.size) { unlinkSync(part); continue; }
+      if (have === job.size) {
+        const h = createHash('sha256');
+        await new Promise((res, rej) => fsm.createReadStream(part, { highWaterMark: 4 << 20 }).on('data', (d) => h.update(d)).on('end', res).on('error', rej));
+        const sha = h.digest('hex');
+        if (sha !== job.sha256) {
+          unlinkSync(part);
+          console.log(`[Backup] ${job.name}: checksum does not match, fetching again`);
+          await tell({ ok: false, error: 'checksum did not match on arrival; fetching again' });
+          continue;
+        }
+        const final = join(BACKUP_DIR, job.name);
+        fsm.renameSync(part, final);
+        const removed = [];
+        for (const old of backupsBeyondKeep(fsm.readdirSync(BACKUP_DIR), job.keep)) { try { unlinkSync(join(BACKUP_DIR, old)); removed.push(old); } catch {} }
+        console.log(`[Backup] ${job.name} stored and checked${removed.length ? `, removed ${removed.join(', ')}` : ''}`);
+        await tell({ ok: true, path: final, size: job.size, sha256: sha });
+        if (_backupJob === job) { _backupJob = null; try { unlinkSync(BACKUP_PENDING); } catch {} }
+        break;
+      }
+      const r = await backupPiece(job, have);
+      if (r.status === 404 || r.status === 416) {
+        // the hub no longer offers this copy: keep the .part, wait for the hub to send the job again
+        console.log(`[Backup] ${job.name}: the hub stopped offering it (${r.status}); waiting for it to ask again`);
+        if (_backupJob === job) _backupJob = null;
+        break;
+      }
+      if (r.wait) await new Promise((res) => setTimeout(res, r.wait * 1000));
+    }
+  } catch (e) {
+    console.log(`[Backup] stopped: ${e.message}`);
+  } finally {
+    _backupRunning = false;
+  }
+}
+
 // ── Boot ─────────────────────────────────────────────────────────────────────
 console.log(`[PAN Client] v${VERSION} — ${NAME} (${PLATFORM}/${arch()})`);
 console.log(`[PAN Client] Hub: ${HUB_WS}`);
@@ -2070,6 +2259,9 @@ async function boot() {
     console.error('[PAN Client] Timed out waiting for approval (10 min). Exiting.');
     process.exit(1);
   }
+
+  // A backup of the hub's database that was still arriving when this client stopped goes on.
+  resumeBackupFetch();
 
   // Step 3: Try WebSocket (works on same network / Tailscale)
   // If it fails, fall back to HTTP polling — the only thing that works through Cloudflare.

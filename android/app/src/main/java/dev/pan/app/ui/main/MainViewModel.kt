@@ -177,6 +177,27 @@ class MainViewModel @Inject constructor(
         application.startForegroundService(intent)
     }
 
+    /**
+     * Allow for a risky act (board 1339, the owner Dec 9): his fingerprint, then this phone signs the
+     * approval for exactly the question waiting (proof_hash) and the hub checks it, then his yes goes as
+     * usual. No fingerprint match or a refused proof: nothing is sent, and he is told why.
+     */
+    fun allowWithFingerprint(context: android.content.Context, proofHash: String, onProblem: (String) -> Unit) {
+        dev.pan.app.ui.memory.Fingerprint.ask(context, "Allow this", "Your fingerprint confirms it") { ok ->
+            if (!ok) { onProblem("Not allowed: no fingerprint match."); return@ask }
+            viewModelScope.launch {
+                val device = android.os.Build.MODEL.lowercase().replace(" ", "-")
+                val at = System.currentTimeMillis()
+                val sig = dev.pan.app.security.DeviceProof.signApproval(device, proofHash, at)
+                if (sig == null) { onProblem("This phone has no signing key yet, so it can't prove it was you."); return@launch }
+                val r = serverClient.hubJson("POST", "/api/v1/device-proof/approve",
+                    org.json.JSONObject().put("q_hash", proofHash).put("at", at).put("sig", sig))
+                if (r != null && r.first == 200) sendTyped("Yes, go ahead.")
+                else onProblem("Your hub did not accept it: ${r?.second?.optString("error") ?: "no answer"}.")
+            }
+        }
+    }
+
     // Track connection state for reconnection logic
     private var wasConnected = false
 

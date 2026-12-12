@@ -1,0 +1,162 @@
+{
+  "about": "More labelled lines for phone-use.js deviceAsk, read together with phone-labels.json (board 1337, Dec 10 2026). His real turns Dec 8 to 10: 200 of 226 lines sent down the phone road and 48 of 55 sent down the computer road used no tool at all. They were plain talk: a remark, a short 'mhm', talk about a trip, an opinion. phone-labels.json had almost no plain talk in 'other', so talk that named an app, a phone or a computer in passing sat closer to the asks. These lines are that talk, most of it near misses: an app, a phone, a booking or a computer named without asking ΠAN to do anything. Spanish and German come with a few asks of their own, so a language is never only on one side. Made-up lines, written Dec 10 2026, none of them said by anyone. Matched by the hub's embedder, never by words. Add lines, never rules.",
+  "classes": {
+    "phone": "asks ΠAN to do something inside an app on his phone",
+    "other": "anything else",
+    "computer": "asks ΠAN to do something on one of his computers"
+  },
+  "lines": {
+    "en": {
+      "other": [
+        "Mhm.",
+        "Yeah, yeah.",
+        "Right.",
+        "Uh huh, go on.",
+        "Okay.",
+        "Hmm, I don't know.",
+        "Exactly.",
+        "No way.",
+        "Ha, that's funny.",
+        "Sure, that makes sense.",
+        "That movie was way better than the first one.",
+        "I think the new update made everything slower.",
+        "Honestly, the coffee here is terrible.",
+        "Pineapple on pizza is fine, I don't care what anyone says.",
+        "I'm so tired today.",
+        "It's freezing in this room.",
+        "Cats are smarter than people think.",
+        "Nobody invited me to the party, whatever.",
+        "We drove six hours to the coast last summer.",
+        "The flight to Lisbon was delayed twice.",
+        "Next year I want to see Japan in the spring.",
+        "The hotel had a pool on the roof.",
+        "Theme parks are exhausting with kids.",
+        "Road trips are better than flying.",
+        "We got lost in the old town for an hour.",
+        "The beaches there were nicer than I expected.",
+        "She sent me a funny video on WhatsApp yesterday.",
+        "I saw that on Instagram this morning.",
+        "Spotify's new playlist was actually good.",
+        "My mom finally learned how to use Viber.",
+        "I was on YouTube way too long last night.",
+        "Maps took us down a dirt road once.",
+        "I already booked the hotel myself.",
+        "I'll open the app later and check it myself.",
+        "He never answers his messages.",
+        "Everyone in the group chat is arguing again.",
+        "My phone was at five percent all day.",
+        "I took a hundred photos at the wedding.",
+        "The bank app looks different now.",
+        "I keep forgetting to charge the tablet.",
+        "My old laptop was so loud.",
+        "The desktop is fine, it's just old.",
+        "I spent whole nights installing games when I was a kid.",
+        "Linux is fun once you get used to it.",
+        "My computer at home is faster than the one at work.",
+        "What do you think about electric cars?",
+        "Do you like rainy days?",
+        "Is it weird to eat breakfast at night?",
+        "Why do people love road trips so much?",
+        "Which is better, the mountains or the sea?",
+        "So then he just walked out of the meeting.",
+        "My friend told me the funniest story about his dog.",
+        "We were laughing the whole way home.",
+        "That's a lot of money for a pair of shoes.",
+        "I can't believe it's already December.",
+        "The kids loved the aquarium.",
+        "Anyway, where was I.",
+        "Oh, and the food on the ferry was awful."
+      ]
+    },
+    "el": {
+      "other": [
+        "Μμ.",
+        "Ναι, ναι.",
+        "Σωστά.",
+        "Χαχα, πολύ αστείο.",
+        "Δεν ξέρω, ίσως.",
+        "Ωραία ήταν η ταινία χθες.",
+        "Πέρσι πήγαμε ταξίδι στην Ιταλία με το αυτοκίνητο.",
+        "Η πτήση είχε δύο ώρες καθυστέρηση.",
+        "Το ξενοδοχείο είχε πισίνα στην ταράτσα.",
+        "Του χρόνου θέλω να δω την Ιαπωνία.",
+        "Μας χάθηκε ο δρόμος στην παλιά πόλη.",
+        "Μου έστειλε ένα αστείο βίντεο στο Viber.",
+        "Το είδα στο Instagram το πρωί.",
+        "Το ξενοδοχείο το έκλεισα μόνος μου.",
+        "Όλοι στην ομαδική συζήτηση μαλώνουν πάλι.",
+        "Το κινητό μου ήταν στο πέντε τοις εκατό όλη μέρα.",
+        "Ο παλιός μου λάπτοπ έκανε τόσο θόρυβο.",
+        "Νομίζω ότι ο καφές εδώ είναι χάλια.",
+        "Είμαι πολύ κουρασμένος σήμερα.",
+        "Τι λες, είναι καλύτερα στο βουνό ή στη θάλασσα;"
+      ]
+    },
+    "ja": {
+      "other": [
+        "うん。",
+        "なるほどね。",
+        "そうそう。",
+        "ははは、それ面白い。",
+        "昨日の映画、一作目より良かった。",
+        "去年の夏、車で海まで六時間かかった。",
+        "飛行機が二回も遅れたんだ。",
+        "来年の春は京都に行きたいな。",
+        "今朝インスタでそれ見たよ。",
+        "LINEで面白い動画が送られてきた。",
+        "ホテルは自分で予約したよ。",
+        "スマホの電池が一日中ほとんどなかった。",
+        "昔のノートパソコンはうるさかった。",
+        "今日はすごく疲れた。",
+        "山と海、どっちが好き？"
+      ]
+    },
+    "es": {
+      "phone": [
+        "Abre WhatsApp y dile a Sofía que llego tarde.",
+        "Busca en Maps una farmacia cerca de aquí.",
+        "Mira en el calendario del móvil qué tengo el viernes.",
+        "Enciende la linterna del móvil."
+      ],
+      "computer": [
+        "Abre Firefox en el ordenador de casa.",
+        "Reinicia el mini PC."
+      ],
+      "other": [
+        "Mmm, sí.",
+        "Jaja, qué gracioso.",
+        "Qué bien lo pasamos en la playa el verano pasado.",
+        "El vuelo salió con dos horas de retraso.",
+        "Lo vi en Instagram esta mañana.",
+        "Mi hermana me mandó un vídeo graciosísimo por WhatsApp.",
+        "Ya reservé el hotel yo mismo.",
+        "Mi portátil viejo hacía muchísimo ruido.",
+        "Hoy estoy muy cansado.",
+        "¿Tú qué prefieres, la montaña o el mar?"
+      ]
+    },
+    "de": {
+      "phone": [
+        "Öffne WhatsApp und schreib Lena, dass ich später komme.",
+        "Such in Maps eine Apotheke in der Nähe.",
+        "Schau im Kalender auf dem Handy, was ich am Freitag habe.",
+        "Mach die Taschenlampe an."
+      ],
+      "computer": [
+        "Öffne Firefox auf dem Desktop.",
+        "Starte den Mini PC neu."
+      ],
+      "other": [
+        "Hm, ja.",
+        "Haha, das ist lustig.",
+        "Der Film gestern war richtig gut.",
+        "Letzten Sommer sind wir sechs Stunden an die Küste gefahren.",
+        "Das habe ich heute Morgen auf Instagram gesehen.",
+        "Das Hotel habe ich schon selbst gebucht.",
+        "Mein alter Laptop war so laut.",
+        "Ich bin heute total müde.",
+        "Berge oder Meer, was magst du lieber?"
+      ]
+    }
+  }
+}

@@ -69,10 +69,53 @@ export async function waitForQuietVoice(signal, { pollMs = 250, maxMs = MAX_BACK
 // A voice turn's call holds the lane while it streams (model-lane.js): another turn's call waits.
 export function callHubLlmStream(prompt, maxTokens, signal, usageOut = null, temperature = null, slot = VOICE_SLOT) {
   return slot === VOICE_SLOT ? inLane(() => callHubLlmStreamNow(prompt, maxTokens, signal, usageOut, temperature, slot), signal)
-    : callHubLlmStreamNow(prompt, maxTokens, signal, usageOut, temperature, slot);
+    : backgroundYields(prompt, maxTokens, signal, usageOut, temperature);
 }
+
+// A background call that is already running when he starts talking gives way (board 1179): it only
+// waited before it began, so a long one (consolidation 40 s, the smart steward 14 s) kept reading on
+// the same cores through his turns (Dec 7: 5.7 s and 6.0 s of a live turn). It is stopped the moment a
+// turn runs, waits for quiet, and starts again; its reply is held whole and given at the end, so a
+// restart never repeats words to the caller. After BG_RESTARTS restarts it runs to the end.
+//
+// Each pass waits for quiet first and only then starts the watch (Dec 10). Before, the watch began
+// while the pass was still waiting, saw his turn and stopped the wait itself, so all 4 restarts went
+// about 250 ms apart inside one turn (Dec 9, 03:49 to 03:52 UTC, six times) and the call then ran to
+// the end beside his next turn: the overlap this was meant to stop. A wait that gave up after
+// MAX_BACKGROUND_WAIT_MS with a turn still running runs to the end, as before the give-way existed.
+export const BG_RESTARTS = 4;
+const BG_CHECK_MS = 200;
+export const turnRunning = () => (globalThis.__panTurnsRunning || 0) > 0;
+export async function* backgroundYields(prompt, maxTokens, signal, usageOut = null, temperature = null, { busy = turnRunning, call = callHubLlmStreamNow, restarts = BG_RESTARTS, wait = waitForQuietVoice } = {}) {
+  // A call made inside a turn is part of that turn (as in waitForQuietVoice): it never gives way to itself.
+  if (turnOf()) restarts = 0;
+  for (let attempt = 0; ; attempt++) {
+    await wait(signal);
+    const ctl = new AbortController();
+    const stopAll = () => ctl.abort();
+    if (signal?.aborted) ctl.abort();
+    signal?.addEventListener?.('abort', stopAll, { once: true });
+    let gaveWay = false;
+    const watch = attempt < restarts && !busy() ? setInterval(() => { if (busy()) { gaveWay = true; ctl.abort(); } }, BG_CHECK_MS) : null;
+    const parts = [];
+    try {
+      for await (const piece of call(prompt, maxTokens, ctl.signal, usageOut, temperature, BACKGROUND_SLOT)) parts.push(piece);
+    } catch (e) {
+      if (!(gaveWay && !signal?.aborted)) throw e;
+    } finally {
+      if (watch) clearInterval(watch);
+      signal?.removeEventListener?.('abort', stopAll);
+    }
+    if (gaveWay && !signal?.aborted) {
+      console.log(`[hub-llm] a background call gave way to a live turn (restart ${attempt + 1} of ${restarts})`);
+      continue;   // the next pass waits for quiet first
+    }
+    if (parts.length) yield parts.join('');
+    return;
+  }
+}
+// A background call has waited for quiet already (backgroundYields), so this never waits.
 async function* callHubLlmStreamNow(prompt, maxTokens, signal, usageOut = null, temperature = null, slot = VOICE_SLOT) {
-  if (slot === BACKGROUND_SLOT) await waitForQuietVoice(signal);
   if (slot === VOICE_SLOT) { _lastPrompt = prompt; _lastUse = Date.now(); }
   let resp;
   try {
@@ -121,7 +164,9 @@ async function* callHubLlmStreamNow(prompt, maxTokens, signal, usageOut = null, 
       }
     }
   } finally {
-    try { reader.cancel(); } catch {}
+    // cancel() gives a promise that fails when the stream was stopped (a give-way): caught here, it
+    // was an unhandled rejection in the hub log on a give-way (Dec 10).
+    try { reader.cancel()?.catch?.(() => {}); } catch {}
     // Read fresh vs from the cache for this turn (board 1171). The server sends its timings with
     // the last chunk; a caller that stopped early gets none, and nothing is logged.
     if (timings) noteReads({ server: 'hub', slot, model: hubLlmModel(), ...readsFromTimings(timings) });

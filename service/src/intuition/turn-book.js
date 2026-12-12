@@ -106,6 +106,9 @@ export function labelFrom(prev, now) {
   const nd = JSON.parse(now.did || '{}');
   const ns = JSON.parse(now.seen || '{}');
   if (ns.voice === 'other') return null;    // only his reaction labels PAN
+  // The app joined the line before to this one and sent them again as one (board 1309): the turn
+  // before was not missed, its answer was never spoken. No label.
+  if (ns.joined) return null;
   if (!spoke(pd)) {
     if (gap > REPEAT_MS) return null;
     if (AGAIN.test(t)) return ['missed', 'he called again'];

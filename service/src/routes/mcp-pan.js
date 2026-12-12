@@ -91,7 +91,7 @@ async function handleSmart(req, res) {
         try {
           const r = await searchMemory(q, limit);
           // What it found is text from elsewhere: no tool acts on it this turn (smart-tools.js).
-          markOutside(key);
+          markOutside(key, { from: ['memory search'] });
           console.log(`[memory-tool] searched: ${r.events.length} events, ${r.notes.length} notes`);
           return { content: [{ type: 'text', text: JSON.stringify(r) }] };
         } catch (e) { return { content: [{ type: 'text', text: `Search failed: ${e.message}` }], isError: true }; }

@@ -68,12 +68,14 @@ export function deviceLabel(device, { car = false } = {}) {
 
 /**
  * Note a finished turn. person: 1 for the owner, else the person's id. said: what ΠAN said out loud
- * ('' when it kept quiet). Never throws; the database write happens when it is ready.
+ * ('' when it kept quiet). his '' with said: words ΠAN said outside a turn (a thread's answer, a
+ * spoken note; board 1313). Never throws; the database write happens when it is ready.
  */
 export function noteTalkTurn({ person = 1, device, from, turn, his, said = '', at = Date.now() } = {}) {
   try {
     const h = String(his || '').trim();
-    if (!h || !device) return;
+    const s = String(said || '').trim();
+    if ((!h && !s) || !device) return;
     const p = Number(person) || 1;
     const row = { at, device: String(device).slice(0, 120), from: String(from || deviceLabel(device)).slice(0, 60),
       turn: String(turn || '').slice(0, 60), his: h.slice(0, 2000), said: String(said || '').trim().slice(0, 4000) };
@@ -125,4 +127,18 @@ export function talkSince({ person = 1, since = 0, device = '', now = Date.now()
 }
 
 /** For tests: everything off. */
+/** Memory delete (board 1285): these turns go from every device's talk and from the table. */
+export function forgetTalkTurns(turnIds = []) {
+  const gone = new Set((turnIds || []).map(String).filter(Boolean));
+  if (!gone.size) return 0;
+  let n = 0;
+  for (const [person, list] of rings) {
+    const kept = list.filter((t) => !gone.has(String(t.turn || '')));
+    n += list.length - kept.length;
+    rings.set(person, kept);
+  }
+  try { for (const t of gone) store?.run('DELETE FROM talk_turns WHERE turn = :t', { ':t': t }); } catch {}
+  return n;
+}
+
 export function _reset() { rings.clear(); memId = 0; }

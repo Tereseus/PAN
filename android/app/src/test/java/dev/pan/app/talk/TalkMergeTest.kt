@@ -65,6 +65,14 @@ class TalkMergeTest {
 
     @Test fun noTurnIdOrNoWordsMeansNothing() {
         assertEquals(TalkMerge.Plan(), TalkMerge.plan(turn(own = false).copy(turn = ""), now, false, false, false))
-        assertEquals(TalkMerge.Plan(), TalkMerge.plan(turn(own = false).copy(his = " "), now, false, false, false))
+        assertEquals(TalkMerge.Plan(), TalkMerge.plan(turn(own = false, said = " ").copy(his = " "), now, false, false, false))
+    }
+
+    // Board 1313: ΠAN's words said outside a turn (a relay failure note) come with no line of his.
+    // Another device shows ΠAN's line; the device that spoke it already did, and a shown one is not doubled.
+    @Test fun aPanOnlyTurnShowsItsLineOnce() {
+        assertEquals(TalkMerge.Plan(addSaid = true, toHistory = true), TalkMerge.plan(turn(own = false).copy(his = " "), now, false, false, false))
+        assertEquals(TalkMerge.Plan(), TalkMerge.plan(turn(own = true).copy(his = " "), now, false, false, false))
+        assertEquals(TalkMerge.Plan(), TalkMerge.plan(turn(own = false).copy(his = " "), now, false, true, false))
     }
 }

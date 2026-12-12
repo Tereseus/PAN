@@ -764,10 +764,11 @@ export async function buildToolBlocks(text, sensors, opts = {}) {
     hits.map((tool) => withDeadline(Promise.resolve().then(() => tool.run(t, sensors, opts)),
                                     TOOL_DEADLINE_MS, tool.name)));
   const blocks = [];
+  const names = [];
   let live = false;
   settled.forEach((r, i) => {
     // "Switch on your location" is an instruction, not data: the student already gives it.
-    if (r.status === 'fulfilled' && r.value) { blocks.push(r.value); live = live || (isLive(hits[i]) && !r.value.includes('LOCATION UNAVAILABLE')); }
+    if (r.status === 'fulfilled' && r.value) { blocks.push(r.value); names.push(hits[i].name); live = live || (isLive(hits[i]) && !r.value.includes('LOCATION UNAVAILABLE')); }
     else if (r.status === 'rejected') {
       console.warn(`[tools] ${hits[i].name}: ${r.reason?.message || r.reason}`);
       if (isLive(hits[i]) && WHAT[hits[i].name]) { blocks.push(lookupFailed(WHAT[hits[i].name])); live = true; }
@@ -776,7 +777,7 @@ export async function buildToolBlocks(text, sensors, opts = {}) {
   if (blocks.length) {
     console.log(`[tools] ${hits.map((h) => h.name).join('+')} -> ${blocks.length} block(s) in ${Date.now() - started}ms`);
   }
-  return opts.detail ? { text: blocks.join(''), live } : blocks.join('');
+  return opts.detail ? { text: blocks.join(''), live, names } : blocks.join('');
 }
 
 /**

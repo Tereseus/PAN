@@ -31,6 +31,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import dev.pan.app.ui.components.pointedAt
 import dev.pan.app.ui.hub.HubScreen
 import dev.pan.app.ui.home.HomeScreen
 import dev.pan.app.ui.main.MainViewModel
@@ -85,6 +86,7 @@ fun PanNavGraph() {
                 NavigationBar {
                     TABS.forEach { tab ->
                         NavigationBarItem(
+                            modifier = Modifier.pointedAt("tab_${tab.screen.route}"),
                             selected = route == tab.screen.route,
                             onClick = {
                                 navController.navigate(tab.screen.route) {
@@ -116,6 +118,15 @@ fun PanNavGraph() {
         LaunchedEffect(route) { route?.let { dev.pan.app.network.UseLog.used(it, "open") } }
         // A Settings page asked for from outside the app (the load widget opens Diagnostics, board 1231).
         val openPage by dev.pan.app.MainActivity.openPage.collectAsState()
+        // Show me how (Pointer.kt, board 1365): go to the tab the pointed spot is on.
+        val pointed by dev.pan.app.ui.components.Pointer.target.collectAsState()
+        LaunchedEffect(pointed) {
+            val tab = dev.pan.app.ui.components.Pointer.SPOTS[pointed]?.tab ?: return@LaunchedEffect
+            if (route != tab) navController.navigate(tab) {
+                popUpTo(navController.graph.findStartDestination().id)
+                launchSingleTop = true
+            }
+        }
         LaunchedEffect(openPage) {
             if (openPage != null && route != Screen.Settings.route) navController.navigate(Screen.Settings.route) {
                 popUpTo(navController.graph.findStartDestination().id)

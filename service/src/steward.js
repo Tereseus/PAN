@@ -522,8 +522,13 @@ const services = [
     healthCheck: 'function',
     healthFn: async () => {
       try {
-        const { getStatus } = await import('./claude-control.js');
-        const s = getStatus();
+        const { getStatus, claudeMissing } = await import('./claude-control.js');
+        claudeMissing();   // looks again every 10 minutes
+        let s = getStatus();
+        // Installed since it was found missing: start it here (a stopped service is not restarted).
+        if (!s.running && !s.missing && s.was_missing) { const { startClaudeControl } = await import('./claude-control.js'); startClaudeControl(); s = getStatus(); }
+        // No claude program here (board 1200): off, not down, so no alert and no restarts.
+        if (!s.running && s.missing) return { up: false, off: true, lastError: 'the claude program is not on this computer' };
         return { up: !!s.running, lastError: s.running ? null : 'PTY not running' };
       } catch (e) { return { up: false, lastError: e.message }; }
     },
@@ -1360,6 +1365,10 @@ async function checkServiceHealth(svc) {
             if (r?.up) {
               svc._lastError = null;
               transitionServiceState(svc, ServiceState.RUNNING, 'function health check ok');
+            } else if (r?.off) {
+              // Not on this computer (a missing program): stopped, the way a switched off service is.
+              svc._lastError = r.lastError || null;
+              transitionServiceState(svc, ServiceState.STOPPED, `not here: ${svc._lastError}`);
             } else {
               svc._lastError = r?.lastError || 'health function reported down';
               transitionServiceState(svc, ServiceState.DOWN, `function health check: ${svc._lastError}`);

@@ -25,6 +25,8 @@ const FILES = ['encoder.int8.onnx', 'decoder.int8.onnx', 'joiner.int8.onnx', 'to
 let recognizer = null;
 let loading = null;        // the in-flight load, so a turn during warm-up never starts a second one
 let unavailable = false;   // set once; a missing package or model is not retried every turn
+let bootLoad = false;      // the load started at boot is running (board 1377)
+export const LOAD_WAIT_MS = 7000;   // a turn waits this long at most for the boot load
 
 // Built with createAsync, which reads the weights on the libuv threadpool. The sync
 // constructor did it on the main thread: a 2-3.6 s [loop-block] right after
@@ -96,18 +98,27 @@ async function decode(rec, samples, sampleRate) {
 }
 
 /**
- * Transcribe 16kHz mono PCM16 (base64). Returns the text, or null when the hub cannot do it
- * (caller keeps the phone's text).
+ * Transcribe 16kHz mono PCM16 (base64). Returns the text, '' when the hub heard the sound and found
+ * no words in it, or null when the hub cannot do it (caller keeps the phone's text). Both '' and
+ * null are falsy, so a caller that only asks "any words?" is unchanged; /query/stream tells them
+ * apart (board 1310: a word or two from the phone's ear in sound the hub heard no words in).
  */
 export async function transcribePcm16(b64, sampleRate = 16000) {
   // A turn that lands while the model is still loading keeps the phone's words rather than
   // waiting out the load: a second of latency costs more than one turn of the phone's ASR.
-  if (!recognizer) { load(); return null; }
+  // Except the load a Craft starts at boot: right after a swap his line came in while it loaded
+  // (6 s), the hub heard nothing and the phone's garbled words were answered (board 1377, Dec 10).
+  // That load is waited for, up to LOAD_WAIT_MS; any other turn still goes on without it.
+  if (!recognizer) {
+    const l = load();
+    if (!bootLoad || unavailable) return null;
+    await Promise.race([l, new Promise((r) => setTimeout(r, LOAD_WAIT_MS))]);
+    if (!recognizer) return null;
+  }
   try {
     const samples = toSamples(b64, sampleRate);
     if (!samples) return null;
-    const text = String((await decode(recognizer, samples, sampleRate)).text || '').trim();
-    return text || null;
+    return String((await decode(recognizer, samples, sampleRate)).text || '').replace(/�/g, '').trim();
   } catch (e) {
     console.warn(`[hub-asr] decode failed: ${e.message}`);
     return null;
@@ -260,7 +271,9 @@ export function languageNamed(text) {
 
 /** Load at boot so the first voice turn does not pay the ~2s model load. */
 export function warmHubAsr() {
-  setTimeout(() => { load().catch(() => {}); }, 5000).unref?.();
+  // At once, not after 5 s: a swapped-in Craft takes turns as soon as it is healthy (board 1377).
+  bootLoad = true;
+  load().catch(() => {}).finally(() => { bootLoad = false; });
   // The interpreter's ear too: it took 2.2 s to load on the first line of a live test (2026-11-05).
   setTimeout(() => { loadSpeech('sensevoice').catch(() => {}); }, 20_000).unref?.();
 }

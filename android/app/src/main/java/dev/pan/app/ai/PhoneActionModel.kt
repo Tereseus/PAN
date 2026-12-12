@@ -16,6 +16,24 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
+ * When the phone's own model may pick an action (board 1153). Pure.
+ *
+ * Only with the hub out of reach, and only on a line with words. Dec 4, on a phone, the hub was
+ * there but its answer was quiet after 10 s, the line was the "…" of a clip the phone heard no words
+ * in, and the model picked "next" and skipped his song twice. A turn with no answer is not the same
+ * as no hub: the caller asks the hub's health first (at most [PROBE_MS]) and passes what it said.
+ */
+object PhoneActionGate {
+    const val PROBE_MS = 2500L
+
+    /** A letter or a digit in any script. The "…" of a clip with no words has none. */
+    fun hasWords(line: String): Boolean = line.any { it.isLetterOrDigit() }
+
+    /** hubAnswers: the hub answered its health check just now. */
+    fun mayRun(line: String, hubAnswers: Boolean): Boolean = !hubAnswers && hasWords(line)
+}
+
+/**
  * The phone's own small model for its own actions, for when the hub cannot be reached (board 1153).
  *
  * A Qwen3 0.6B (Apache 2.0) taught on made-up lines in 15 languages turns one line into one phone
@@ -59,7 +77,7 @@ class PhoneActionModel @Inject constructor(@ApplicationContext private val conte
      * model is not here, it said none, or it did not finish in time.
      */
     suspend fun decide(line: String, timeoutMs: Long = 6000): JSONObject? = withContext(Dispatchers.Default) {
-        if (!isReady() || line.isBlank()) return@withContext null
+        if (!isReady() || !PhoneActionGate.hasWords(line)) return@withContext null
         withTimeoutOrNull(timeoutMs) {
             lock.withLock {
                 val t0 = System.currentTimeMillis()
@@ -85,7 +103,7 @@ class PhoneActionModel @Inject constructor(@ApplicationContext private val conte
 
     companion object {
         private const val TAG = "PhoneActionModel"
-        /** The same prompt it was taught with (F:/pan-finetune/pa1/train_pa1.py). */
+        /** The same prompt it was taught with (<finetune>/pa1/train_pa1.py). */
         const val PROMPT = "<|im_start|>user\n%s<|im_end|>\n<|im_start|>assistant\n"
     }
 }

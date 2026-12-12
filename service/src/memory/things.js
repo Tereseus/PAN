@@ -115,6 +115,38 @@ export function hisWords(prompt) {
   return p.length > MAX_TYPED ? '' : p;
 }
 
+// ── Whose words a saved note stands on (board 1102 step 4, Dec 10) ──────────────────────────
+// A value goes into a note only when the writer quotes the line it comes from and code finds that
+// quote, word for word, in one of the lines the writer was given. Where the quote is found says
+// whose it is: his own typed or spoken line ('he'; 'he_unsure' when voice ID could not tell it was
+// his voice), what one of his threads reported ('thread', kept and shown as his thread's, never as
+// his words), a line that came from another of his hubs ('synced'), or the note as it stood
+// ('note'). A value no line backs is left out: text the writer made up, or text a page or an email
+// put into a thread's report and the writer passed off as his, never becomes his memory.
+// projects.js and consolidation.js use the same check.
+const bareWords = (s) => String(s ?? '').toLowerCase().normalize('NFKC').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+export const QUOTE_MIN = 10;   // letters and digits: a couple of short words alone back nothing
+/** True when the quote is in one of the lines, word for word (case, marks and spacing aside). */
+export function quoteIsHis(quote, lines) {
+  const q = bareWords(quote);
+  if (q.length < QUOTE_MIN) return false;
+  return (Array.isArray(lines) ? lines : [lines]).some((l) => bareWords(l).includes(q));
+}
+/** Strongest first: a value his own line and a thread's report both back is his. */
+export const QUOTE_RANK = { he: 5, he_unsure: 4, note: 3, synced: 2, thread: 1 };
+/** Where a quote stands: the first of he, he_unsure, thread, synced, note whose lines hold it, or null. */
+export function quoteSource(quote, src = {}) {
+  for (const k of ['he', 'he_unsure', 'thread', 'synced', 'note']) if (quoteIsHis(quote, src[k] || [])) return k;
+  return null;
+}
+/** Setting quote_check: 'on' (default) leaves out what no quote backs, 'observe' only logs it, 'off'. */
+export function quoteCheckMode() {
+  try {
+    const v = String(get(`SELECT value FROM settings WHERE key = 'quote_check'`)?.value || 'on').replace(/^"|"$/g, '').trim().toLowerCase();
+    return v === 'off' || v === 'observe' ? v : 'on';
+  } catch { return 'on'; }
+}
+
 /** The project folder a thread ran in, as a name: "/home/x/Autokratia" -> "Autokratia". */
 export function projectOf(cwd) {
   const base = String(cwd || '').replace(/[\\/]+$/, '').split(/[\\/]/).pop() || '';
@@ -268,10 +300,14 @@ export async function gatherEvidence(name, aliases = [], { limit = EVIDENCE } = 
     const picked = [];
     for (const r of list) {
       let d = {}; try { d = JSON.parse(r.data); } catch { continue; }
-      let text = '', who = '';
-      if (r.event_type === 'UserPromptSubmit') { text = hisWords(d.prompt); who = 'He typed'; }
-      else if (r.event_type === 'Stop') { text = d.last_assistant_message || ''; who = 'His thread reported'; }   // marked as outside below
-      else if (r.event_type === 'RouterCommand') { text = d.text || ''; who = 'He said'; }
+      // bucket: whose words the line is, for the quote check (quoteSource). A spoken line is 'he'
+      // only when voice ID said it was his voice (voice_his, kept on every voice line since Dec 2).
+      let text = '', who = '', bucket = '';
+      if (r.event_type === 'UserPromptSubmit') { text = hisWords(d.prompt); who = 'He typed'; bucket = 'he'; }
+      else if (r.event_type === 'Stop') { text = d.last_assistant_message || ''; who = 'His thread reported'; bucket = 'thread'; }   // marked as outside below
+      else if (r.event_type === 'RouterCommand') { text = d.text || ''; who = 'He said'; bucket = d.voice_his === true ? 'he' : 'he_unsure'; }
+      // A row that came from another of his hubs (routes/sync.js import) says so, and is that hub's.
+      if (d._sync_source_org && bucket !== 'thread') { who += ' on another of his hubs'; bucket = 'synced'; }
       if (!text || !needles.some((n) => text.toLowerCase().includes(n))) continue;
       const clip = clipAround(text, needles);
       const key = clip.slice(0, 80);
@@ -280,7 +316,7 @@ export async function gatherEvidence(name, aliases = [], { limit = EVIDENCE } = 
       const score = (defines.test(clip) ? 3 : 0) + (who === 'He typed' ? 1 : 0) + (clip.length > 150 ? 0.5 : 0);
       // A thread's report may quote a page or an email: it goes to the writer marked (outside-text.js).
       const said = r.event_type === 'Stop' ? wrapOutside(clip, 'his thread', { id: oid }) : clip;
-      picked.push({ id: r.id, at: String(r.created_at), score, line: `[${String(r.created_at).slice(0, 10)}] ${who}: ${said}` });
+      picked.push({ id: r.id, at: String(r.created_at), score, bucket, clip, line: `[${String(r.created_at).slice(0, 10)}] ${who}: ${said}` });
     }
     return picked;
   };
@@ -300,7 +336,10 @@ export async function gatherEvidence(name, aliases = [], { limit = EVIDENCE } = 
       for (const b of buckets) if (k < b.length && out.length < limit - first.length) out.push(b[k]);
   }
   out.sort((a, b) => b.id - a.id);
-  return { first: first.map((p) => p.line), later: out.map((p) => p.line) };
+  // The lines given to the writer, by whose words they are, for the quote check.
+  const sources = { he: [], he_unsure: [], thread: [], synced: [] };
+  for (const p of [...first, ...out]) sources[p.bucket]?.push(p.clip);
+  return { first: first.map((p) => p.line), later: out.map((p) => p.line), sources };
 }
 
 // ── The note: one object per thing, the same keys for anyone ────────────────────────────
@@ -330,9 +369,11 @@ Fill in the note on "${name}" as ONE JSON object, from the notes only. Leave out
  "reach": ["channels to act on it: a thread, an email, a phone number"],
  "links": ["names of related things"],
  "private": true when it is about health, money or anything not to read out with other people around,
- "importance": 0 to 1, how much it matters to the owner now
+ "importance": 0 to 1, how much it matters to the owner now,
+ "said": [{"key": "what", "quote": "3 to 12 words copied exactly from the note line it comes from"}, {"key": "facts.<the detail>", "quote": "..."}]
 }
 "what" comes from how it first came up; "state", "as_of" and "next" from the latest notes.
+For every key you fill in (each fact on its own), add one "said" entry: "key" is the key's name (what, role, state, facts.color), never its value, and "quote" quotes the note line it comes from, word for word. Leave out any value you cannot quote.${old ? ' A value kept from the current note may quote the current note.' : ''} Lines that begin "His thread reported" are what the owner's assistants said, never the owner's own words.
 If the notes do not show what it is, reply with only: UNKNOWN
 If "${name}" is only a public topic the owner talked about (a country, a team, a brand, a news story) with no part in the owner's own life (no plan, person, work, purchase or trip of theirs tied to it), reply with only: PUBLIC
 ${old ? `\nThe current note (keep what is still true, update the rest):\n${JSON.stringify(old)}\n` : ''}
@@ -362,8 +403,91 @@ const cut = (v, n) => { const t = String(v ?? '').replace(/\s+/g, ' ').trim(); i
 const list = (v, n) => (Array.isArray(v) ? v : v == null || v === '' ? [] : [v]).slice(0, n);
 const dropEmpty = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => v));
 
-/** The model's reply made into a clean note object, or null. Unknown keys are dropped. */
-export function cleanThing(raw, name, evidence = '') {
+// The keys that say something about the thing, each needing a quote (name, kind, aliases,
+// importance and private say nothing on their own).
+const CLAIM_KEYS = ['what', 'role', 'who', 'where', 'when', 'state', 'next', 'needs', 'facts', 'reach', 'links'];
+
+/**
+ * The field a quote with no proper key backs (board 1102): a fact of that name, else the field whose
+ * value shares the most words (three letters or more) with what was written as the key, or with the
+ * quote when that names nothing. Needs every word of a short value or two words of a longer one.
+ */
+export function keyByValue(out, written, quote) {
+  const w = String(written ?? '').trim().toLowerCase();
+  if (out?.facts && typeof out.facts === 'object') {
+    const f = Object.keys(out.facts).find((x) => x.toLowerCase() === w);
+    if (f) return `facts.${f.toLowerCase()}`;
+  }
+  const words = (v) => new Set(bareWords(typeof v === 'string' ? v : JSON.stringify(v ?? '')).split(' ').filter((x) => x.length >= 3));
+  const said = new Set([...words(written), ...words(quote)]);
+  let best = null, bestN = 0;
+  const fields = [];
+  for (const k of CLAIM_KEYS) {
+    if (out?.[k] == null) continue;
+    if (k === 'facts' && typeof out.facts === 'object') { for (const [f, v] of Object.entries(out.facts)) fields.push([`facts.${f.toLowerCase()}`, v]); continue; }
+    fields.push([k, out[k]]);
+  }
+  for (const [k, v] of fields) {
+    const vw = words(v);
+    if (!vw.size) continue;
+    let n = 0;
+    for (const x of vw) if (said.has(x)) n++;
+    if (n >= Math.min(2, vw.size) && n > bestN) { best = k; bestN = n; }
+  }
+  return best;
+}
+
+/**
+ * The note's values checked against the writer's quotes (`said`: [{ key, quote }], board 1102).
+ * src: the lines given to the writer by whose words they are ({ he, he_unsure, thread, synced,
+ * note }); oldFrom: the old note's own `from`, so a value kept from it keeps where it came from.
+ * Returns { from, dropped }: from maps every key still backed ('facts.<detail>' for one fact) to
+ * where its quote stands; dropped lists the keys no quote backs, taken out of `out` unless keep.
+ */
+export function checkThingQuotes(out, said, src = {}, { oldFrom = {}, keep = false } = {}) {
+  const found = {};
+  for (const s of Array.isArray(said) ? said : []) {
+    let key = String(s?.key ?? '').trim().toLowerCase();
+    // The hub's writer often puts the value where the key's name goes ({"key": "Mochi is a spiky
+    // ball ...", "quote": "a spiky ball ..."}, Dec 10: every field of 10 notes unbacked). Such a
+    // quote backs the field whose value it describes, or a fact named without "facts.".
+    if (!CLAIM_KEYS.includes(key.split('.')[0])) key = keyByValue(out, key, s?.quote) || '';
+    const dot = key.indexOf('.');
+    const top = dot < 0 ? key : key.slice(0, dot);
+    if (!CLAIM_KEYS.includes(top)) continue;
+    const k = top === 'facts' && dot >= 0 ? `facts.${key.slice(dot + 1).trim()}` : top;
+    let where = quoteSource(s?.quote, src);
+    if (where === 'note') where = oldFrom?.[k] || oldFrom?.[top] || 'note';
+    if (where && (!found[k] || QUOTE_RANK[where] > QUOTE_RANK[found[k]])) found[k] = where;
+  }
+  const from = {}, dropped = [];
+  for (const k of CLAIM_KEYS) {
+    if (out[k] == null) continue;
+    if (k === 'facts' && typeof out.facts === 'object') {
+      for (const f of Object.keys(out.facts)) {
+        const fk = `facts.${f.toLowerCase()}`;
+        const where = found[fk] || found.facts;
+        if (where) from[fk] = where;
+        else { dropped.push(`facts.${f}`); if (!keep) delete out.facts[f]; }
+      }
+      if (!keep && !Object.keys(out.facts).length) delete out.facts;
+      continue;
+    }
+    if (found[k]) from[k] = found[k];
+    else { dropped.push(k); if (!keep) { delete out[k]; if (k === 'state') delete out.as_of; } }
+  }
+  return { from, dropped };
+}
+
+/** The note without its quote marks, as the writer and the quote check read it. */
+const withoutFrom = (o) => { if (!o) return o; const { from, ...rest } = o; return rest; };
+
+/**
+ * The model's reply made into a clean note object, or null. Unknown keys are dropped.
+ * check (board 1102): { he, he_unsure, thread, synced, note, oldFrom, observe }, the lines the
+ * writer was given; every value needs a quote found in them (checkThingQuotes). Null: no check.
+ */
+export function cleanThing(raw, name, evidence = '', check = null) {
   let o = raw;
   if (typeof raw === 'string') {
     const t = raw.trim();
@@ -412,6 +536,18 @@ export function cleanThing(raw, name, evidence = '') {
   const imp = Number(o.importance);
   out.importance = Number.isFinite(imp) ? Math.max(0, Math.min(1, imp)) : 0.5;
   dropTemplateText(out, bare);
+  if (check) {
+    const { from, dropped } = checkThingQuotes(out, o.said, check, { oldFrom: check.oldFrom, keep: !!check.observe });
+    // How many quotes the writer gave, and the first, so a writer that gives none or misquotes shows here.
+    if (dropped.length) {
+      const said = Array.isArray(o.said) ? o.said : [];
+      console.log(`[things] ${out.name}: no quote backs ${dropped.join(', ')}${check.observe ? ' (observe only, kept)' : ', left out'}; ${said.length} quotes given${said[0] ? `, first ${JSON.stringify(said[0]).slice(0, 120)}` : ''}`);
+    }
+    if (!check.observe) {
+      if (!out.what) return null;   // nothing quotable says what it is
+      out.from = from;
+    }
+  }
   return out;
 }
 
@@ -447,18 +583,20 @@ function dropTemplateText(out, bare) {
 export function renderThing(o, keys = null) {
   if (!o) return '';
   const want = (k) => !keys || keys.includes(k);
-  const parts = [`${o.name} (${o.kind || 'other'}): ${o.what}`];
+  // A value only his thread's report backs says so, never reads as his own words (board 1102).
+  const by = (k) => ({ thread: ' (his thread reported)', synced: ' (from another of his hubs)' })[o.from?.[k]] || '';
+  const parts = [`${o.name} (${o.kind || 'other'}): ${o.what}${by('what')}`];
   if (o.aliases?.length && want('aliases')) parts.push(`also called: ${o.aliases.join(', ')}`);
-  if (o.role && want('role')) parts.push(`role: ${o.role}`);
-  if (o.who?.length && want('who')) parts.push(`who: ${o.who.map((w) => [w.name, w.role && `(${w.role})`, w.reach && `via ${w.reach}`].filter(Boolean).join(' ')).join('; ')}`);
-  if (o.where && want('where')) parts.push(`where: ${o.where}`);
-  if (o.when?.length && want('when')) parts.push(`when: ${o.when.map((w) => [w.what, w.at, w.repeats && `(${w.repeats})`].filter(Boolean).join(' ')).join('; ')}`);
-  if (o.state && want('state')) parts.push(`state: ${o.state}${o.as_of ? ` (as of ${o.as_of})` : ''}`);
-  if (o.next?.length && want('next')) parts.push(`next: ${o.next.map((w) => w.what + (w.on ? ` (waiting on ${w.on})` : '')).join('; ')}`);
-  if (o.needs?.length && want('needs')) parts.push(`needs: ${o.needs.join(', ')}`);
-  if (o.facts && want('facts')) parts.push(`facts: ${Object.entries(o.facts).map(([k, v]) => `${k} ${v}`).join('; ')}`);
-  if (o.reach?.length && want('reach')) parts.push(`reach: ${o.reach.join(', ')}`);
-  if (o.links?.length && want('links')) parts.push(`links: ${o.links.join(', ')}`);
+  if (o.role && want('role')) parts.push(`role: ${o.role}${by('role')}`);
+  if (o.who?.length && want('who')) parts.push(`who: ${o.who.map((w) => [w.name, w.role && `(${w.role})`, w.reach && `via ${w.reach}`].filter(Boolean).join(' ')).join('; ')}${by('who')}`);
+  if (o.where && want('where')) parts.push(`where: ${o.where}${by('where')}`);
+  if (o.when?.length && want('when')) parts.push(`when: ${o.when.map((w) => [w.what, w.at, w.repeats && `(${w.repeats})`].filter(Boolean).join(' ')).join('; ')}${by('when')}`);
+  if (o.state && want('state')) parts.push(`state: ${o.state}${o.as_of ? ` (as of ${o.as_of})` : ''}${by('state')}`);
+  if (o.next?.length && want('next')) parts.push(`next: ${o.next.map((w) => w.what + (w.on ? ` (waiting on ${w.on})` : '')).join('; ')}${by('next')}`);
+  if (o.needs?.length && want('needs')) parts.push(`needs: ${o.needs.join(', ')}${by('needs')}`);
+  if (o.facts && want('facts')) parts.push(`facts: ${Object.entries(o.facts).map(([k, v]) => `${k} ${v}${by(`facts.${k.toLowerCase()}`)}`).join('; ')}`);
+  if (o.reach?.length && want('reach')) parts.push(`reach: ${o.reach.join(', ')}${by('reach')}`);
+  if (o.links?.length && want('links')) parts.push(`links: ${o.links.join(', ')}${by('links')}`);
   return parts.join('\n  ');
 }
 
@@ -493,13 +631,17 @@ export async function writeRecord(thing, { dry = false } = {}) {
   const aliases = (() => { try { return JSON.parse(thing.aliases || '[]'); } catch { return []; } })();
   const notes = await gatherEvidence(thing.name, aliases);
   if (notes.first.length + notes.later.length < 2) return null;
+  // The quote check (board 1102): the lines the writer gets, and the note as it stood.
+  const old = withoutFrom(oldObj(thing));
+  const mode = quoteCheckMode();
+  const check = mode === 'off' ? null : { ...notes.sources, note: old ? [JSON.stringify(old)] : [], oldFrom: oldObj(thing)?.from || {}, observe: mode === 'observe' };
   let text = '';
   const ac = new AbortController();
   _writing = ac;
   // Shown in the app's Running now card while it writes (jobs-running.js).
   jobStarted({ id: 'memory-notes', title: 'Memory notes', where: 'hub', detail: `writing the note on ${thing.name}`, waitsForTalk: true, ttlMs: 10 * 60_000 });
   try {
-    for await (const c of askAIStream(RECORD_PROMPT(thing.name, notes, oldObj(thing), ownerName()), { model: recordModel(), maxTokens: 500, timeout: 180000, caller: 'memory-things', signal: ac.signal, keepAlive: '10m' })) {
+    for await (const c of askAIStream(RECORD_PROMPT(thing.name, notes, old, ownerName()), { model: recordModel(), maxTokens: check ? 800 : 500, timeout: 180000, caller: 'memory-things', signal: ac.signal, keepAlive: '10m' })) {
       text += typeof c === 'string' ? c : (c?.text || '');
     }
     text = text.trim();
@@ -519,7 +661,7 @@ export async function writeRecord(thing, { dry = false } = {}) {
     if (!dry) run(`UPDATE memory_things SET record = NULL, obj = NULL, embedding = NULL, written_at = datetime('now','localtime'), written_mentions = mentions WHERE id = :id`, { ':id': thing.id });
     return { record: null, public: true };
   }
-  const obj = cleanThing(text, thing.name, [...notes.first, ...notes.later].map((n) => (typeof n === 'string' ? n : JSON.stringify(n))).join(' '));
+  const obj = cleanThing(text, thing.name, [...notes.first, ...notes.later].map((n) => (typeof n === 'string' ? n : JSON.stringify(n))).join(' '), check);
   if (!obj) return null;
   // The PUBLIC rule above, inside the long note prompt, was not followed: Lithuania was written up
   // again (2026-11-23). Asked alone, about the short note just written, it is one easy question.

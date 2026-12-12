@@ -1,6 +1,6 @@
 // The voice model says what he wants, in shadow (board 1192, round 35). Syrinx r35 learned a second
 // field, {"to": "pan", "want": "<label>", ...}, so one model step could pick the handler instead of
-// the regex gates (DESIGN: F:/pan-finetune/r35/DESIGN.md). Before it decides anything live, it only
+// the regex gates (DESIGN: <finetune>/r35/DESIGN.md). Before it decides anything live, it only
 // watches: after each of his turns, once he has gone quiet, r35 reads the same kind of prompt the
 // voice reader reads and says who the line was for and what he wanted. That is logged beside what
 // the hub really did (the turn's path), as a voice-timing row {stage: 'want_shadow'}. Nothing here
@@ -28,6 +28,7 @@ import { spawn } from 'child_process';
 import { existsSync, openSync } from 'fs';
 import { join, dirname } from 'path';
 import { getDataDir } from './platform.js';
+import { shadowSilence, useShadow, useLiveRead } from './turn-check.js';
 
 export const WANT_LABELS = ['answer', 'look', 'search', 'mute', 'timer', 'alarm', 'reminder', 'music', 'volume',
   'flashlight', 'open_app', 'settings', 'call', 'text', 'navigate', 'scroll', 'projects', 'none'];
@@ -49,6 +50,33 @@ export function wantMode() {
   const m = setting('voice_want').toLowerCase();
   return m === 'shadow' || m === 'bench' || m === 'all' ? m : 'off';
 }
+// The turn check waits for this shadow's p_pan before it calls a quiet turn a silence (board 1334).
+useShadow(() => wantMode() !== 'off');
+
+// Board 1334, log only (the owner's pick Dec 11): the moment a turn ends quiet for no reason that means
+// ΠAN was right to be quiet, the same reader reads it at once with LIVE_MS to answer, instead of after
+// QUIET_MS. One row {stage: 'want_live', p_pan, ms, reason}: whether a reading in time would have been
+// sure enough to break the silence. The shadow still reads the turn later as before. Nothing is said.
+const LIVE_MS = 2500;
+export async function liveQuietRead(turn, reason = null) {
+  const job = queue.find((j) => j.turn === turn);
+  if (!job) return null;
+  const t0 = Date.now();
+  let row;
+  try {
+    const signal = AbortSignal.timeout(LIVE_MS);
+    const base = await serverUp(signal);
+    if (!base) throw new Error('no want server');
+    const { to, pPan, want, pWant } = await readWant(base, job.prompt, signal);
+    row = { turn, device: job.device, stage: 'want_live', to, p_pan: pPan, want, p_want: pWant, reason, ms: Date.now() - t0 };
+  } catch (e) {
+    row = { turn, device: job.device, stage: 'want_live', reason, ms: Date.now() - t0, error: e?.name === 'TimeoutError' ? 'deadline' : String(e?.message || e).slice(0, 80) };
+  }
+  try { recordTiming(row); } catch {}
+  console.log(`[want-live] quiet turn: ${row.error ? `no read (${row.error})` : `to=${row.to} p_pan=${row.p_pan}`} in ${row.ms} ms (${reason || 'no reason'})`);
+  return row;
+}
+useLiveRead((turn, reason) => { if (wantMode() !== 'off') liveQuietRead(turn, reason).catch(() => {}); });
 export const wantPort = () => Number(setting('voice_want_port')) || 7794;
 const port = wantPort;
 /** How sure a label must be to pick the path (voice_want_bar, default 0.7, DESIGN.md). */
@@ -239,6 +267,7 @@ async function drain() {
       _last = { turn: job.turn, device: job.device, stage: 'want_shadow', to, p_pan: pPan, want, p_want: pWant, live_path: live,
         ms: Date.now() - t0, read, waited_s: Math.round((t0 - job.at) / 1000) };
       recordTiming(_last);
+      shadowSilence(job.turn, pPan);   // board 1334: silence on a line for ΠAN, by meaning
     } catch (e) {
       if (ac.signal.aborted) continue;   // a turn started: back to the top, it waits for quiet again
       queue.shift();

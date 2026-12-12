@@ -213,6 +213,38 @@ await test('mu-law decodes to the same values the old decoder made', async () =>
   eq(pcm.readInt16LE(6), 32124, '0x80 most positive');
 });
 
+// Board 1336 (car, Dec 8): long talk heard again from its start at every pause.
+await test('pauses with little new sound do not hear the line again', async () => {
+  const { store, heard, advance, tick } = world({ minNewBytes: 100 });
+  store.addChunk({ device: D, id: 'L', seq: 0, pcm: piece(40) });   // 80 bytes
+  await advance(300); await tick();
+  eq(heard.length, 1, 'first pause hears');
+  store.addChunk({ device: D, id: 'L', seq: 1, pcm: piece(10) });   // 20 new bytes
+  await advance(300); await tick();
+  eq(heard.length, 1, 'a pause after 20 new bytes waits');
+  store.addChunk({ device: D, id: 'L', seq: 2, pcm: piece(45) });   // 110 new bytes in all
+  await advance(300); await tick();
+  eq(heard.length, 2, 'enough new sound hears again');
+  store.addChunk({ device: D, id: 'L', seq: 3, pcm: piece(5), tail: true });
+  await tick();
+  eq(heard.length, 3, "the phone's tail always hears");
+});
+
+await test('one early hearing at a time; a pause during it hears the newest sound after', async () => {
+  let release;
+  const lens = [];
+  const { store, tick } = world({ transcribe: (pcm) => { lens.push(pcm.length); return new Promise((r) => { release = () => r('x'); }); } });
+  store.addChunk({ device: D, id: 'B', seq: 0, pcm: piece(10), tail: true });
+  await tick();
+  eq(lens.length, 1, 'tail hears');
+  store.addChunk({ device: D, id: 'B', seq: 1, pcm: piece(10), tail: true });
+  await tick();
+  eq(lens.length, 1, 'a second tail waits for the first hearing');
+  release(); await tick(); await tick();
+  eq(lens.length, 2, 'then hears once more');
+  eq(lens[1], 40, 'with all the sound');
+});
+
 console.log(`\n${passed} passed, ${failed} failed`);
 if (!failed) console.log('all passed');
 process.exit(failed ? 1 : 0);

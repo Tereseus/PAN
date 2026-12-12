@@ -6,4 +6,6 @@
     <cache-path name="updates" path="updates/" />
     <!-- "Send a report" (Settings): cacheDir/reports/pan-report.txt to the share sheet. -->
     <cache-path name="reports" path="reports/" />
+    <!-- A file from one of his computers (hub computer_show, board 1297): cacheDir/shown/ to its viewer. -->
+    <cache-path name="shown" path="shown/" />
 </paths>

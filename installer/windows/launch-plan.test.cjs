@@ -92,3 +92,26 @@ test('Ollama is told where its models are when PAN Setup chose the folder', () =
   assert.equal(launchPlan(linux, 'box', { HOME: '/home/sam' }, 'linux').ollama.env.OLLAMA_MODELS, '/home/sam/pan/ollama-models');
   assert.equal('OLLAMA_MODELS' in launchPlan({ ...linux, ollamaModels: undefined }, 'box', {}, 'linux').ollama.env, false);
 });
+
+test('the job queue runs only when Setup gave the install a Python (board 1355)', () => {
+  const W = require('path').win32;
+  const dir = W.join('C:', 'Users', 'sam', 'AppData', 'Local', 'PAN');
+  const base = { installDir: dir, version: 'v1' };
+  assert.equal(launchPlan(base, 'pc', {}, 'win32').pool, null);
+  const p = launchPlan({ ...base, python: W.join(dir, 'python', 'python.exe') }, 'pc', {}, 'win32');
+  assert.deepEqual(p.pool.args, [W.join(dir, 'app', 'v1', 'service', 'pool', 'pool_service.py')]);
+  assert.equal(p.pool.env.POOL_ROOT, W.join(dir, 'data', 'pool'));
+  const l = launchPlan({ installDir: '/home/sam/.local/share/pan', version: 'v1', python: '/home/sam/.local/share/pan/python/bin/python3' }, 'pc', {}, 'linux');
+  assert.equal(l.pool.args[0], '/home/sam/.local/share/pan/app/v1/service/pool/pool_service.py');
+});
+
+test('the letter box is shut in, and pan-link sends friends there (board 1398)', () => {
+  const p = launchPlan(config, 'SAMS-PC', { SystemRoot: 'C:\\Windows', SECRET_THING: 'x' });
+  assert.ok(p.letterbox.args.includes('--permission'));
+  assert.ok(p.letterbox.args.includes('--allow-fs-write=C:\\Users\\sam\\AppData\\Local\\PAN\\data\\letters'));
+  assert.ok(!p.letterbox.args.some((a) => a.startsWith('--allow-child-process') || a.startsWith('--allow-addons') || a.startsWith('--allow-worker')));
+  assert.equal(p.letterbox.env.SECRET_THING, undefined);
+  assert.deepEqual(p.link.args.slice(-4), ['--letter-box', 'http://127.0.0.1:7812', '--letter-secret-file', 'C:\\Users\\sam\\AppData\\Local\\PAN\\data\\letters\\.secret']);
+  assert.deepEqual(p.friends.args, ['friends', '--data', 'C:\\Users\\sam\\AppData\\Local\\PAN\\data\\friends']);
+  assert.equal(p.pan.env.PAN_FRIENDS_DIR, 'C:\\Users\\sam\\AppData\\Local\\PAN\\data\\friends');
+});

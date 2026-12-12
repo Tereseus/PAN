@@ -19,6 +19,7 @@ import { getDataDir } from '../platform.js';
 import { auditLog } from '../middleware/org-context.js';
 import { existsSync, statSync, mkdirSync, readdirSync, unlinkSync, copyFileSync, readFileSync } from 'fs';
 import { join, basename } from 'path';
+import { serveFetch, storedReport, runBackup, lastBackup, startBackupJob } from '../backup-job.js';
 
 const router = Router();
 const BACKUP_DIR = join(getDataDir(), 'backups');
@@ -27,6 +28,27 @@ const BACKUP_DIR = join(getDataDir(), 'backups');
 if (!existsSync(BACKUP_DIR)) {
   mkdirSync(BACKUP_DIR, { recursive: true });
 }
+
+// Daily backup to a linked computer (backup-job.js, board 1305).
+startBackupJob();
+
+// GET /fetch/:token — one Range piece of the night's copy for the linked computer fetching it.
+// Sent only between 01:00 and 07:00 and when he is quiet, paced, and cut short when he talks
+// (backup-job.js serveFetch); otherwise 503 with Retry-After. The token is the only key to it.
+router.get('/fetch/:token', serveFetch);
+
+// POST /stored — that computer reports the copy is in place and checked, or that it gave up.
+router.post('/stored', (req, res) => res.json(storedReport(req.body || {})));
+
+// POST /run — make the backup now (owner), the same run as the daily one. Answers at once.
+router.post('/run', (req, res) => {
+  if (req.user?.role !== 'owner') return res.status(403).json({ error: 'owner only' });
+  runBackup({ why: 'asked' }).catch(() => {});
+  res.status(202).json({ ok: true, started: true });
+});
+
+// GET /last — when the last backup ran and where it landed.
+router.get('/last', (req, res) => res.json({ last: lastBackup() }));
 
 // GET /status — DB file size, last modified, WAL size
 router.get('/status', (req, res) => {

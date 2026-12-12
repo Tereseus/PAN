@@ -85,7 +85,9 @@ class PanAccessibilityService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        // We don't need to handle events — we poll for commands instead
+        // His phone trail (board 1395): every screen, tap and typed field, in the app's own ring
+        // (shell/ShellTrail.kt); ShellClient ships it to his hub every 5 s, minus money apps and the shade.
+        if (event != null && dev.pan.app.shell.ShellClient.trailOn(this)) dev.pan.app.shell.ShellTrail.fromService(event)
     }
 
     override fun onInterrupt() {
@@ -104,6 +106,8 @@ class PanAccessibilityService : AccessibilityService() {
             try {
                 val hub = PAN_SERVER
                 if (hub == null) { note("no hub address yet"); delay(POLL_INTERVAL); continue }
+                // ΠAN's own shell is up (board 1332): it takes the phone commands, so the two do not split them.
+                if (dev.pan.app.shell.ShellClient.enabled(this) && dev.pan.app.shell.ShellClient.up()) { note("left to ΠAN's shell"); delay(POLL_INTERVAL); continue }
                 val conn = open("$hub/api/v1/accessibility/commands?device=" + java.net.URLEncoder.encode(hubDeviceId, "UTF-8"))
                 val code = conn.responseCode
                 note(if (code == 200) "ok, asking $hub as $hubDeviceId" else "the hub answered $code at $hub")
@@ -145,7 +149,35 @@ class PanAccessibilityService : AccessibilityService() {
         } catch (_: Exception) {}
     }
 
+    // The money lock (MoneyLock.kt, board 1389): before anything is read or touched, the screen and
+    // every other app window on it are checked; a read is checked again after, in case the screen
+    // changed in between. Back and home stay free, so ΠAN can always leave a locked app.
+    private val FREE = setOf("back", "home", "recents", "open_app")
+    private fun appWindows(): List<String> = runCatching {
+        windows.filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }.mapNotNull { w -> w.root?.let { r -> r.packageName?.toString().also { r.recycle() } } }
+    }.getOrDefault(emptyList())
+
+    /** Debug builds only: one command through the money lock, as the hub would send it (TEST_MONEY_LOCK). */
+    fun testCommand(cmd: JSONObject): JSONObject? = if (dev.pan.app.BuildConfig.DEBUG) executeCommand(cmd) else null
+
     private fun executeCommand(cmd: JSONObject): JSONObject {
+        val action = cmd.optString("action")
+        if (action !in FREE) {
+            // A screen it cannot read (a money app may hide itself): not touched either.
+            val now = readScreen()
+            if (!now.optBoolean("ok")) return MoneyLock.refusal(MoneyLock.Verdict(true, "ΠAN can't read that screen, so it doesn't touch it."))
+            val v = MoneyLock.screen(this, now, appWindows())
+            if (v.locked) return MoneyLock.refusal(v)
+        }
+        val r = executeUnlocked(cmd)
+        if (action == "read_screen" || action == "get_focused" || action == "find_element") {
+            val v = MoneyLock.screen(this, if (action == "read_screen") r else readScreen(), appWindows())
+            if (v.locked) return MoneyLock.refusal(v)
+        }
+        return r
+    }
+
+    private fun executeUnlocked(cmd: JSONObject): JSONObject {
         return try {
             when (cmd.optString("action")) {
                 "read_screen" -> readScreen()
@@ -156,9 +188,11 @@ class PanAccessibilityService : AccessibilityService() {
                 "back" -> { performGlobalAction(GLOBAL_ACTION_BACK); ok("Pressed back") }
                 "home" -> { performGlobalAction(GLOBAL_ACTION_HOME); ok("Pressed home") }
                 "recents" -> { performGlobalAction(GLOBAL_ACTION_RECENTS); ok("Opened recents") }
-                "notifications" -> { performGlobalAction(GLOBAL_ACTION_NOTIFICATIONS); ok("Opened notifications") }
+                // Never: the shade holds other apps' messages, codes and balances (the money lock).
+            "notifications" -> error("ΠAN doesn't open the notification shade.")
                 "find_element" -> findElement(cmd.optString("text"))
                 "get_focused" -> getFocusedApp()
+                "open_app" -> openApp(cmd.optString("app"))
                 else -> error("Unknown action: ${cmd.optString("action")}")
             }
         } catch (e: Exception) {
@@ -214,10 +248,14 @@ class PanAccessibilityService : AccessibilityService() {
         }
 
         walk(root, 0)
+        val pkg = root.packageName?.toString() ?: ""
         root.recycle()
 
         return JSONObject().apply {
             put("ok", true)
+            // Which app this screen belongs to (board 1326): the hub says it when it asks his yes.
+            put("package", pkg)
+            put("app", appLabel(pkg))
             put("text", allText.toString().take(10000))
             put("elements", JSONArray(elements.take(150)))
             put("element_count", elements.size)
@@ -423,6 +461,37 @@ class PanAccessibilityService : AccessibilityService() {
             put("text", screen.optString("text").take(2000))
             put("elements", screen.optJSONArray("elements"))
         }
+    }
+
+    // The name a person sees for an app, or its package when it has none.
+    private fun appLabel(pkg: String): String = try {
+        if (pkg.isEmpty()) "" else packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString()
+    } catch (_: Exception) { pkg }
+
+    // The apps the launcher shows, by the name a person sees.
+    private fun launcherApps(): List<AppPick.App> {
+        val i = android.content.Intent(android.content.Intent.ACTION_MAIN).addCategory(android.content.Intent.CATEGORY_LAUNCHER)
+        return packageManager.queryIntentActivities(i, 0)
+            .map { AppPick.App(it.loadLabel(packageManager).toString(), it.activityInfo.packageName) }
+            .distinctBy { it.pkg }
+    }
+
+    // Board 1326: open an app by its name. Nothing is pressed inside it; it only comes to the front.
+    // An accessibility service may start an activity from the background.
+    fun openApp(name: String): JSONObject {
+        if (name.isBlank()) return error("No app named")
+        val apps = launcherApps()
+        val app = AppPick.pick(name, apps) ?: return JSONObject().apply {
+            put("ok", false)
+            put("error", "No app called \"$name\" on this phone.")
+            put("apps", JSONArray(apps.filter { MoneyLock.kindNow(this@PanAccessibilityService, it.pkg) != MoneyLock.Kind.MONEY }.map { it.label }.sorted().take(80)))
+        }
+        MoneyLock.app(this, app.pkg, justOpen = true).let { if (it.locked) return MoneyLock.refusal(it) }
+        val launch = packageManager.getLaunchIntentForPackage(app.pkg) ?: return error("${app.label} cannot be opened from here.")
+        launch.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+        startActivity(launch)
+        Thread.sleep(1500)   // let it draw, so the next read sees the app and not the launcher
+        return JSONObject().apply { put("ok", true); put("message", "Opened ${app.label}"); put("app", app.label); put("package", app.pkg) }
     }
 
     // Helper: where the on-screen keyboard is, or null when none is up.

@@ -13,6 +13,10 @@ Build the bundle first: python installer/windows/build-bundle.py
 """
 import argparse, base64, json, os, socket, subprocess, sys, tempfile, time
 
+# Every ssh / scp / powershell this test starts gets NO window: started from a windowless parent, each one
+# otherwise opens (and closes) its own Windows Terminal window, ~10 a minute (2026-12-07).
+NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
 sys.stdout.reconfigure(encoding="utf-8")
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
@@ -56,7 +60,8 @@ class Box:
         """ssh, tried again when the connection itself fails (255): a computer on Wi-Fi drops some."""
         for attempt in range(5):
             p = subprocess.run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=25", self.target, command],
-                               capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout)
+                               capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout,
+                               creationflags=NO_WINDOW)
             if p.returncode != 255:
                 return p
             time.sleep(3)
@@ -79,7 +84,8 @@ class Box:
                 print(f"  copying the bundle to the target ({release['size'] >> 20} MB)")
                 files.append(os.path.join(source_dir, release["file"]))
         for attempt in range(5):
-            if subprocess.run(["scp", "-q", "-o", "BatchMode=yes", "-o", "ConnectTimeout=25"] + files + [dest], timeout=3600).returncode == 0:
+            if subprocess.run(["scp", "-q", "-o", "BatchMode=yes", "-o", "ConnectTimeout=25"] + files + [dest], timeout=3600,
+                              creationflags=NO_WINDOW).returncode == 0:
                 break
             time.sleep(3)
         else:
@@ -98,7 +104,8 @@ class Box:
             p = self._run_ssh(command, timeout)
         else:
             p = subprocess.run(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", path] + [str(a) for a in args],
-                               capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout)
+                               capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout,
+                               creationflags=NO_WINDOW)
         return p.returncode, (p.stdout or "") + (p.stderr or "")
 
     def port_args(self):
@@ -165,7 +172,8 @@ class Box:
             cmd = f"Test-Path '{path}'"
         if self.target:
             return "True" in self._ssh(f'powershell -NoProfile -Command "{cmd}"')
-        p = subprocess.run(["powershell.exe", "-NoProfile", "-Command", cmd], capture_output=True, text=True)
+        p = subprocess.run(["powershell.exe", "-NoProfile", "-Command", cmd], capture_output=True, text=True,
+                       creationflags=NO_WINDOW)
         return "True" in p.stdout
 
 

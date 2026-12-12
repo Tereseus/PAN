@@ -96,6 +96,9 @@ async function haFetch(path, { method = 'GET', body, timeoutMs = 10_000 } = {}) 
   }
 }
 
+/** HA's REST API as is (app-finder.js: its integrations and the setups it found by itself). */
+export const haApi = (path, opts) => haFetch(path, opts);
+
 /** Every entity HA knows about, normalised to the fields we care about. */
 export async function listEntities({ domain = null } = {}) {
   const states = await haFetch('/states');

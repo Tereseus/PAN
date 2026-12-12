@@ -31,8 +31,12 @@ assert.equal(readLine(JSON.stringify({ type: 'stream_event', event: { type: 'con
 assert.equal(readLine(JSON.stringify({ type: 'system', subtype: 'init' })), null);
 assert.equal(readLine(JSON.stringify({ type: 'assistant', message: { content: [{ type: 'text', text: 'Tokyo.' }] } })), null, 'the whole message is not a second copy');
 assert.deepEqual(readLine(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: 'Tokyo.', usage: { input_tokens: 9, output_tokens: 3 } })),
-  { kind: 'done', ok: true, usage: { input_tokens: 9, output_tokens: 3 }, text: 'Tokyo.' });
+  { kind: 'done', ok: true, usage: { input_tokens: 9, output_tokens: 3 }, text: 'Tokyo.', subtype: 'success', status: null });
 assert.equal(readLine(JSON.stringify({ type: 'result', subtype: 'error_during_execution', is_error: true })).ok, false);
+// Why it failed, for the warm-up's log line (Dec 12).
+assert.equal(readLine(JSON.stringify({ type: 'result', subtype: 'error_during_execution', is_error: true })).subtype, 'error_during_execution');
+// The plan's limit comes as status 429, never read from Claude's words (Dec 12).
+assert.equal(readLine(JSON.stringify({ type: 'result', subtype: 'success', is_error: true, api_error_status: 429, result: 'x' })).status, 429);
 assert.equal(readLine('not json'), null);
 assert.equal(readLine(''), null);
 
@@ -56,3 +60,32 @@ const bin = path.join('/usr/bin', 'claude');
 assert.deepEqual(findClaude({ PATH: '/usr/bin' }, (p) => p === bin, 'linux'), { cmd: bin, pre: [] });
 
 console.log('smart-ready ok');
+
+// A reply waits for a side job on the kept program (Dec 8): his reply waits for the talk sheet plan or
+// the share check, never the other way round.
+import { waitsForSide } from '../smart-ready.js';
+assert.equal(waitsForSide('router-smart-more', 'router-talk-sheet-plan'), true);
+assert.equal(waitsForSide('router-world-cloud', 'router-say-share'), true);
+assert.equal(waitsForSide('router-talk-sheet-plan', 'router-smart-more'), false);
+assert.equal(waitsForSide('router-smart-more', 'router-smart-more'), false);
+assert.equal(waitsForSide('router-talk-sheet-plan', 'router-talk-sheet-plan'), false);
+assert.equal(waitsForSide('router-smart-more', undefined), false);
+assert.equal(READY.SIDE_WAIT_MS, 1500);
+
+// Speed, Dec 8: long blocks a kept program already read are sent once.
+import { trimRepeats } from '../smart-ready.js';
+{
+  const bg = 'B'.repeat(500), notes = 'N'.repeat(450), rules = 'R'.repeat(600);
+  const seen = new Set();
+  const one = ['Today is Tuesday.', bg, notes, 'He just said: "first"', rules, 'Say it plainly.'].join('\n\n');
+  assert.equal(trimRepeats(one, seen), one, 'the first line goes whole');
+  const two = ['Today is Tuesday.', bg, 'M'.repeat(450), 'He just said: "second"', rules, 'Say it plainly.'].join('\n\n');
+  const sent = trimRepeats(two, seen);
+  assert.ok(!sent.includes(bg) && sent.includes('The same as in an earlier message'), 'the background goes as a pointer');
+  assert.ok(sent.includes('M'.repeat(450)), 'a changed block goes whole');
+  assert.ok(sent.includes(rules) && sent.includes('He just said: "second"'), 'the last three blocks always go');
+  assert.equal(trimRepeats(two, new Set()), two, 'a fresh program gets everything');
+  const blocks = [{ type: 'text', text: bg }];
+  assert.equal(trimRepeats(blocks, seen), blocks, 'content blocks (a photo) go as they are');
+}
+console.log('trimRepeats ok');

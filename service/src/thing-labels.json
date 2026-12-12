@@ -1,0 +1,56 @@
+{
+  "about": "Labelled lines for the shelf (intuition/shelf.js, thing-kind.js, Dec 8 2026). Each line is a thing's name and what its note says it is. 'name' is a particular thing in a person's life: a person, a place, a project, a device, a product, a company, a program, a game, a pet. 'word' is an ordinary word of the language that a note writer took for a name: a question word, a verb, a month or day, a filler phrase, a greeting, a general idea. A 'word' never goes on the shelf, so a world question is not taken for a question about his own things. Made-up lines only.",
+  "classes": { "name": "a particular thing in his life", "word": "an ordinary word, not a name" },
+  "lines": {
+    "en": {
+      "name": [
+        "Medallion: the wearable pendant he is designing",
+        "Kostas: a friend he knew from school",
+        "Bluebird: his small sailing boat",
+        "Harbor Lane: the street where his aunt lives",
+        "NovaBoard: the circuit board for his robot project",
+        "Riverside Cafe: the place he meets his sister",
+        "Zephyr: his laptop for travel",
+        "Ironclad: the strategy game he is making",
+        "Luna: the family's grey cat",
+        "Brightway Labs: the company that quotes his boards",
+        "Ubuntu: the operating system on his server",
+        "Max: his cousin who lives abroad",
+        "Peak Gym: the gym he goes to",
+        "Orbit: the app he is writing for notes",
+        "Granada: the city he visited last spring",
+        "Stratos: the drone he built",
+        "Taverna Nikos: his favourite restaurant",
+        "Helios: the solar controller in his house",
+        "Mira: a colleague at work",
+        "Pixel: the phone he carries"
+      ],
+      "word": [
+        "Want: to want",
+        "Where: a question word asking for a place",
+        "What's: a placeholder for ongoing discussion",
+        "December: a month in the year",
+        "Monday: a day of the week",
+        "Okay: a word to agree",
+        "Thing: something not named",
+        "Maybe: a word for not being sure",
+        "Hello: a greeting",
+        "Because: a word that gives a reason",
+        "Today: the present day",
+        "Something: an unnamed thing",
+        "Like: a filler word in speech",
+        "Go: to move somewhere",
+        "Why: asking for a reason",
+        "Yeah: a word for yes",
+        "Time: the passing of hours",
+        "Stuff: things in general",
+        "Next: what comes after",
+        "Know: to be aware of something"
+      ]
+    },
+    "el": {
+      "name": ["Ελένη: η αδερφή του", "Πήγασος: το σκάφος του φίλου του", "Ασπροχώρι: η περιοχή όπου μένει"],
+      "word": ["Θέλω: το ρήμα θέλω", "Πού: λέξη ερώτησης για τόπο", "Ναι: λέξη συμφωνίας", "Τώρα: αυτή τη στιγμή"]
+    }
+  }
+}

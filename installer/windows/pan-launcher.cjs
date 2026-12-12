@@ -116,7 +116,72 @@ function shutdown(code) {
 process.on('SIGINT', () => shutdown(0));
 process.on('SIGTERM', () => shutdown(0));
 
+function startAll() {
+  stopping = false;
+  // The letter box's secret, which pan-link sends with each letter (board 1398): made once.
+  try {
+    fs.mkdirSync(plan.friends.args[2], { recursive: true });
+    fs.mkdirSync(plan.letterbox.cwd, { recursive: true });
+    const sec = path.join(plan.letterbox.cwd, '.secret');
+    if (!fs.existsSync(sec)) fs.writeFileSync(sec, require('crypto').randomBytes(24).toString('base64url'), { mode: 0o600 });
+  } catch (e) { log(`letter box: ${e.message}`); }
+  start(plan.letterbox);
+  start(plan.friends);
+  if (plan.ollama) start(plan.ollama);
+  if (plan.pool) start(plan.pool);
+  start(plan.link);
+  start(plan.pan);
+}
+
+/** Stops this launcher's programs and resolves when they are gone (an update switching over). */
+function stopAll() {
+  stopping = true;
+  for (const child of children.values()) {
+    try {
+      if (WINDOWS) spawn('taskkill', ['/F', '/T', '/PID', String(child.pid)], { windowsHide: true, stdio: 'ignore' });
+      else process.kill(-child.pid, 'SIGTERM');
+    } catch {}
+  }
+  return new Promise((res) => {
+    const t0 = Date.now();
+    const tick = () => (children.size === 0 || Date.now() - t0 > 20000 ? setTimeout(res, 2000) : setTimeout(tick, 500));
+    tick();
+  });
+}
+
 log(`launcher ${process.pid} for ${installDir}, version ${config.version}`);
-if (plan.ollama) start(plan.ollama);
-start(plan.link);
-start(plan.pan);
+startAll();
+
+// Updating itself (pan-update.cjs, board 1399): a version on trial is watched here; otherwise a newer
+// signed release is looked for 10 minutes after start and every 6 hours, or at once when
+// <data>\update-now appears (PAN's "update now").
+let update = null;
+try { update = require('./pan-update.cjs'); } catch (e) { log(`update: not available (${e.message})`); }
+if (update) {
+  update.watchTrial(installDir, plan.healthUrl, log).catch((e) => log(`update: trial watch: ${e.message}`));
+  let busy = false;
+  const look = async (force = false) => {
+    if (busy || stopping) return;
+    busy = true;
+    try {
+      const v = await update.prepare(installDir, log, { force });
+      if (v) {
+        const r = await update.switchTo(installDir, v, {
+          stopOwn: stopAll,
+          startOwn: startAll,
+          releasePid: () => { try { fs.unlinkSync(pidPath); } catch {} },
+          takePid: () => fs.writeFileSync(pidPath, String(process.pid)),
+          log,
+        });
+        if (r === 'passed') { log('launcher: the new version runs now, this one leaves'); process.exit(0); }
+        // systemd starts run-pan.sh again, on the new version (pan-update.cjs, Linux).
+        if (r === 'restart') process.exit(update.SWITCH_EXIT);
+      }
+    } catch (e) { log(`update: ${e.message}`); }
+    busy = false;
+  };
+  setTimeout(() => look(), 10 * 60_000);
+  setInterval(() => look(), 6 * 60 * 60_000);
+  const nowFile = path.join(plan.dataDir, 'update-now');
+  setInterval(() => { if (fs.existsSync(nowFile)) { try { fs.unlinkSync(nowFile); } catch {} look(true); } }, 30_000);
+}

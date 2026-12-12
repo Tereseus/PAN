@@ -292,7 +292,17 @@ try {
         if ($oldConfig.ollamaInstalledBySetup) { $config.ollamaInstalledBySetup = $true }
         if ($oldConfig.modelsAdded) { $config.modelsAdded = @($oldConfig.modelsAdded) }
         if ($oldConfig.llamaServer -and (Test-Path ([string]$oldConfig.llamaServer))) { $config.llamaServer = [string]$oldConfig.llamaServer }
+        if ($oldConfig.python -and (Test-Path ([string]$oldConfig.python))) { $config.python = [string]$oldConfig.python }
     }
+    # Updating itself (pan-update.cjs, board 1399): the release key's public half from this bundle, and
+    # where to look for newer releases (the web address Setup took this one from, or the one the bundle names).
+    $pubFile = Join-Path $target "launcher\release-key.pub"
+    if (Test-Path $pubFile) { $config.release_key = (Get-Content $pubFile -Raw).Trim() }
+    $srcFile = Join-Path $target "launcher\update-source.txt"
+    if ($Source -match '^https?://') { $config.update_source = $Source.TrimEnd('/') }
+    elseif (Test-Path $srcFile) { $config.update_source = (Get-Content $srcFile -Raw).Trim() }
+    if ($oldConfig -and $oldConfig.bad_versions) { $config.bad_versions = @($oldConfig.bad_versions) }
+    if ($oldConfig -and $oldConfig.updates) { $config.updates = [string]$oldConfig.updates }
     Copy-Item (Join-Path $target "setup\pan-uninstall.ps1") (Join-Path $InstallDir "uninstall.ps1") -Force
 
     # The firewall: one rule, PAN Link's UDP port. PAN's own ports stay on this computer.
@@ -682,7 +692,90 @@ try {
     # the sign in, and only the person can do that, in their own browser. Setup never sees a
     # password or a key. In a test (-Quiet), over a remote session or with -NoClaude this
     # step only says how things stand.
-    Step "claude" "Connecting the smart model (Claude)"
+    $smartApi = "http://127.0.0.1:{0}/api/v1/setup/smart-model" -f $Port
+    function Get-SmartChoices {
+        try { return ((Invoke-WebRequest -Uri ($smartApi + "/choices") -UseBasicParsing -TimeoutSec 30).Content | ConvertFrom-Json) } catch { return $null }
+    }
+    function Save-SmartModel($id) {
+        if (-not $id) { return $null }
+        try {
+            $body = @{ id = [string]$id } | ConvertTo-Json
+            return ((Invoke-WebRequest -Uri $smartApi -Method Put -ContentType "application/json" -Body $body -UseBasicParsing -TimeoutSec 30).Content | ConvertFrom-Json).current
+        } catch { return $null }
+    }
+    function Pick-One($rows, $what) {
+        if ($rows.Count -eq 1) { return $rows[0] }
+        for ($i = 0; $i -lt $rows.Count; $i++) { Say ("     {0}. {1}" -f ($i + 1), $rows[$i].name) }
+        $n = 0
+        if ([int]::TryParse((Read-Host ("  Which {0} (1 to {1})" -f $what, $rows.Count)), [ref]$n) -and $n -ge 1 -and $n -le $rows.Count) { return $rows[$n - 1] }
+        return $rows[0]
+    }
+    # The smart model screen. Returns "claude" (sign in next), the saved id, "none", or $null when
+    # PAN did not answer (then the Claude sign in runs as before).
+    function Ask-SmartModel {
+        $ch = Get-SmartChoices
+        if ($null -eq $ch) { return $null }
+        $plans = @($ch.choices | Where-Object { ([string]$_.id).StartsWith("cli:") })
+        $locals = @($ch.choices | Where-Object { $_.kind -eq "local" })
+        Say ""
+        Say "  Pick a smart model for hard questions."
+        Say "  PAN answers most things on your own computer. For hard questions, like advice, long"
+        Say "  explanations, writing, or a problem told over several sentences, it asks a smart model."
+        Say "  It is always your own. You can skip this and add one later in the app."
+        Say ""
+        Say "  1. A plan you already have: Claude comes with PAN$(if ($plans.Count) { ', and ' + (($plans | ForEach-Object { $_.name }) -join ', ') + ' is signed in here' })."
+        Say "     Uses the plan you pay for now. Your hard questions go to that company."
+        Say "  2. Connect OpenRouter. Needs an OpenRouter account with credit; you pay per question."
+        Say "     Your hard questions go to OpenRouter and the model's company."
+        if ($locals.Count) { Say ("  3. Your own big model: {0}. Nothing leaves your home." -f (($locals | ForEach-Object { $_.name }) -join ', ')) }
+        else { Say "  3. Your own big model: none on this computer. It needs a desktop with a strong graphics card"; Say "     (24 GB of its own memory runs a model of about 30 billion parameters). Nothing leaves your home." }
+        Say "  4. Not now. PAN still does everything else, and says plainly when a question needs a smart model."
+        $ans = [string](Read-Host "  Your pick (1 to 4)")
+        switch ($ans.Trim()) {
+            "1" {
+                if (-not $plans.Count) { return "claude" }
+                $rows = @([pscustomobject]@{ id = "claude"; name = "Claude (comes with PAN)" }) + $plans
+                $p = Pick-One $rows "plan"
+                if ($p.id -eq "claude") { return "claude" }
+                $saved = Save-SmartModel $p.id
+                if ($saved) { $script:Result.smartModel = $saved; Say ("  Hard questions go to {0}." -f $p.name) }
+                return $saved
+            }
+            "2" {
+                Say "  Your browser opens OpenRouter: sign in there and approve. You can set a credit limit on that page."
+                Say "  PAN never sees your password. Setup waits up to 5 minutes."
+                Start-Process ("http://localhost:{0}/api/v1/setup/smart-model/openrouter/start" -f $Port)
+                $deadline = (Get-Date).AddMinutes(5)
+                while ((Get-Date) -lt $deadline) {
+                    Start-Sleep -Seconds 3
+                    $c = Get-SmartChoices
+                    if ($c -and $c.openrouter.connected) {
+                        $or = $c.choices | Where-Object { $_.kind -eq "openrouter" } | Select-Object -First 1
+                        $saved = Save-SmartModel $or.id
+                        if ($saved) { $script:Result.smartModel = $saved; Say ("  OpenRouter is connected. Hard questions go to {0}." -f $or.name) }
+                        return $saved
+                    }
+                }
+                Warn "OpenRouter was not connected. You can connect it later in the app, under Smart model."
+                return $null
+            }
+            "3" {
+                if (-not $locals.Count) { Say "  There is no big model on this computer yet, so nothing was picked. You can add one later in the app."; return (Save-SmartModel "none") }
+                $p = Pick-One $locals "model"
+                $saved = Save-SmartModel $p.id
+                if ($saved) { $script:Result.smartModel = $saved; Say ("  Hard questions go to {0}, on your own computer." -f $p.name) }
+                return $saved
+            }
+            default {
+                $saved = Save-SmartModel "none"
+                $script:Result.smartModel = $saved
+                Say "  Not now. You can pick one later in the app, under Smart model."
+                return "none"
+            }
+        }
+    }
+
+    Step "claude" "Picking the smart model"
     $cli = Join-Path $target "service\node_modules\@anthropic-ai\claude-agent-sdk\cli.js"
     $claudeState = "missing"
     if (-not (Test-Path $cli)) {
@@ -701,7 +794,12 @@ try {
         $ErrorActionPreference = "Stop"
         $signedIn = ($null -ne $st -and $st.loggedIn -eq $true)
         $canAsk = (-not $Quiet) -and (-not $NoClaude) -and (-not $env:SSH_CONNECTION) -and [Environment]::UserInteractive
-        if (-not $signedIn -and $canAsk) {
+        # The person picks (board 1307, install plan 3a): a plan they already have, OpenRouter, their own
+        # big model, or not now. The same choices and the same setting as the app's Smart model screen
+        # (routes/smart-model.js). "claude" means: sign in below, then save Claude.
+        $pick = $null
+        if ($canAsk) { $pick = Ask-SmartModel }
+        if (-not $signedIn -and $canAsk -and ($null -eq $pick -or $pick -eq "claude")) {
             Say "  PAN talks, listens and remembers by itself. For the hard work (acting for you,"
             Say "  long questions, code) it uses Claude, with your own Claude account."
             Say "  Your browser opens now: sign in there. PAN never sees your password."
@@ -715,6 +813,10 @@ try {
         if ($signedIn) {
             $claudeState = "connected"
             Say "  Claude is connected."
+            if ($pick -eq "claude") {
+                $saved = Save-SmartModel ((Get-SmartChoices).choices | Where-Object { ([string]$_.id).StartsWith("anthropic:") } | Select-Object -First 1).id
+                if ($saved) { $script:Result.smartModel = $saved; Say "  Hard questions go to Claude." }
+            }
             # PAN joins the person's Claude as a tool server, so Claude can use PAN's memory.
             # Only for the real install, and never over an entry that is already there.
             if ($IsDefaultDir -and -not $Dev) {
@@ -730,6 +832,9 @@ try {
                 } else { Say "  Claude already knows PAN." }
                 $ErrorActionPreference = "Stop"
             }
+        } elseif ($null -ne $pick -and $pick -ne "claude") {
+            # Another smart model was picked above: Claude's sign in does not matter here.
+            $claudeState = if ($null -eq $st) { "unknown" } else { "signed_out" }
         } elseif ($null -eq $st) {
             $claudeState = "unknown"
             Warn "Claude did not answer, so Setup cannot tell whether it is signed in."
@@ -749,6 +854,77 @@ try {
     }
     Get-ChildItem $dl -File | Where-Object { $_.Name -ne $release.file } | ForEach-Object { try { Remove-Item $_.FullName -Force } catch {} }
 
+    # 6b. The computer pool's job queue needs a Python (board 1355): its own, inside the install
+    # folder, made by uv (checked against its published SHA-256, the same uv as the translator).
+    # Standard library only, no packages. A failure here is a warning; PAN runs without the pool.
+    if (-not $NoStart) {
+        try {
+            if (-not ($config.python -and (Test-Path ([string]$config.python)))) {
+                Step "pool" "Getting a small Python for the computer pool"
+                $cat = Get-Content (Join-Path $target "service\model-set.json") -Raw | ConvertFrom-Json
+                $uvInfo = $cat.translator.uv.windows
+                $curl = Join-Path $env:SystemRoot "System32\curl.exe"
+                $uvZip = Join-Path $dl "uv-pool.zip"
+                & $curl -L --fail --retry 5 -sS -o $uvZip ([string]$uvInfo.url)
+                if ($LASTEXITCODE -ne 0) { throw "uv did not download (curl $LASTEXITCODE)" }
+                if ((Get-FileHash $uvZip -Algorithm SHA256).Hash -ine [string]$uvInfo.sha256) { Remove-Item $uvZip -Force; throw "uv did not match what its makers published" }
+                $pyRoot = Join-Path $InstallDir "python"
+                $uvDir = Join-Path $pyRoot "uv"
+                New-Item -ItemType Directory -Path $uvDir -Force | Out-Null
+                & (Join-Path $env:SystemRoot "System32\tar.exe") -xf $uvZip -C $uvDir
+                $uv = Join-Path $uvDir "uv.exe"
+                $env:UV_PYTHON_INSTALL_DIR = Join-Path $pyRoot "versions"
+                $env:UV_CACHE_DIR = Join-Path $pyRoot "cache"
+                $env:UV_NO_PROGRESS = "1"
+                $venv = Join-Path $pyRoot "pool"
+                $p = Start-Process -FilePath $uv -ArgumentList @("venv", "--python", [string]$cat.translator.python, $venv) -Wait -PassThru -NoNewWindow -RedirectStandardOutput (Join-Path $dl "uv-pool.out.log") -RedirectStandardError (Join-Path $dl "uv-pool.err.log")
+                if ($p.ExitCode -ne 0) { throw "uv could not make the Python (code $($p.ExitCode))" }
+                Remove-Item (Join-Path $pyRoot "cache") -Recurse -Force -ErrorAction SilentlyContinue
+                Remove-Item $uvZip -Force -ErrorAction SilentlyContinue
+                $config.python = Join-Path $venv "Scripts\python.exe"
+                WriteText $configPath ($config | ConvertTo-Json)
+                # The launcher reads install.json when it starts: start it again so the queue runs now.
+                Stop-Tree $InstallDir
+                Start-Detached $conhost ('--headless "{0}" "{1}" "{2}"' -f $nodeExe, $launcher, $InstallDir)
+                $deadline = (Get-Date).AddSeconds($StartTimeoutSec)
+                while ((Get-Date) -lt $deadline -and -not (Health $Port)) { Start-Sleep -Seconds 2 }
+                Say "  The computer pool's job queue will start with PAN."
+            }
+        } catch { Warn ("The computer pool's job queue was not set up: " + $_.Exception.Message) }
+    }
+
+    # 7. The phone over the cable (board 1338): only when a phone is plugged in with USB debugging
+    # already on (Windows shows its ADB interface). Then adb comes from Google's own download, the
+    # app goes on from this computer's PAN, and PAN's shell starts with no pairing code. Never asks
+    # anyone to turn debugging on; anything that fails here is a warning, never a failed Setup.
+    if (-not $NoStart -and -not $Quiet) {
+        try {
+            $adbIf = @(Get-PnpDevice -PresentOnly -ErrorAction SilentlyContinue | Where-Object { $_.FriendlyName -match 'ADB Interface' })
+            if ($adbIf.Count) {
+                Step "phone" "A phone is plugged in with USB debugging on: putting PAN on it"
+                $tools = Join-Path $InstallDir 'tools'
+                $adb = Join-Path $tools 'platform-tools\adb.exe'
+                if (-not (Test-Path $adb)) {
+                    New-Item -ItemType Directory -Force $tools | Out-Null
+                    $zip = Join-Path $tools 'platform-tools.zip'
+                    Invoke-WebRequest -UseBasicParsing -Uri 'https://dl.google.com/android/repository/platform-tools-latest-windows.zip' -OutFile $zip -TimeoutSec 600
+                    Expand-Archive -Path $zip -DestinationPath $tools -Force
+                    Remove-Item $zip -Force
+                }
+                $cable = Join-Path $PSScriptRoot 'phone-over-cable.ps1'
+                if (-not (Test-Path $cable)) { $cable = Join-Path $InstallDir (Join-Path 'app' (Join-Path $version (Join-Path 'setup' 'phone-over-cable.ps1'))) }
+                . $cable
+                # The app this PAN hands out says its own name (the public one, or the owner's test build).
+                $appName = 'com.thepanproject.pan'
+                try { $v = Invoke-RestMethod -UseBasicParsing -Uri ("http://127.0.0.1:{0}/api/v1/apk/version" -f $Port) -TimeoutSec 20; if ($v.applicationId) { $appName = [string]$v.applicationId } } catch {}
+                $ph = Set-PhoneOverCable -Adb $adb -Apk ("http://127.0.0.1:{0}/apk/latest?direct=1" -f $Port) -Package $appName
+                $script:Result.phone = $ph
+                if ($ph.shell) { Say "  PAN is on your phone and can use its apps. Open it and scan the code below." }
+                elseif ($ph.note) { Warn ("Phone: " + $ph.note) }
+            }
+        } catch { Warn ("The phone step did not finish: " + $_.Exception.Message) }
+    }
+
     $script:Result.ok = $true
     $script:Result.step = "done"
     $script:Result.pairUrl = "http://127.0.0.1:{0}/pair/" -f $Port
@@ -759,7 +935,7 @@ try {
     Say "PAN is installed."
     if (-not $NoStart) {
         Say ("Next: open the PAN app on your phone and scan the code on this page: " + $script:Result.pairUrl)
-        if (-not $Quiet) { Start-Process $script:Result.pairUrl }
+        if (-not $Quiet) { try { Start-Process $script:Result.pairUrl } catch { Say "  (Your browser did not open by itself: open that page in it.)" } }
     }
     exit 0
 } catch {

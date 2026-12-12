@@ -360,6 +360,16 @@ let _wellbeing = null;  // { state, at, detail }
 
 export function resetReader() { _mood = null; _wellbeing = null; }
 
+// A line's mood by meaning (mood-meaning.js moodOf, board 1325): { label, lead } once read, null
+// until then. A plain line (calm) counts a little toward calm; another mood counts as a strong cue,
+// stronger the more it leads calm. Its evidence is the line itself.
+export function meaningScores(text, moodOf) {
+  const m = moodOf(text);
+  if (!m) return { scores: {}, hits: [] };
+  if (m.label === 'calm') return { scores: { calm: 0.3 }, hits: [] };
+  return { scores: { [m.label]: Math.min(1, 0.6 + 4 * (m.lead || 0)) }, hits: [{ label: m.label, cue: String(text).trim().slice(0, 40) }] };
+}
+
 function heldScore(h, now, fadeMs) {
   if (!h) return 0;
   const age = now - h.at;
@@ -380,6 +390,7 @@ function quote(s) { return `"${String(s).slice(0, 40)}"`; }
  *   awakeSince,          epoch ms his current waking stretch began (index.js), or null
  *   activity, focus,     the snapshot's strings, for focused / relaxed
  *   dictating,           he is talking to Claude, not PAN
+ *   moodOf,              text -> { label, lead } | null: each line's mood by meaning (mood-meaning.js)
  * }
  */
 export function readHim(input = {}) {
@@ -404,7 +415,8 @@ export function readHim(input = {}) {
   let emergency = null, unwellWhy = null, confused = 0, urgentCue = false, repeated = false;
   lines.forEach((l, i) => {
     const w = Math.pow(0.5, Math.max(0, now - l.at - LINE_FULL_MS) / LINE_HALF_LIFE_MS);
-    const { scores, hits } = cueScores(l.human);
+    // By meaning when Intuition gives the reading (index.js), never the word table (board 1325).
+    const { scores, hits } = input.moodOf ? meaningScores(l.human, input.moodOf) : cueScores(l.human);
     for (const [k, v] of Object.entries(scores)) agg[k] = (agg[k] || 0) + v * w;
     for (const h of hits) (evidence[h.label] ||= []).push(h.cue);
     if (!emergency && now - l.at <= 10 * MIN) emergency = firstPersonEmergency(l.human);

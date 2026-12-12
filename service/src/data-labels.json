@@ -1,0 +1,60 @@
+{
+  "about": "Labelled lines for data-ask.js (board 1314, Dec 8 2026). A line that comes with live data (the weather now and the forecast, a price now, a clock) goes to a short prompt with that data. 'now' is a line today's data answers: the weather now or soon, the forecast, a price or rate now, the time somewhere. 'beyond' needs more than today's data: the past (last year, records, history), how now compares with normal or other years, why something happens, a trend over time, a claim to check against facts. 'beyond' lines go to the world path with its web lookup. Made-up lines only, never his real words.",
+  "classes": { "now": "today's live data answers it", "beyond": "needs history, comparison or facts beyond today's data" },
+  "lines": {
+    "en": {
+      "now": [
+        "What's the weather like right now?",
+        "Is it going to rain this afternoon?",
+        "How cold is it outside?",
+        "Do I need a jacket today?",
+        "What's the forecast for tomorrow?",
+        "Will it be windy at the beach later?",
+        "What's the temperature in Lisbon now?",
+        "Is it snowing up in the mountains today?",
+        "When does the sun set tonight?",
+        "How hot will it get this weekend?",
+        "Is there a storm coming tonight?",
+        "What's the humidity right now?",
+        "Should I bring an umbrella to work?",
+        "What's the dollar to euro rate today?",
+        "How much is bitcoin right now?",
+        "What time is it in Tokyo?",
+        "Is it clear enough to see stars tonight?",
+        "What will the weather be when I land in Boston?",
+        "Is it below freezing this morning?",
+        "How much rain are we getting this week?"
+      ],
+      "beyond": [
+        "Did the cold start sooner than usual this year?",
+        "Is this winter colder than last winter?",
+        "Was last December this rainy too?",
+        "What's the coldest it has ever been here?",
+        "Is this heat normal for this time of year?",
+        "Has it been warmer than average this month?",
+        "Why is it so windy here every spring?",
+        "Are summers here getting hotter every year?",
+        "When did it last snow in this town?",
+        "How much did it rain here last year in total?",
+        "Is it true that this was the hottest year on record?",
+        "Did winter come late last year?",
+        "How does this autumn compare with ten years ago?",
+        "Was the euro higher than the dollar five years ago?",
+        "Why do prices go up every winter?",
+        "Is it usual to have fog here in December?",
+        "What was the weather like on this day last year?",
+        "Are storms here stronger than they used to be?",
+        "Why does it rain more on the coast than inland?",
+        "Has the lake ever frozen over?"
+      ]
+    },
+    "el": {
+      "now": ["Τι καιρό κάνει τώρα;", "Θα βρέξει το απόγευμα;", "Πόσο κρύο κάνει έξω;", "Τι λέει η πρόγνωση για αύριο;", "Χρειάζομαι ομπρέλα σήμερα;", "Πόσους βαθμούς έχει στην Αθήνα τώρα;"],
+      "beyond": ["Ήρθε νωρίτερα ο χειμώνας φέτος;", "Είναι πιο κρύος αυτός ο χειμώνας από τον περσινό;", "Είναι φυσιολογική αυτή η ζέστη για την εποχή;", "Πόσο έβρεξε πέρσι συνολικά;", "Ποια ήταν η πιο κρύα μέρα που έχει καταγραφεί εδώ;", "Γίνονται τα καλοκαίρια όλο και πιο ζεστά;"]
+    },
+    "ja": {
+      "now": ["今の天気はどう？", "午後は雨が降る？", "外はどのくらい寒い？", "明日の天気予報は？", "今日は傘がいる？", "東京は今何度？"],
+      "beyond": ["今年は冬が早く来た？", "今年の冬は去年より寒い？", "この暑さはこの時期として普通？", "去年は全部でどのくらい雨が降った？", "ここで一番寒かった記録は？", "夏は年々暑くなっている？"]
+    }
+  }
+}

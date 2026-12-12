@@ -1,7 +1,7 @@
 // node --test service/src/__tests__/tiers.test.js
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { tierSpeeds, shortName, benchFor, hubRows, turnBreakdown } from '../tiers.js';
+import { tierSpeeds, shortName, benchFor, hubRows, turnBreakdown, trialResult, TRY_LINES } from '../tiers.js';
 
 const NOW = Date.UTC(2026, 10, 28, 20);
 const L = (o) => JSON.stringify(o);
@@ -92,4 +92,10 @@ test('where a turn\'s time goes: parts per model and reading and writing speed (
   assert.equal(m.write_per_s, 30);
   assert.equal(m.read_per_s, Math.round(1300 / 4), 'read ahead counts for speed, not for the turn\'s reading');
   assert.equal(target.write_per_s, 30);
+});
+
+test('a model tried before a switch: lines answered and their average first word (board 1132)', () => {
+  assert.deepEqual(trialResult([800, null, 1200], 3), { answered: 2, of: 3, avg_ms: 1000 });
+  assert.deepEqual(trialResult([null, null], 2), { answered: 0, of: 2, avg_ms: null });
+  assert.ok(TRY_LINES.length >= 3 && TRY_LINES.every((l) => typeof l === 'string' && l.endsWith('?') || l.endsWith('.')));
 });

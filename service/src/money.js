@@ -70,6 +70,8 @@ const nounOf = (code) => {
   const bare = NAMES.findIndex(([n]) => n === 'dollars?|bucks?');
   NAMES.splice(bare, 0, ...rows);
 })();
+// Currency codes that are also everyday words: said in small letters they are the word.
+const WORD_CODES = new Set(['ALL', 'TRY', 'TOP', 'CUP', 'MOP', 'PEN', 'GEL', 'MAD', 'BAM', 'SOS', 'BOB', 'RUB', 'COP', 'CAD', 'PHP', 'NAD', 'ERN']);
 const SYMBOLS = { '$': 'USD', '€': 'EUR', '£': 'GBP', '¥': 'JPY', '₹': 'INR', '₩': 'KRW' };
 const NAME_RE = new RegExp(`\\b(?:${NAMES.map(([n]) => n).join('|')})\\b`, 'gi');
 const NAME_TESTS = NAMES.map(([pattern, code]) => [new RegExp(`^(?:${pattern})$`), code]);
@@ -151,6 +153,11 @@ function mentionsAt(text, home) {
   for (const m of line.matchAll(NAME_RE)) {
     const code = codeOf(m[0], home);
     if (!code) continue;
+    // "it won't" is not the won, and a code that is also a word ("all", "try", "top") is money only
+    // in capitals: "That all depends on the shop ... it won't get cheaper" was read as won to
+    // Albanian lek, and a rate was the whole answer (ΠAN, Dec 10).
+    if (code === 'KRW' && /^won$/i.test(m[0]) && /^['\u2019]/.test(line.slice(m.index + m[0].length))) continue;
+    if (WORD_CODES.has(code) && m[0].toUpperCase() === code && m[0] !== code) continue;
     // Pounds of weight are not money: "a pound of flour", "I lost ten pounds", "180 pounds in kilos".
     if (code === 'GBP' && /^(?:pounds?)$/i.test(m[0]) && (/^\s+of\b/i.test(line.slice(m.index + m[0].length)) || WEIGHT.test(line))) continue;
     // The number just before the name: as many number words (or digits) as sit there.

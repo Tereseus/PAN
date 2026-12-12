@@ -3,7 +3,7 @@
 // (car, Nov 24 and 25). Runs standalone, no server needed.
 // Usage: node service/src/__tests__/turn-slots.test.js
 
-import { turnSlots } from '../turn-slots.js';
+import { turnSlots, isScrap } from '../turn-slots.js';
 
 let passed = 0;
 let failed = 0;
@@ -109,6 +109,33 @@ test('release does not unregister a newer turn', () => {
   slots.open({ streamKey: KEY, sentAt: 2000, controller: b });
   sa.release();
   eq(streams.get(KEY).controller, b, 'newer still registered');
+});
+
+test('a two word scrap does not cancel the question in flight (car, Dec 11)', () => {
+  const { streams, slots } = fresh();
+  const a = new AbortController(), b = new AbortController();
+  slots.open({ streamKey: KEY, sentAt: 1000, controller: a });
+  const sb = slots.open({ streamKey: KEY, sentAt: 2000, scrap: isScrap('as we'), controller: b });
+  eq(a.signal.aborted, false, 'question still running');
+  eq(sb.promoted, false, 'scrap is tentative');
+  eq(streams.get(KEY).controller, a, 'question keeps the key');
+  sb.promote();
+  eq(a.signal.aborted, true, 'a scrap that got a real reply takes over');
+});
+
+test('a scrap with nothing in flight is a normal turn', () => {
+  const { slots } = fresh();
+  const sb = slots.open({ streamKey: KEY, sentAt: 2000, scrap: true, controller: new AbortController() });
+  eq(sb.promoted, true, 'normal');
+});
+
+test('which lines are scraps', () => {
+  eq(isScrap('as we'), true, 'two words');
+  eq(isScrap('Try again.'), true, 'short retry waits for its reply before cancelling');
+  eq(isScrap('Stop.'), false, 'stop cancels at once');
+  eq(isScrap('never mind'), false, 'never mind cancels at once');
+  eq(isScrap('what time is it'), false, 'four words');
+  eq(isScrap('…'), false, 'no words: the phone rule');
 });
 
 console.log(`\n${passed} passed, ${failed} failed`);

@@ -97,6 +97,41 @@ export const ACTIONS = {
   },
 };
 
+// ---- Using the phone through the shell (board 1332): read any screen, move and type, open apps,
+// hidden screens of ΠAN's own. The device does these itself (shell/ShellCommands.kt); argv here is
+// only what the hub shows. A tap or a key can do anything, so on this route they are 'act' (his
+// yes); his smart model's phone tools (smart-tools.js) judge each tap and ask before a send.
+const DISPLAY = (a) => (a.display == null || (Number.isInteger(+a.display) && +a.display >= 0 && +a.display <= 10000) ? '' : 'bad display');
+const XY = (v) => Number.isInteger(+v) && +v >= 0 && +v <= 10000;
+export const KEYS = [3, 4, 19, 20, 21, 22, 23, 61, 62, 66, 67, 111, 112, 122, 123, 84, 92, 93, 160];
+const COMPONENT = /^[a-zA-Z][a-zA-Z0-9_.]*\/[a-zA-Z0-9_.$]+$/;
+const URI = /^[a-zA-Z][a-zA-Z0-9+.-]{0,20}:[^\s"'`;|&<>]{1,400}$/;
+const on = (a) => (a.display ? ` on hidden screen ${a.display}` : '');
+Object.assign(ACTIONS, {
+  ui_read: { level: 'read', check: DISPLAY, argv: (a) => ['(read the screen)', str(a.display || 0)], say: (a) => `read the screen${on(a)}` },
+  screencap: { level: 'read', check: DISPLAY, argv: (a) => ['(picture of the screen)', str(a.display || 0)], say: (a) => `take a small picture of the screen${on(a)}` },
+  apps: { level: 'read', check: () => '', argv: () => ['cmd', 'package', 'query-activities', '--brief', '-a', 'android.intent.action.MAIN', '-c', 'android.intent.category.LAUNCHER'], say: () => 'list the apps that open' },
+  hidden_open: { level: 'read', check: () => '', argv: () => ['(make a hidden screen)'], say: () => 'make a hidden screen' },
+  hidden_close: { level: 'read', check: (a) => (DISPLAY(a) || (!+a.display ? 'his own screen is never closed' : '')), argv: (a) => ['(close hidden screen)', str(a.display)], say: (a) => `close hidden screen ${a.display}` },
+  hidden_list: { level: 'read', check: () => '', argv: () => ['(list hidden screens)'], say: () => 'list the hidden screens' },
+  tap: { level: 'act', check: (a) => DISPLAY(a) || (XY(a.x) && XY(a.y) ? '' : 'tap needs x and y'), argv: (a) => ['input', '-d', str(a.display || 0), 'tap', str(a.x), str(a.y)], say: (a) => `tap at ${a.x}, ${a.y}${on(a)}` },
+  swipe: {
+    level: 'act',
+    check: (a) => DISPLAY(a) || (['x1', 'y1', 'x2', 'y2'].every((k) => XY(a[k])) && (a.ms == null || (+a.ms >= 50 && +a.ms <= 5000)) ? '' : 'swipe needs x1, y1, x2, y2 and ms 50 to 5000'),
+    argv: (a) => ['input', '-d', str(a.display || 0), 'swipe', str(a.x1), str(a.y1), str(a.x2), str(a.y2), str(a.ms ?? 300)],
+    say: () => 'swipe on the screen',
+  },
+  scroll: { level: 'act', check: (a) => DISPLAY(a) || (['up', 'down'].includes(a.direction) ? '' : 'direction must be up or down'), argv: (a) => ['(scroll)', a.direction], say: (a) => `scroll ${a.direction}${on(a)}` },
+  text: { level: 'act', check: (a) => DISPLAY(a) || (str(a.text).length >= 1 && str(a.text).length <= 2000 ? '' : 'text must be 1 to 2000 characters'), argv: (a) => ['(type)', str(a.text)], say: (a) => `type "${str(a.text).slice(0, 60)}"${on(a)}` },
+  key: { level: 'act', check: (a) => DISPLAY(a) || (KEYS.includes(+a.code) ? '' : 'that key is not allowed'), argv: (a) => ['input', '-d', str(a.display || 0), 'keyevent', str(a.code)], say: (a) => `press key ${a.code}${on(a)}` },
+  start: {
+    level: 'act',
+    check: (a) => DISPLAY(a) || (COMPONENT.test(str(a.component)) || (a.uri && URI.test(str(a.uri)) && (!a.package || PKG.test(str(a.package)))) || (!a.uri && PKG.test(str(a.package))) ? '' : 'start needs a package, a component or a link'),
+    argv: (a) => ['am', 'start', ...(+a.display ? ['--display', str(a.display)] : []), ...(a.component ? ['-n', a.component] : a.uri ? ['-a', 'android.intent.action.VIEW', '-d', a.uri] : ['(launcher of)', a.package])],
+    say: (a) => `open ${a.component || a.uri || a.package}${on(a)}`,
+  },
+});
+
 /** An action checked: { level, argv, say } or { error }. Pure. */
 export function checkAction(action, args = {}) {
   const a = ACTIONS[str(action)];

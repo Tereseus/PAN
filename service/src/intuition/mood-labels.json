@@ -1,0 +1,134 @@
+{
+ "about": "Labelled example lines for Intuition's mood reading (intuition/mood-meaning.js, board 1325, Dec 7 2026). The mood is how he FEELS, not what he talks about: reporting a fault plainly, giving an order, correcting an answer or testing ΠAN is 'calm'; 'frustrated' is real annoyance or being fed up. Made-up lines, written Dec 7 2026, none of them said by anyone. Matched by the hub's embedder, never by words. Add lines, never rules.",
+ "classes": {
+  "calm": "steady: plain talk, questions, orders, fault reports said matter of fact, corrections, testing",
+  "frustrated": "annoyed or fed up that something keeps going wrong",
+  "impatient": "wants it to go faster, tired of waiting",
+  "energized": "excited, delighted, something landed well",
+  "tired": "says he is worn out or sleepy",
+  "stressed": "says he is under pressure, worried or overwhelmed",
+  "upset": "sad, hurt or down"
+ },
+ "lines": {
+  "en": {
+   "calm": [
+    "The timer didn't go off this morning, can you look at why?",
+    "The car mic cut out twice on the drive.",
+    "That answer was wrong, today is Tuesday.",
+    "Fix the Slack messages, they stopped coming through.",
+    "It's not connecting to the hub right now.",
+    "The reply took about twenty seconds, check the logs.",
+    "Mark that down as a bug.",
+    "The photo answer named the wrong camera.",
+    "It keeps reading my lines as room talk, let's fix that.",
+    "Send that to the PAN thread.",
+    "What's the weather tomorrow?",
+    "Turn the lights off in the kitchen.",
+    "Okay, go ahead.",
+    "Sounds good.",
+    "Thanks, that's all for now.",
+    "Let's test the new update on the phone.",
+    "It said I'm frustrated, that reading is wrong.",
+    "That's not what I asked, I asked about the car.",
+    "Add it to the board and keep going.",
+    "No, the left one.",
+    "I'm driving now, I'll check later.",
+    "The screen still shows the old version.",
+    "Why did it pick that model?",
+    "Read me the last message.",
+    "Alright, what's next on the list?",
+    "The install test failed on step three.",
+    "Can you make it say the whole message?",
+    "I'm working on the case design today.",
+    "That works, thanks.",
+    "Remind me at six to call the shop."
+   ],
+   "frustrated": [
+    "This is driving me crazy, it broke again.",
+    "I'm so sick of this thing not working.",
+    "How many times do I have to tell you the same thing?",
+    "Ugh, this is ridiculous, nothing works today.",
+    "I'm getting really annoyed with this.",
+    "Seriously? Again? I'm done with this.",
+    "Every single time, it's the same garbage.",
+    "This is so frustrating, I've wasted my whole morning.",
+    "Are you kidding me, it crashed again?",
+    "I can't stand this anymore, it never works."
+   ],
+   "impatient": [
+    "Come on, hurry up.",
+    "Why is this taking forever?",
+    "I've been waiting ages, just do it already.",
+    "Quicker please, I don't have time.",
+    "Any time now would be great.",
+    "Just get on with it."
+   ],
+   "energized": [
+    "Yes! It finally works!",
+    "That's awesome, I love it.",
+    "Wow, that was perfect.",
+    "Let's go, this is amazing.",
+    "Holy cow, that's so cool.",
+    "Nailed it, great job."
+   ],
+   "tired": [
+    "I'm exhausted, long day.",
+    "I'm so sleepy, I need to go to bed.",
+    "I'm wiped out.",
+    "I can barely keep my eyes open."
+   ],
+   "stressed": [
+    "I'm really stressed about the deadline.",
+    "I'm overwhelmed, there's too much going on.",
+    "I'm worried this won't be ready in time.",
+    "I'm freaking out a bit about tomorrow."
+   ],
+   "upset": [
+    "I feel really down today.",
+    "I'm sad, I got some bad news.",
+    "I feel lonely tonight.",
+    "That really hurt my feelings."
+   ]
+  },
+  "el": {
+   "calm": [
+    "Το ξυπνητήρι δεν χτύπησε σήμερα, δες γιατί.",
+    "Η απάντηση ήταν λάθος, σήμερα είναι Τρίτη.",
+    "Δεν συνδέεται με τον υπολογιστή τώρα.",
+    "Εντάξει, προχώρα.",
+    "Τι καιρό θα κάνει αύριο;",
+    "Βάλ' το στη λίστα και συνέχισε."
+   ],
+   "frustrated": [
+    "Με έχει τρελάνει αυτό, χάλασε πάλι.",
+    "Βαρέθηκα να μη δουλεύει τίποτα.",
+    "Πόσες φορές πρέπει να το πω;"
+   ],
+   "impatient": ["Έλα, βιάσου λίγο.", "Γιατί αργεί τόσο;"],
+   "energized": ["Τέλεια, επιτέλους δουλεύει!", "Φοβερό, μου αρέσει πολύ."],
+   "tired": ["Είμαι πτώμα, πάω για ύπνο."],
+   "stressed": ["Έχω άγχος για την προθεσμία."],
+   "upset": ["Νιώθω πολύ στεναχωρημένος σήμερα."]
+  },
+  "ja": {
+   "calm": [
+    "今朝タイマーが鳴らなかった、理由を見て。",
+    "その答えは間違い、今日は火曜日だよ。",
+    "今ハブにつながらない。",
+    "オーケー、進めて。",
+    "明日の天気は？",
+    "リストに入れて続けて。"
+   ],
+   "frustrated": [
+    "またか、本当にイライラする。",
+    "何回言えば分かるの？",
+    "もううんざり、全然動かない。"
+   ],
+   "impatient": ["早くして。", "なんでこんなに時間かかるの？"],
+   "energized": ["やった、やっと動いた！", "最高、すごくいい。"],
+   "tired": ["疲れた、もう寝る。"],
+   "stressed": ["締め切りが心配でストレスがたまってる。"],
+   "upset": ["今日はすごく落ち込んでる。"]
+  }
+ }
+}

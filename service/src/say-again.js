@@ -32,6 +32,10 @@ const AGAIN = labelSet('again-label', [join(HERE, 'again-labels.json'), join(HER
 // plain statement about not getting to a part of a story through (again 0.60, other 0.57) and the
 // last reply was said again. Now 0.035, with near lines of that shape added: on the bench, repeats
 // caught 25 of 31, wrong on near lines 0 of 35, wrong on his real lines 0 of 899.
+// Dec 8: a question about what he had said to a person, right after a reply about that person, led
+// by 0.04 (again 0.62, other 0.58) and his last reply was said again instead of an answer. The bar
+// stays (his real "What?" on Dec 6 led by 0.07); near lines of that shape were added in 8 languages
+// (asking what he said, wrote or sent to someone, or what they said back), not a higher bar.
 export const AGAIN_BAR = 0.035;
 export const AGAIN_K = 5;
 // The check waits this long at most for the line's meaning beside the turn (router.js repeatSoon; the
@@ -144,11 +148,17 @@ export function lastSaid(device, history, now = Date.now()) {
 
 // What a turn did not say out loud (router.js share.onCut), until its done event is recorded.
 const turnRest = new Map();   // turn id -> { spoken, rest, shown, at }
+// The same, read without taking it: a fault report's turn says how much was said and how much went
+// to the screen (his-reports.js; ΠAN report 187, Dec 10).
+const restSeen = new Map();   // turn id -> { said_chars, screen_chars, shown, at }
 export function noteTurnRest(turn, x, now = Date.now()) {
   if (!turn) return;
   turnRest.set(String(turn), { ...x, at: now });
+  restSeen.set(String(turn), { said_chars: String(x?.spoken || '').length, screen_chars: String(x?.rest || '').length, shown: !!x?.shown, at: now });
   for (const [k, v] of turnRest) if (now - v.at > 10 * 60_000) turnRest.delete(k);
+  for (const [k, v] of restSeen) if (now - v.at > 10 * 60_000) restSeen.delete(k);
 }
+export function turnRestSeen(turn) { return restSeen.get(String(turn || '')) || null; }
 export function takeTurnRest(turn) {
   const k = String(turn || '');
   const x = turnRest.get(k) || null;

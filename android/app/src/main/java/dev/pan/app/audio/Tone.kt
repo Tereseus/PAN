@@ -9,6 +9,8 @@ object Tone {
 
     /** Two notes going down: muted. */
     fun muteNotes(): ShortArray = notes(listOf(660.0 to 90, 440.0 to 130))
+    // ΠAN heard a line it held back while he dictates to Claude (board 1335): one short, quiet low note.
+    fun heldBackNote(): ShortArray = notes(listOf(392.0 to 110), level = 0.15)
 
     fun notes(list: List<Pair<Double, Int>>, level: Double = 0.25): ShortArray {
         val out = ArrayList<Short>()

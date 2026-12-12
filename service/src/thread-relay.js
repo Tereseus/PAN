@@ -92,6 +92,12 @@ export function ensureThreadRelaySchema() {
   // apart from the relay thread. It says it is there, and whether the relay and the Claude app are.
   try { db.exec(`ALTER TABLE thread_relay_hosts ADD COLUMN guard_seen INTEGER`); } catch {}
   try { db.exec(`ALTER TABLE thread_relay_hosts ADD COLUMN guard_info TEXT`); } catch {}
+  // read_only (board 1361): sent without his yes because it only reads; the thread is told to change nothing.
+  try { db.exec(`ALTER TABLE thread_relay_jobs ADD COLUMN read_only INTEGER DEFAULT 0`); } catch {}
+  // out_until (board 1358): the Claude account on that computer is out of usage until then.
+  try { db.exec(`ALTER TABLE thread_relay_hosts ADD COLUMN out_until INTEGER`); } catch {}
+  // stand_in_for: the title of the thread this job was meant for, when a stand-in took it.
+  try { db.exec(`ALTER TABLE thread_relay_jobs ADD COLUMN stand_in_for TEXT`); } catch {}
   _schemaReady = true;
 }
 
@@ -186,20 +192,29 @@ export function relayStatus() {
     });
 }
 
+/** Pure: the guard on that computer says the relay inside the Claude app is down. */
+export function relayDown(relay) { return relay?.guard_alive === true && relay?.guard?.relay_up === false; }
+
 /**
  * Pure: the first words of a voice send to a thread, from its computer's state.
  * relay: a relayStatus() row (or undefined). status: a "what is it doing" ask.
- * One voice (board 1254, Dec 5): to him it is all ΠAN, so the ack says ΠAN is on it and never that
- * something went to a thread. Only the words changed; the send underneath is the same. name is
- * kept for callers, the spoken line no longer uses it.
+ * One voice (board 1254, Dec 5): to him it is all ΠAN, so the ack never says that something went to
+ * a thread. name is kept for callers, the spoken line does not use it.
+ * Board 1360 (report 186, Dec 10): the ack says only that it was passed on, never a promise
+ * ("I'm on it") or a guess at the outcome ("it may not get through"). He heard "I'm on it." and then
+ * the answer that it could not be done; and a guess that a send may not get through, for one that
+ * did (the guard sent it in the background). The answer speaks for itself when it comes.
  */
 export function sendAck(name, relay, { status = false, convo = false } = {}) {
+  // The guard says the relay inside the Claude app is down (board 1315): nothing is said about it
+  // being under way, and nothing is guessed either: the guard often sends it in the background.
+  if (relayDown(relay)) return status ? `Checking.` : `I've passed it on.`;
   if (!relay?.alive) {
-    if (relay?.guard_alive) return `I'm on it. The app on that computer is closed, so it will take a minute or two.`;
-    return `I'm on it, but that computer looks off or asleep, so it waits until it's back.`;
+    if (relay?.guard_alive) return `I've passed it on. The app on that computer is closed, so it may take a minute or two.`;
+    return `I've passed it on, but that computer looks off or asleep, so it waits until it's back.`;
   }
   if (status) return `Checking.`;
-  const lead = relay.background ? `I'm on it. The app on that computer is closed, so I'm doing it in the background` : `I'm on it`;
+  const lead = relay.background ? `I've passed it on. The app on that computer is closed, so it goes in the background` : `I've passed it on`;
   return convo ? `${lead}, with what we were just talking about.` : `${lead}.`;
 }
 
@@ -568,14 +583,16 @@ export function sendOnce(args, now = Date.now()) {
   ensureThreadRelaySchema();
   if (args.kind === 'status' || !args.device_id) return { job: enqueueJob(args), plan: 'new' };
   const said = args.utterance || args.text;
+  // Where it really goes (a stand-in while that computer's account is out of usage, board 1358).
+  const to = standInNow(args.thread, { now }) || args.thread;
   const prev = get(`SELECT * FROM thread_relay_jobs WHERE device_id = :d AND session_id = :s AND kind = 'send' AND created_at >= :since
-                    ORDER BY created_at DESC LIMIT 1`, { ':d': args.device_id, ':s': args.thread.session_id, ':since': now - SAME_TALK_MS });
+                    ORDER BY created_at DESC LIMIT 1`, { ':d': args.device_id, ':s': to.session_id, ':since': now - SAME_TALK_MS });
   const plan = sendPlan(prev, said, now);
   if (plan === 'merge') {
     const longer = String(said).length >= String(prev.utterance || prev.text || '').length;
-    run(`UPDATE thread_relay_jobs SET text = :x, utterance = :u, not_before = :nb WHERE id = :id AND status = 'queued'`, {
+    run(`UPDATE thread_relay_jobs SET text = :x, utterance = :u, not_before = :nb, read_only = :ro WHERE id = :id AND status = 'queued'`, {
       ':x': longer ? String(args.text).slice(0, 4000) : prev.text, ':u': longer ? String(said).slice(0, 4000) : prev.utterance,
-      ':nb': now + HOLD_MS, ':id': prev.id,
+      ':nb': now + HOLD_MS, ':ro': args.read_only ? 1 : 0, ':id': prev.id,
     });
     setTimeout(() => wakeHost(prev.host), HOLD_MS + 50).unref?.();
     return { job: getJob(prev.id), plan };
@@ -631,8 +648,12 @@ export function listJobs({ host = null, status = null, limit = 50 } = {}) {
 // The text the target thread receives. It names the request id so the relay
 // can find this exact turn in the thread's transcript.
 export function composeMessage(job, { fromOwner = false } = {}) {
+  // A stand-in (board 1358): it knows whose work this was, so it can pick it up as that thread would.
+  const standIn = job.stand_in_for
+    ? `This was meant for the "${job.stand_in_for}" thread on another computer, whose Claude account is out of usage for now, so ΠAN passed it to you instead. Take it on in its place.\n`
+    : '';
   // His reports, sent by ΠAN itself (report-thread.js): the text is the whole message, nobody hears the answer.
-  if (job.source === 'report') return `[PAN report · req ${job.id}] ${job.text}`;
+  if (job.source === 'report') return `[PAN report · req ${job.id}] ${standIn}${job.text}`;
   // fromOwner: the thread is on a person's computer and the one asking is the owner of this ΠAN.
   const who = fromOwner
     ? `The owner of this ΠAN, who is in charge of this computer, is talking to you by voice through PAN. This is not the person who uses this computer.`
@@ -640,14 +661,24 @@ export function composeMessage(job, { fromOwner = false } = {}) {
   const said = job.utterance && job.utterance !== job.text
     ? `They said to PAN: "${job.utterance}"\nThe part meant for you: "${job.text}"`
     : `They say: "${job.text}"`;
+  // Board 1361: passed on without his yes because it only reads (outside text was in front of the
+  // model). The thread itself keeps it a read, whatever the words say.
+  const readOnly = job.read_only
+    ? `PAN passed this on as a read only ask, without their yes: look, check and report only. Do not change, fix, send, install, restart or delete anything for it. If it needs a change, say in your answer what you would do, and they will ask for it themselves.\n`
+    : '';
   return `[PAN voice relay · req ${job.id}] ${who}\n`
+    + standIn
     + `${said}\n`
     + (job.convo ? `What they had just been talking about with PAN, oldest first:\n${job.convo}\n` : '')
+    + readOnly
     + `Handle it as if they typed it here. Your final message is read aloud to them, so open it with a short plain spoken answer (one to three sentences, no markdown); details can follow below that.`;
 }
 
-export function enqueueJob({ thread, text, utterance = null, source = null, device_id = null, kind = 'send', convo = null, asked_by = null, hold_ms = 0 }) {
+export function enqueueJob({ thread, text, utterance = null, source = null, device_id = null, kind = 'send', convo = null, asked_by = null, hold_ms = 0, read_only = false, stand_in_for = null }) {
   ensureThreadRelaySchema();
+  // A send to a thread whose computer's Claude account is out of usage goes to its stand-in (board 1358).
+  const sub = kind === 'status' ? null : standInNow(thread);
+  if (sub) { stand_in_for = stand_in_for || thread.title; thread = sub; }
   const job = {
     id: newId(), host: thread.host, session_id: thread.session_id, title: thread.title,
     // 20,000: a message mode talk runs for minutes (message-mode.js); 4,000 cut it at about 700 words.
@@ -655,13 +686,15 @@ export function enqueueJob({ thread, text, utterance = null, source = null, devi
     status: 'queued', source, device_id, created_at: Date.now(), kind: kind === 'status' ? 'status' : 'send',
     convo: convo ? String(convo).slice(-3000) : null, asked_by: asked_by == null ? null : Number(asked_by),
     not_before: hold_ms > 0 ? Date.now() + hold_ms : null,
+    read_only: read_only ? 1 : 0, stand_in_for: stand_in_for ? String(stand_in_for).slice(0, 200) : null,
   };
-  run(`INSERT INTO thread_relay_jobs (id, host, session_id, title, text, utterance, status, source, device_id, created_at, kind, convo, asked_by, not_before)
-       VALUES (:id, :h, :s, :t, :x, :u, 'queued', :src, :d, :c, :k, :cv, :ab, :nb)`, {
-    ':ab': job.asked_by, ':nb': job.not_before,
+  run(`INSERT INTO thread_relay_jobs (id, host, session_id, title, text, utterance, status, source, device_id, created_at, kind, convo, asked_by, not_before, read_only, stand_in_for)
+       VALUES (:id, :h, :s, :t, :x, :u, 'queued', :src, :d, :c, :k, :cv, :ab, :nb, :ro, :sf)`, {
+    ':ab': job.asked_by, ':nb': job.not_before, ':ro': job.read_only, ':sf': job.stand_in_for,
     ':id': job.id, ':h': job.host, ':s': job.session_id, ':t': job.title, ':x': job.text,
     ':u': job.utterance, ':src': source, ':d': device_id, ':c': job.created_at, ':k': job.kind, ':cv': job.convo,
   });
+  if (sub) console.log(`[ThreadRelay] job ${job.id}: that computer's account is out of usage, sent to its stand-in`);
   wakeHost(job.host);
   if (hold_ms > 0) setTimeout(() => wakeHost(job.host), hold_ms + 50).unref?.();
   return job;
@@ -707,6 +740,9 @@ export async function postReply(id, text) {
   const job = getJob(id);
   if (!job) return { ok: false, error: 'no such job' };
   if (job.status === 'replied') return { ok: true, duplicate: true, job };
+  if (outOfUsage(text, { reply: true })) { const moved = moveOut(job, text); if (moved) return moved; }
+  // A real answer to a send: that computer's account works again.
+  else if (job.kind !== 'status') run(`UPDATE thread_relay_hosts SET out_until = NULL WHERE host = :h AND out_until IS NOT NULL`, { ':h': job.host });
   run(`UPDATE thread_relay_jobs SET status = 'replied', reply = :r, replied_at = :t WHERE id = :id`,
     { ':r': String(text || '').slice(0, 20000), ':t': Date.now(), ':id': id });
   return finish(getJob(id));
@@ -716,9 +752,123 @@ export async function markFailed(id, error) {
   const job = getJob(id);
   if (!job) return { ok: false, error: 'no such job' };
   if (job.status === 'replied' || job.status === 'failed') return { ok: true, duplicate: true, job };
+  if (outOfUsage(error)) { const moved = moveOut(job, error); if (moved) return moved; }
   run(`UPDATE thread_relay_jobs SET status = 'failed', error = :e, replied_at = :t WHERE id = :id`,
     { ':e': String(error || 'failed').slice(0, 1000), ':t': Date.now(), ':id': id });
   return finish(getJob(id));
+}
+
+// ── A computer whose Claude account is out of usage (board 1358, the owner Dec 10) ─────────────
+// One computer's account ran out of its weekly usage; his sends to its ΠΑΝ thread failed ("the
+// background send failed: You've hit your weekly limit · resets Dec 11, 1pm (America/New_York)")
+// until he set the reports thread to another computer's by hand. Now, when a send fails or is answered with
+// that notice, the computer is marked out until the reset it names (an hour when it names none), the
+// same job goes to the thread that stands in for it, and every send to that thread goes to the stand
+// in until then. The stand-ins are his own, per install, beside the database: thread-standins.json,
+// { "<thread>": "<the thread that stands in for it>" }, both by name as he says them. A thread with
+// no stand-in fails as before. The notice is the Claude app's own fixed text, not anyone's words.
+const OUT_DEFAULT_MS = 60 * 60_000;
+const OUT_MAX_MS = 8 * 24 * 3600_000;
+const LIMIT_NOTICE = /you[’']?ve hit your (?:[\w-]+ ){0,2}limit|usage limit reached|out of usage credits|\b(?:5-hour|weekly|session|daily|opus|sonnet) limit reached/i;
+const LIMIT_REPLY = /^\W*(?:you[’']?ve hit your (?:[\w-]+ ){0,2}limit|claude ai usage limit reached|(?:5-hour|weekly|session|daily|opus|sonnet) limit reached)/i;
+
+/** Pure: does this error (or, with reply, this whole answer) say the account is out of usage? */
+export function outOfUsage(text, { reply = false } = {}) {
+  const t = String(text || '').trim();
+  if (!t) return false;
+  // A thread's own answer can talk about limits: as an answer only the app's short notice counts.
+  return reply ? t.length <= 300 && LIMIT_REPLY.test(t) : LIMIT_NOTICE.test(t);
+}
+
+const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+/** Pure: when the notice says the usage comes back (ms), or null. "resets Dec 11, 1pm (America/New_York)", "resets 3:30pm", "...|<unix seconds>". */
+export function resetAt(text, now = Date.now()) {
+  const s = String(text || '');
+  const epoch = s.match(/\|\s*(\d{10})\b/);
+  const ok = (at) => (Number.isFinite(at) && at > now && at - now <= OUT_MAX_MS ? at : null);
+  if (epoch) return ok(Number(epoch[1]) * 1000);
+  const m = s.match(/\bresets?\s+(?:(?:on\s+)?([A-Za-z]{3,9})\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(?:at\s+)?)?(\d{1,2})(?::(\d{2}))?\s*([ap]\.?m\.?)?\s*(?:\(([^)]+)\))?/i);
+  if (!m) return null;
+  let tz = (m[6] || 'UTC').trim();
+  try { new Intl.DateTimeFormat('en-US', { timeZone: tz }); } catch { tz = 'UTC'; }
+  let h = Number(m[3]);
+  const min = Number(m[4] || 0);
+  if (m[5]) h = (h % 12) + (/^p/i.test(m[5]) ? 12 : 0);
+  if (h > 23 || min > 59) return null;
+  const fmt = new Intl.DateTimeFormat('en-US', { timeZone: tz, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric' });
+  const parts = (ms) => Object.fromEntries(fmt.formatToParts(ms).map((p) => [p.type, Number(p.value)]));
+  const offset = (ms) => { const p = parts(ms); return Date.UTC(p.year, p.month - 1, p.day, p.hour % 24, p.minute, p.second) - Math.floor(ms / 1000) * 1000; };
+  const today = parts(now);
+  const mo = m[1] ? MONTHS.indexOf(m[1].slice(0, 3).toLowerCase()) : today.month - 1;
+  if (mo < 0) return null;
+  const day = m[2] ? Number(m[2]) : today.day;
+  // The wall time in that zone as an instant: the zone's offset at that moment, taken twice for a DST edge.
+  const wall = (y, d = day) => { const g = Date.UTC(y, mo, d, h, min); const t1 = g - offset(g); return g - offset(t1); };
+  let at = wall(today.year);
+  if (!m[1] && at <= now) at = wall(today.year, day + 1);   // a time alone: the next one
+  if (m[1] && at < now - 2 * 24 * 3600_000) at = wall(today.year + 1);   // "Jan 2" said in December
+  return ok(at);
+}
+
+/** That computer's account is out of usage until the reset the notice names. Returns the time. */
+export function markOut(host, notice, now = Date.now()) {
+  ensureThreadRelaySchema();
+  const until = resetAt(notice, now) || now + OUT_DEFAULT_MS;
+  run(`INSERT INTO thread_relay_hosts (host, last_seen, info, out_until) VALUES (:h, 0, '{}', :u)
+       ON CONFLICT(host) DO UPDATE SET out_until = :u`, { ':h': host, ':u': until });
+  console.log(`[ThreadRelay] ${host}: its Claude account is out of usage until ${new Date(until).toISOString()}`);
+  return until;
+}
+
+/** Is that computer's account out of usage now? */
+export function hostOut(host, now = Date.now()) {
+  ensureThreadRelaySchema();
+  const r = get(`SELECT out_until FROM thread_relay_hosts WHERE host = :h`, { ':h': host });
+  return !!r?.out_until && r.out_until > now;
+}
+
+/** Pure: the thread that stands in for this one by the map, on another computer that is not out, or null. */
+export function standInOf(thread, threads, map, isOut = () => false) {
+  if (!thread) return null;
+  for (const [from, to] of Object.entries(map || {})) {
+    const a = matchThread(String(from), threads);
+    if (!a.ok || a.thread.session_id !== thread.session_id || a.thread.host !== thread.host) continue;
+    const b = matchThread(String(to), threads);
+    if (b.ok && b.thread.host !== thread.host && !isOut(b.thread.host)) return b.thread;
+  }
+  return null;
+}
+
+/** The stand-in a send to this thread goes to now: only while its computer is out of usage. */
+export function standInNow(thread, { now = Date.now(), threads = null, map = null } = {}) {
+  if (!thread?.host || !hostOut(thread.host, now)) return null;
+  const m = map || installJson('thread-standins.json');
+  if (!m || !Object.keys(m).length) return null;
+  return standInOf(thread, threads || listThreads(), m, (h) => hostOut(h, now));
+}
+
+/** Pure: the id of the stand-in's job this one was passed to, or null. */
+export function movedTo(job) {
+  const m = job?.status === 'failed' && String(job.error || '').match(/^out of usage; passed to .* \((tr_[0-9a-f]+)\)$/);
+  return m ? m[1] : null;
+}
+
+/** A job that met the notice: mark its computer out and pass the same job to the stand-in, or null. */
+function moveOut(job, notice, now = Date.now()) {
+  markOut(job.host, notice, now);
+  // A status read needs that very thread; a stand-in's own job is not moved on again.
+  if (job.kind === 'status' || job.stand_in_for) return null;
+  const from = { host: job.host, session_id: job.session_id, title: job.title };
+  if (!standInNow(from, { now })) return null;
+  const next = enqueueJob({ thread: from, text: job.text, utterance: job.utterance, source: job.source, device_id: job.device_id,
+    kind: 'send', convo: job.convo, asked_by: job.asked_by, read_only: !!job.read_only });
+  run(`UPDATE thread_relay_jobs SET status = 'failed', error = :e, replied_at = :t, spoken = 1 WHERE id = :id`,
+    { ':e': `out of usage; passed to ${next.title} (${next.id})`, ':t': now, ':id': job.id });
+  // A voice turn still waiting for this answer waits for the stand-in's.
+  const w = replyWaiters.get(job.id);
+  if (w) { replyWaiters.delete(job.id); replyWaiters.set(next.id, w); }
+  console.log(`[ThreadRelay] job ${job.id}: out of usage on ${job.host}, passed to ${next.title} as ${next.id}`);
+  return { ok: true, moved_to: next.id, job: getJob(job.id) };
 }
 
 // The same words sent to the same phone twice (Dec 6: two of his voice asks reached a thread
@@ -750,9 +900,20 @@ async function finish(job) {
   }
   // Sent from a computer (the /ask API: one thread to another), never asked out loud: no phone is
   // waiting for it. A handoff to the Mint thread was queued to be read out on his phone (Nov 26).
-  // His reports (report-thread.js) the same: they go to the thread to be fixed, not to his phone.
+  // His reports (report-thread.js) go to the thread to be fixed, never read out. What the thread
+  // answered, or that it failed, comes back as a quiet card under ΠAN's line (note type 'report',
+  // the screen-report card): on Dec 10 a report went to a thread that was out of usage and he waited
+  // for nothing (board 1363, the owner's call: show it, never say it).
   if ((job.source === 'api' || job.source === 'report') && !job.device_id) {
     run(`UPDATE thread_relay_jobs SET spoken = 1 WHERE id = :id`, { ':id': job.id });
+    const card = job.source === 'report' ? reportCard(job) : null;
+    if (card) {
+      try {
+        const { enqueuePhoneNote } = await import('./routes/api.js');
+        enqueuePhoneNote(card, null, { device: null });
+        return { ok: true, delivered_to: 'report_card', job };
+      } catch (e) { console.warn('[ThreadRelay] report card failed:', e.message); }
+    }
     return { ok: true, delivered_to: 'none', job };
   }
   const speech = spokenOutcome(job);
@@ -779,10 +940,13 @@ async function finish(job) {
 // outcome, or null on timeout/abort, in which case finish() routes it to the
 // phone queue later.
 export function waitForOutcome(id, ms, signal = null) {
-  const job = getJob(id);
+  let job = getJob(id);
+  // Already passed to a stand-in (board 1358): its answer is the one to wait for.
+  for (let n = 0; job && movedTo(job) && n < 3; n++) { id = movedTo(job); job = getJob(id); }
   if (job && (job.status === 'replied' || job.status === 'failed')) return Promise.resolve(job);
   return new Promise((resolve) => {
-    const done = (val) => { clearTimeout(timer); if (replyWaiters.get(id) === waiter) replyWaiters.delete(id); resolve(val); };
+    // The waiter may have moved to a stand-in's job (moveOut): dropped wherever it is now.
+    const done = (val) => { clearTimeout(timer); for (const [k, w] of replyWaiters) if (w === waiter) replyWaiters.delete(k); resolve(val); };
     const waiter = (j) => done(j);
     const timer = setTimeout(() => done(null), ms);
     replyWaiters.set(id, waiter);
@@ -845,7 +1009,19 @@ export function waitingSpeech(job, now = Date.now()) {
  * The words are still outside text: noteThreadSpoken marks them in the talk (outside-text.js) and
  * the turn's row keeps trust 'thread' (turnTrust), so the prompt-injection wall is unchanged.
  */
+/** Pure: the quiet card for the answer to one of his reports, or null (passed on to a stand-in:
+ *  that job's answer makes the card). Shown under ΠAN's line, never read out. */
+export function reportCard(job) {
+  if (!job || job.source !== 'report' || movedTo(job)) return null;
+  const from = `the ${shortTitle(job.title)} thread`;
+  const body = job.status === 'failed'
+    ? `**Your report did not reach ${from}.** ${job.error || 'It failed.'}`
+    : `**Your report, answered by ${from}:**\n\n${String(job.reply || 'Done.').trim().slice(0, 4000)}`;
+  return { type: 'report', title: 'ΠAN', body, data: { job_id: job.id, turn: null } };
+}
+
 export function spokenOutcome(job) {
+  if (movedTo(job)) return `That computer's Claude account is out of usage for now, so I passed it on to another one. I'll tell you the answer when it comes.`;
   if (job.status === 'failed') return `I couldn't get that done: ${job.error || 'it failed'}.`;
   return toSpeech(job.reply) || 'Done.';
 }
@@ -927,11 +1103,11 @@ function computerRequest(text, machines) {
   if (!keys.length) return null;
   const name = `(?:the\\s+|my\\s+)?(${keys.map(k => k.replace(/([a-z])(\d)/g, '$1\\s*$2')).join('|')})(?:['’]s)?${MACHINE_NOUN}`;
   const front = new RegExp(`${LEAD}(?:on|over on)\\s+${name}[\\s,:.-]+((?:please\\s+)?(?:${ACTION}|${ASKING})\\b.*)$`, 'i').exec(text);
-  if (front) return { machine: front[1], body: front[2] };
+  if (front) return { machine: front[1], body: front[2], form: 'front' };
   const back = new RegExp(`${LEAD}((?:${ACTION}|${ASKING})\\b.+?)\\s+(?:on|in)\\s+${name}\\s*[.!?]*$`, 'i').exec(text);
-  if (back) return { machine: back[2], body: back[1] };
+  if (back) return { machine: back[2], body: back[1], form: 'back' };
   const told = new RegExp(`${LEAD}(?:tell|ask|have|get)\\s+${name}(?:\\s+to\\s+|\\s*[,:]\\s*|\\s+(?=${ASKING}\\b))(.+)$`, 'i').exec(text);
-  if (told) return { machine: told[1], body: told[2] };
+  if (told) return { machine: told[1], body: told[2], form: 'told' };
   return null;
 }
 
@@ -943,7 +1119,10 @@ function computerCommand(text, threads) {
   const key = req.machine.toLowerCase().replace(/\s+/g, '');
   const thread = distinctThreads(threads).find(t => t.host === machines[key] && /\b(?:computer|pc)\b/i.test(t.title));
   const body = cleanBody(req.body).replace(/[.!?]+$/, '');
-  return thread ? { kind: 'send', thread, text: body } : { kind: 'no_computer', machine: req.machine };
+  // via, form, host: the router lets a plain ask (not "tell the mint to ...") go to the computer tools
+  // when that computer's shell is connected (router.js _threadRelayFastPath, board 1333).
+  const how = { via: 'computer', form: req.form, host: machines[key] };
+  return thread ? { kind: 'send', thread, text: body, ...how } : { kind: 'no_computer', machine: req.machine, ...how };
 }
 
 // "tell the PAN thread about what we just talked about": the words point at the voice
@@ -1239,12 +1418,13 @@ export async function* handleThreadCommand(cmd, utterance, context = {}, inlineW
   }
 
   const name = shortTitle(cmd.thread.title);
-  const relay = relayStatus().find(r => r.host === cmd.thread.host);
-  const alive = relay?.alive;
   const said = cmd.utterance || utterance;
   const convo = !cmd.status && REFERS_BACK.test(cmd.text) ? recentConvo(context.conversation_history, said, cmd.text) : null;
   const { job, plan } = sendOnce({ thread: cmd.thread, text: cmd.text, utterance: said, source: context.source || null, device_id: context.device_id || null, kind: cmd.status ? 'status' : 'send', convo,
     asked_by: context.person ? Number(context.person.id) : null });
+  // The computer it really went to: a stand-in's when that one's account is out of usage (board 1358).
+  const relay = relayStatus().find(r => r.host === job.host);
+  const alive = relay?.alive;
   if (plan === 'merge' || plan === 'skip') {
     // The same talk, still growing: the send already made carries it. Say nothing new.
     console.log(`[thread-relay] same talk as ${job.id} (${plan}), no second send`);
@@ -1264,7 +1444,8 @@ export async function* handleThreadCommand(cmd, utterance, context = {}, inlineW
     yield done(`${ack} ${say}`, { thread_job: job.id, thread: cmd.thread.title, ...(outcome.status === 'replied' ? { thread_reply: true } : {}) });
     return;
   }
-  const later = ` I'll tell you when it's done.`;
+  // Board 1360: no promise that it gets done, only that he hears what comes back.
+  const later = ` I'll tell you the answer when it comes.`;
   yield { type: 'chunk', text: later };
   yield done(ack + later, { thread_job: job.id, thread: cmd.thread.title });
 }

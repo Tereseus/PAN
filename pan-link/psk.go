@@ -66,6 +66,10 @@ var (
 	pskStale = 200 * time.Second
 	// pskRetry is how long a device waits before asking again after an upgrade did not happen.
 	pskRetry = 6 * time.Hour
+	// FriendKeyAge: a friend's hub may ask for a new key once its key is this old (the owner,
+	// 2026-12-12: friends' keys change every week). The friend side asks after a week
+	// (runFriends); the hub allows it a day early, so two clocks that differ do not matter.
+	FriendKeyAge = 6 * 24 * time.Hour
 )
 
 // newPSK is 32 random bytes, base64.
@@ -115,7 +119,7 @@ func (h *Hub) servePSKOffer(w http.ResponseWriter, dev Device) {
 		writeJSON(w, 403, map[string]string{"error": "unknown device"})
 		return
 	}
-	if d.PSK != "" {
+	if d.PSK != "" && !(d.Kind == KindFriend && time.Since(d.pskSince()) >= FriendKeyAge) {
 		h.mu.Unlock()
 		writeJSON(w, 409, map[string]string{"error": "this device already has a preshared key"})
 		return
@@ -188,16 +192,16 @@ func (h *Hub) switchPSK(id, check string) {
 		h.mu.Unlock()
 		return
 	}
-	prev, tried := d.PSK, d.NextPSK
+	prev, tried, prevSince := d.PSK, d.NextPSK, d.PSKSince
 	if err := h.link.AddPeer(Peer{PublicKey: d.PublicKey, TunnelIP: d.TunnelIP, PresharedKey: tried}); err != nil {
 		h.mu.Unlock()
 		h.notePSK(d, "could not set the new preshared key: %v", err)
 		return
 	}
-	d.PSK, d.NextPSK = tried, ""
+	at := time.Now()
+	d.PSK, d.NextPSK, d.PSKSince = tried, "", at.Unix()
 	h.devices[d.TunnelIP] = d
 	err := h.save()
-	at := time.Now()
 	h.pskSwitch[id] = at
 	trial := h.pskTrial
 	h.mu.Unlock()
@@ -205,12 +209,20 @@ func (h *Hub) switchPSK(id, check string) {
 		h.notePSK(d, "saving the new preshared key: %v", err)
 	}
 	h.notePSK(d, "switched to a preshared key; on trial for %s", trial)
-	time.AfterFunc(trial, func() { h.endPSKTrial(id, prev, tried, at) })
+	time.AfterFunc(trial, func() { h.endPSKTrial(id, prev, tried, prevSince, at) })
+}
+
+// pskSince is when the device's key came into use: the switch, or else its pairing.
+func (d Device) pskSince() time.Time {
+	if d.PSKSince > 0 {
+		return time.Unix(d.PSKSince, 0)
+	}
+	return d.Added
 }
 
 // endPSKTrial keeps the new key when the device has made a handshake with it since the
 // switch, and otherwise goes back to the old key (keeping the new one on offer).
-func (h *Hub) endPSKTrial(id, prev, tried string, at time.Time) {
+func (h *Hub) endPSKTrial(id, prev, tried string, prevSince int64, at time.Time) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if !h.pskSwitch[id].Equal(at) {
@@ -229,7 +241,7 @@ func (h *Hub) endPSKTrial(id, prev, tried string, at time.Time) {
 		h.notePSK(d, "could not go back to the old key: %v", err)
 		return
 	}
-	d.PSK, d.NextPSK = prev, tried
+	d.PSK, d.NextPSK, d.PSKSince = prev, tried, prevSince
 	h.devices[d.TunnelIP] = d
 	if err := h.save(); err != nil {
 		h.notePSK(d, "saving the old key: %v", err)
@@ -246,6 +258,9 @@ type PSKKeeper struct {
 	St   *ClientState // the device's state; PSK, PSKAlts and PSKAsked change here
 	Save func()       // writes St; called with Mu held
 	Log  func(string) // optional
+	// RotateEvery: when above zero, a key this old is changed for a new one, as a device with
+	// no key gets one (a friend's hub, weekly). Zero: a key is kept, as before.
+	RotateEvery time.Duration
 
 	busy    bool // an upgrade is running (guarded by Mu)
 	lastTry time.Time
@@ -276,7 +291,12 @@ func (k *PSKKeeper) Tick(connected bool) {
 		k.settle(now)
 		return
 	}
-	if k.St.PSK != "" || !connected || (!k.lastTry.IsZero() && now.Sub(k.lastTry) < pskRetry) {
+	if k.St.PSK != "" && k.RotateEvery > 0 && k.St.PSKSince == 0 {
+		k.St.PSKSince = now.Unix() // a key from before this was counted: its week starts now
+		k.Save()
+	}
+	due := k.St.PSK == "" || (k.RotateEvery > 0 && now.Sub(time.Unix(k.St.PSKSince, 0)) >= k.RotateEvery)
+	if !due || !connected || (!k.lastTry.IsZero() && now.Sub(k.lastTry) < k.retry()) {
 		k.Mu.Unlock()
 		return
 	}
@@ -288,6 +308,15 @@ func (k *PSKKeeper) Tick(connected bool) {
 		k.busy = false
 		k.Mu.Unlock()
 	}()
+}
+
+// retry: how long to wait after an upgrade that did not happen. A weekly change tries again
+// within the hour, so a hub that was off does not leave a friend on an old key for long.
+func (k *PSKKeeper) retry() time.Duration {
+	if k.RotateEvery > 0 && k.St.PSK != "" {
+		return time.Hour
+	}
+	return pskRetry
 }
 
 // settle: a handshake made well after the switch, on the key in use now, shows the hub
@@ -302,6 +331,9 @@ func (k *PSKKeeper) settle(now time.Time) {
 		k.Mu.Lock()
 		kept := k.St.PSK != ""
 		k.St.PSKAlts, k.St.PSKAsked = nil, 0
+		if kept {
+			k.St.PSKSince = now.Unix()
+		}
 		k.Save()
 		k.Mu.Unlock()
 		if kept {

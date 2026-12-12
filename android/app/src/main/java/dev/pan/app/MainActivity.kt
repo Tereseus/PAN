@@ -10,6 +10,8 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.lifecycleScope
 import dagger.hilt.android.AndroidEntryPoint
 import dev.pan.app.service.PanForegroundService
@@ -42,6 +44,7 @@ class MainActivity : ComponentActivity() {
         if (dev.pan.app.service.ScreenshotWatcher.allowed(this))
             runCatching { startForegroundService(Intent(this, PanForegroundService::class.java).setAction(dev.pan.app.service.ScreenshotWatcher.ACTION_ALLOWED)) }
         else Toast.makeText(this, "ΠAN won't see your screenshots. To change it: Settings, Apps, ΠAN, Permissions, Photos and videos, Allow all.", Toast.LENGTH_LONG).show()
+        askMessagesOnce()
     }
 
     /**
@@ -49,10 +52,9 @@ class MainActivity : ComponentActivity() {
      * plain words first, then Android's own ask. Not asked again either way; Android's settings change it.
      */
     private fun askScreenshotsOnce() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
-        if (dev.pan.app.service.ScreenshotWatcher.allowed(this)) return
         val prefs = getSharedPreferences(ASKS_PREFS, MODE_PRIVATE)
-        if (prefs.getBoolean(ASKED_SCREENSHOTS, false)) return
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || dev.pan.app.service.ScreenshotWatcher.allowed(this)
+            || prefs.getBoolean(ASKED_SCREENSHOTS, false)) { askMessagesOnce(); return }
         lifecycleScope.launch {
             if (!serverClient.ownersDevice() || isFinishing || isDestroyed) return@launch
             prefs.edit().putBoolean(ASKED_SCREENSHOTS, true).apply()
@@ -63,6 +65,32 @@ class MainActivity : ComponentActivity() {
                 .setTitle("Your screenshots")
                 .setMessage("When you take a screenshot, ΠAN can keep it on your hub, so you can ask \"what is that?\" about it. Only new screenshots go, never the ones already on your phone. Android asks next: choose Allow all.")
                 .setPositiveButton("Continue") { _, _ -> screenshotLauncher.launch(perms) }
+                .setNegativeButton("Not now") { _, _ -> askMessagesOnce() }
+                .show()
+        }
+    }
+
+    /**
+     * Asked once, after the screenshots ask, on the owner's own phone: may new messages from his other
+     * apps go to his hub (board 1367, service/MessageListener.kt)? The owner, Dec 10: off by default, asked
+     * at setup. Continue turns it on and opens Android's own page to allow ΠAN to see notifications.
+     * Not asked again either way; Settings > Privacy > Messages from your apps changes it.
+     */
+    private fun askMessagesOnce() {
+        if (dev.pan.app.service.MessageListener.on(this) && dev.pan.app.service.MessageListener.allowed(this)) return
+        val prefs = getSharedPreferences(ASKS_PREFS, MODE_PRIVATE)
+        if (prefs.getBoolean(ASKED_MESSAGES, false)) return
+        lifecycleScope.launch {
+            if (!serverClient.ownersDevice() || isFinishing || isDestroyed) return@launch
+            prefs.edit().putBoolean(ASKED_MESSAGES, true).apply()
+            android.app.AlertDialog.Builder(this@MainActivity)
+                .setTitle("Messages from your apps")
+                .setMessage("ΠAN can read new messages from Discord, Instagram, Messenger, WhatsApp, texts, email and your other apps as they arrive, and keep them on your hub. Then it knows who is writing and what about, and can tell you what matters. It only reads: it never answers or opens an app. Android asks next: turn on ΠAN messages.")
+                .setPositiveButton("Continue") { _, _ ->
+                    dev.pan.app.service.MessageListener.setOn(this@MainActivity, true)
+                    if (!dev.pan.app.service.MessageListener.allowed(this@MainActivity))
+                        runCatching { startActivity(Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
+                }
                 .setNegativeButton("Not now", null)
                 .show()
         }
@@ -87,12 +115,28 @@ class MainActivity : ComponentActivity() {
             permissions.add(Manifest.permission.POST_NOTIFICATIONS)
         }
 
-        permissionLauncher.launch(permissions.toTypedArray())
+        // A new phone goes through the first run screens: each ask on its own with its reason
+        // (board 1306). A phone that went through them keeps its "Not now" answers: no ask at start.
+        // Phones set up before keep the one ask at start, which shows nothing when all is given.
+        val firstRun = dev.pan.app.ui.firstrun.FirstRun.needed(this)
+        when {
+            firstRun -> {}
+            dev.pan.app.ui.firstrun.FirstRun.shownFlow(this) -> { startPanService(); askScreenshotsOnce() }
+            else -> permissionLauncher.launch(permissions.toTypedArray())
+        }
 
         takeOpenPage(intent)
         setContent {
             PanTheme {
-                PanNavGraph()
+                var showFirstRun by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(firstRun) }
+                if (showFirstRun) {
+                    dev.pan.app.ui.firstrun.FirstRunFlow(onDone = {
+                        dev.pan.app.ui.firstrun.FirstRun.markDone(this@MainActivity)
+                        showFirstRun = false
+                        startPanService()
+                        askScreenshotsOnce()
+                    })
+                } else PanNavGraph()
             }
         }
 
@@ -190,15 +234,23 @@ class MainActivity : ComponentActivity() {
             openPage.value = it
             intent.removeExtra(EXTRA_OPEN_PAGE)
         }
+        // Show me how (ui/components/Pointer.kt, board 1365): the spot ΠAN points at.
+        intent?.getStringExtra(EXTRA_SHOW_SPOT)?.takeIf { it.isNotBlank() }?.let {
+            dev.pan.app.ui.components.Pointer.show(it)
+            intent.removeExtra(EXTRA_SHOW_SPOT)
+        }
     }
 
     companion object {
         private const val ASKS_PREFS = "pan_asks"
         private const val ASKED_SCREENSHOTS = "screenshots_asked"
+        private const val ASKED_MESSAGES = "messages_asked"
         @Volatile private var openedSentAt = 0L
 
         /** Extra naming a Settings page to open, e.g. "diagnostics" (service/LoadWidget.kt). */
         const val EXTRA_OPEN_PAGE = "pan_open_page"
+        /** Extra naming a spot for ΠAN to point at (ui/components/Pointer.kt). */
+        const val EXTRA_SHOW_SPOT = "pan_show_spot"
         /** The Settings page waiting to be opened; the nav graph goes to Settings, Settings opens it. */
         val openPage = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
 

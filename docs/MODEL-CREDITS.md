@@ -90,6 +90,8 @@ today. Whatever is not in it is not part of ΠAN, even if a copy still sits on t
 | Storage | SQLCipher, sqlite-vec | Hub | BSD style (its notice must ship), MIT or Apache 2.0 |
 | Camera, pairing code | CameraX, ZXing | Phone | Apache 2.0 |
 | Mic button pictures (microphone, crossed microphone, ear) | Google Material Symbols, Rounded | Phone | Apache 2.0 |
+| ΠAN's shell: hidden screen and the shell's context (adapted code) | Mika (wangzan101), scrcpy (Genymobile, Romain Vimont) | Phone | Apache 2.0, notices kept in the files |
+| Starting ΠAN's shell from the hub | adb | Hub | adb's source is Apache 2.0, but Google's ready-made platform-tools come under the Android SDK licence, which does not allow passing them on. The owner's hub has a copy for its own use; an install must fetch platform-tools from Google on the person's own machine, or ship adb built from AOSP source |
 
 ### Allowed, with conditions
 

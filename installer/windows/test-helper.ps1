@@ -38,8 +38,22 @@ function Tag {
     if ($InstallDir -ieq [IO.Path]::GetFullPath((Join-Path $env:LOCALAPPDATA "PAN"))) { return "PAN" }
     return "PAN-" + ([Math]::Abs($InstallDir.ToLower().GetHashCode()) % 100000)
 }
+# One read of every listening port, kept for this run: the probe asks about ~48 ports, and one
+# Get-NetTCPConnection per port took over 180 s while a fresh install loaded its models (Dec 7).
+$script:Listening = $null
 function Listen-Addresses($p) {
-    try { @(Get-NetTCPConnection -State Listen -LocalPort $p -ErrorAction Stop | ForEach-Object { $_.LocalAddress } | Sort-Object -Unique) } catch { @() }
+    if ($null -eq $script:Listening) {
+        $script:Listening = @{}
+        try {
+            Get-NetTCPConnection -State Listen -ErrorAction Stop | ForEach-Object {
+                $k = [int]$_.LocalPort
+                if (-not $script:Listening.ContainsKey($k)) { $script:Listening[$k] = @() }
+                $script:Listening[$k] += [string]$_.LocalAddress
+            }
+        } catch {}
+    }
+    $k = [int]$p
+    if ($script:Listening.ContainsKey($k)) { @($script:Listening[$k] | Sort-Object -Unique) } else { @() }
 }
 function Http($method, $url, $bodyB64) {
     try {

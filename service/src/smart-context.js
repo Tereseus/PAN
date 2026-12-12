@@ -23,6 +23,7 @@ import { sheetFor, render } from './talk-sheet/sheet.js';
 import { ownerMemoryFor } from './owner-memory.js';
 import { grantSearch, searchLine, turnRecord } from './memory-tool.js';
 import { smartModel } from './smart-model-pick.js';
+import { panToday } from './pan-today.js';
 
 export const CONTEXT_LIMITS = { who: 300, memory: 16_500, sheet: 1200, project: 3500, place: 300 };
 
@@ -46,10 +47,12 @@ export function sheetText(device, { open = false } = {}) {
  * Pure: the blocks as one text, in the fixed order, by the scrub level. Each part is already text.
  * { who, memory, sheet, project, place, level }
  */
-export function assembleContext({ who = '', memory = '', sheet = '', project = '', place = '', level = 'full', search = '' } = {}) {
+export function assembleContext({ who = '', memory = '', sheet = '', project = '', place = '', level = 'full', search = '', today = '' } = {}) {
   const open = level === 'off';
   const out = [];
   if (open && who) out.push(`About him: ${clip(who, CONTEXT_LIMITS.who)}`);
+  // What ΠAN does on this setup today (pan-today.js, board 1281): his own turns at level 'off'.
+  if (open && today) out.push(today);
   if (open && memory) out.push(clipKeepLines(memory, CONTEXT_LIMITS.memory));
   if (sheet) out.push(`This talk so far, kept by ΠAN:\n${clip(sheet, CONTEXT_LIMITS.sheet)}`);
   if (open && project) out.push(`His project notes (answer from these when he asks about the project):\n${clip(project, CONTEXT_LIMITS.project)}`);
@@ -83,5 +86,20 @@ export async function smartContext({ device = '', project = '', place = '', line
   // Only his Claude has the tool wired (smart-ready.js, llm.js); another smart model gets no such line.
   const search = open && owner && String(smartModel()).startsWith('anthropic:')
     ? searchLine(grantSearch(Date.now(), undefined, turnRecord({ device_id: device, ...(turn || {}) }, line))) : '';
-  return assembleContext({ who: open ? whoHeIs() : '', memory, sheet: sheetText(device, { open }), project: open ? project : '', place, level, search });
+  const today = open && owner ? await panToday().catch(() => '') : '';
+  const ctx = assembleContext({ today, who: open ? whoHeIs() : '', memory, sheet: sheetText(device, { open }), project: open ? project : '', place, level, search });
+  // Mods switched on behind the gate (mods.js, board 1133): their rules ride with every turn.
+  let mods = '';
+  try {
+    const { modRules } = await import('./mods.js');
+    const { get } = await import('./db.js');
+    mods = modRules((k) => { try { return String(get('SELECT value FROM settings WHERE key = :k', { ':k': k })?.value ?? '').replace(/^"|"$/g, '').trim(); } catch { return ''; } });
+  } catch (e) { console.warn('[smart-context] mods:', e.message); }
+  // What he did on his phone in the last minutes (phone-trail.js, board 1395): his own turn, open level only.
+  let trail = '';
+  if (open && owner) try { const { trailBlock } = await import('./phone-trail.js'); trail = trailBlock(); } catch {}
+  // The whole recent talk (recent-talk.js, board 1397): his own turn, open level only.
+  let talk = '';
+  if (open && owner) try { const { talkBlock } = await import('./recent-talk.js'); talk = talkBlock({ device }); } catch {}
+  return [ctx, talk, trail, mods].filter(Boolean).join('\n\n');
 }

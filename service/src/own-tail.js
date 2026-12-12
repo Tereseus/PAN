@@ -22,12 +22,31 @@ const norm = (w) => String(w).toLowerCase().replace(/’/g, "'").replace(/'[a-z]
 const HIS_OWN = new Set(['yes', 'yeah', 'yep', 'no', 'nope', 'okay', 'ok', 'sure', 'right', 'correct',
   'please', 'thanks', 'stop', 'wait', 'what', 'why', 'pan']);
 
-const last = new Map();   // device key -> { words, at }
+const last = new Map();   // device key -> { words, at, turn, before }
 
-/** PAN's reply to this device, as it was sent to be spoken. */
-export function noteSaid(key, text, now = Date.now()) {
+/** PAN's reply to this device, as it was sent to be spoken. turn: the device's turn_key, if any. */
+export function noteSaid(key, text, now = Date.now(), turn = '') {
   const words = (String(text || '').match(WORD) || []).map(norm).filter(Boolean);
-  if (key && words.length) last.set(key, { words: words.slice(-12), at: now });
+  if (!key || !words.length) return;
+  const cur = last.get(key);
+  last.set(key, { words: words.slice(-16), at: now, turn: String(turn || ''), before: cur ? { ...cur, before: undefined } : null });
+}
+
+/** ΠAN's last words to this device inside the window, { words, at }, or null (own-echo.js). */
+export function lastSaid(key, now = Date.now()) {
+  const mine = last.get(key);
+  return mine && now - mine.at <= WINDOW_MS ? { words: mine.words, at: mine.at } : null;
+}
+
+/**
+ * The reply to turn [turn] was never spoken: the device joined that line to the next one and sent
+ * them again as one (board 1309). What ΠAN said before it is its last words again.
+ */
+export function unsay(key, turn) {
+  const mine = last.get(key);
+  if (!mine || !turn || mine.turn !== String(turn)) return false;
+  if (mine.before) last.set(key, mine.before); else last.delete(key);
+  return true;
 }
 
 /**

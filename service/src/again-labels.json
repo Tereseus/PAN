@@ -1,8 +1,8 @@
 {
-  "about": "Labelled example lines for saying the last reply again (say-again.js, board 1260): 'again' asks ΠAN to say what it just said once more, the same words; 'near' sounds close but wants something else (the same thing in another language or put differently, something said earlier on a subject, a question answered fresh, the person repeating themselves, an action done again, words to say after them). The private-labels.json and hold-labels.json lines count as 'other' too. Made-up lines, written Dec 5 2026, none of them said by anyone. Matched by the hub's embedder, never by words. Add lines, never rules.",
+  "about": "Labelled example lines for saying the last reply again (say-again.js, board 1260): 'again' asks ΠAN to say what it just said once more, the same words; 'near' sounds close but wants something else (the same thing in another language or put differently, something said earlier on a subject, a question answered fresh, the person repeating themselves, an action done again, words to say after them, what the person said or wrote to someone else). The private-labels.json and hold-labels.json lines count as 'other' too. Made-up lines, written Dec 5 and Dec 10 2026, none of them said by anyone. Matched by the hub's embedder, never by words. Add lines, never rules.",
   "classes": {
     "again": "asks ΠAN to say its last reply once more, word for word: they missed it, did not hear it, talked over it, or want to hear it again",
-    "near": "sounds like a repeat but is not: the same thing in another language, simpler, shorter or put another way; what ΠAN said earlier about a subject; a question to answer fresh; the person saying their own words again; an action done again; words to say after them"
+    "near": "sounds like a repeat but is not: the same thing in another language, simpler, shorter or put another way; what ΠAN said earlier about a subject; a question to answer fresh; the person saying their own words again; an action done again; words to say after them; what the person said, wrote or sent to someone, or what someone said back to them"
   },
   "lines": {
     "en": {
@@ -170,7 +170,25 @@
         "that part did not sound right when I said it",
         "I did not get to say the main thing yet",
         "we never got to the part about the money",
-        "it was not really a conversation, I was just telling you things"
+        "it was not really a conversation, I was just telling you things",
+        "what did I say to him?",
+        "what did I write to her?",
+        "yeah, what did I uh what did I say to him?",
+        "what did I text him last?",
+        "what was the last message I sent to Sam?",
+        "what did I tell her in my last message?",
+        "read me what I wrote to him",
+        "what did I send him yesterday?",
+        "what was my last text to Lena?",
+        "what did I say in that message to him?",
+        "remind me what I wrote to Marco",
+        "what did I reply to him?",
+        "so what did I tell him?",
+        "what did she say back to me?",
+        "what did he write to me?",
+        "what did my brother say in his message?",
+        "what did I say to him the last time we talked?",
+        "show me what I sent her"
       ]
     },
     "en_slang": {
@@ -199,7 +217,11 @@
         "run it back, the song",
         "do that again bro",
         "say it different",
-        "tell em what you told me"
+        "tell em what you told me",
+        "what'd I text him",
+        "what'd I say to her tho",
+        "what he say back",
+        "yo what did I send her"
       ]
     },
     "el": {
@@ -236,7 +258,11 @@
         "Επανάλαβε μετά από μένα: καλημέρα",
         "Τι είναι αυτό το κτίριο;",
         "Τι ήταν αυτός ο θόρυβος;",
-        "Δεν καταλαβαίνω τι εννοείς"
+        "Δεν καταλαβαίνω τι εννοείς",
+        "Τι του έγραψα;",
+        "Τι της είπα στο τελευταίο μήνυμα;",
+        "Ποιο ήταν το τελευταίο μήνυμα που του έστειλα;",
+        "Τι μου απάντησε;"
       ]
     },
     "ja": {
@@ -265,7 +291,10 @@
         "別の言い方で言って",
         "あの建物は何？",
         "今の音は何？",
-        "意味がわからない"
+        "意味がわからない",
+        "彼に何て書いたっけ？",
+        "最後に彼女に送ったメッセージは何？",
+        "彼は何て返事した？"
       ]
     },
     "es": {
@@ -288,7 +317,10 @@
         "Déjame decirlo otra vez",
         "Repite después de mí: hola",
         "Inténtalo otra vez",
-        "Dilo de otra manera"
+        "Dilo de otra manera",
+        "¿Qué le escribí?",
+        "¿Qué le dije en el último mensaje?",
+        "¿Qué me contestó?"
       ]
     },
     "de": {
@@ -309,7 +341,10 @@
         "Was hast du gestern über das Wetter gesagt?",
         "Sprich mir nach: guten Morgen",
         "Versuch es nochmal",
-        "Sag es anders"
+        "Sag es anders",
+        "Was habe ich ihm geschrieben?",
+        "Was habe ich ihr zuletzt gesagt?",
+        "Was hat sie mir geantwortet?"
       ]
     },
     "fr": {
@@ -330,7 +365,10 @@
         "Qu'est-ce que tu as dit hier sur la météo ?",
         "Répète après moi : bonjour",
         "Essaie encore",
-        "Dis-le autrement"
+        "Dis-le autrement",
+        "Qu'est-ce que je lui ai écrit ?",
+        "Qu'est-ce que je lui ai dit dans mon dernier message ?",
+        "Qu'est-ce qu'il m'a répondu ?"
       ]
     },
     "it": {
@@ -349,7 +387,10 @@
         "Fallo di nuovo",
         "Ripeti dopo di me: ciao",
         "Riprova",
-        "Dillo in un altro modo"
+        "Dillo in un altro modo",
+        "Cosa gli ho scritto?",
+        "Cosa le ho detto nell'ultimo messaggio?",
+        "Cosa mi ha risposto?"
       ]
     }
   }

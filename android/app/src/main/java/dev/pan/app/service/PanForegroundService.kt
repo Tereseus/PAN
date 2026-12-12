@@ -114,6 +114,7 @@ class PanForegroundService : Service() {
         // Distinct channel + notif-id namespace so they never collide with Slack.
         const val ALERT_CHANNEL_ID = "pan_alerts"
         const val NAV_NOTIF_ID = 47_106                  // "take me to <place>" when Android blocks opening Maps
+        const val SHOW_NOTIF_ID = 47_120                 // "show me how" when Android blocks opening ΠAN (board 1365)
         const val ALERT_NOTIF_BASE = 3000                // notification-id namespace for alerts
         // One notification per Claude thread, its latest answer (the owner, Dec 6: the thread's answers
         // stacked up in the shade). Above the alerts' range (3000 to 102999).
@@ -174,6 +175,7 @@ class PanForegroundService : Service() {
     @Inject lateinit var localLlm: dev.pan.app.ai.LocalLlm
     @Inject lateinit var phoneActions: dev.pan.app.ai.PhoneActionModel
     private var lastPhoneModelSync = 0L
+    private var autoTether: dev.pan.app.shell.AutoTether.Watch? = null
 
     // Dedup: prevent duplicate commands within 3 seconds
     private var lastProcessedText = ""
@@ -195,6 +197,8 @@ class PanForegroundService : Service() {
     private var flashlightOn = false
     private var lastActionContext = "" // tracks what "it" / "that" refers to
     private var lastTtsDoneTime = 0L  // When TTS last finished speaking
+    // A line he typed or tapped (Home's box, Allow, Deny) until onSpeech takes it (board 1363).
+    @Volatile private var typedLine: String? = null
     private var panStoppedAt = 0L     // The same, but a barge-in does not clear it
     // How long PAN stays deaf after it finishes speaking.
     //
@@ -352,6 +356,11 @@ class PanForegroundService : Service() {
      * model yet), so the caller says why there is no answer.
      */
     private suspend fun phoneActionWithoutHub(line: String): String? {
+        // Only with the hub out of reach and on a line with words (PhoneActionGate): a turn with no
+        // answer from a hub that is there is the hub's, said by the caller's own words.
+        if (!phoneActions.isReady() || !dev.pan.app.ai.PhoneActionGate.hasWords(line)) return null
+        val hubAnswers = withTimeoutOrNull(dev.pan.app.ai.PhoneActionGate.PROBE_MS) { serverClient.checkHealth() } == true
+        if (!dev.pan.app.ai.PhoneActionGate.mayRun(line, hubAnswers)) { panLog("No answer, but the hub is there: the phone's own model stays out"); return null }
         val a = phoneActions.decide(line).also {
             serviceScope.launch { kotlinx.coroutines.delay(125_000); phoneActions.releaseIfIdle() }
         } ?: return null
@@ -420,6 +429,34 @@ class PanForegroundService : Service() {
                 .build()
             notificationManager?.notify(NAV_NOTIF_ID, n)
         } catch (e: Exception) { panLog("Navigation notification failed: ${e.message}") }
+    }
+
+    /**
+     * Show me how (ui/components/Pointer.kt): ΠAN's own screen at the spot, the spot ringed. With
+     * ΠAN on view the ring shows at once; otherwise the app is opened when Android allows it, and a
+     * notification carries it for one tap when it does not (as startNavigation does).
+     */
+    private fun showSpot(spot: String) {
+        if (spot !in dev.pan.app.ui.components.Pointer.SPOTS) { panLog("show_screen: no spot \"$spot\" in this app"); return }
+        if (MainActivity.visible) { mainHandler.post { dev.pan.app.ui.components.Pointer.show(spot) }; panLog("show_screen: $spot (on view)"); return }
+        val open = Intent(this, MainActivity::class.java).putExtra(MainActivity.EXTRA_SHOW_SPOT, spot)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+        val mayOpen = android.provider.Settings.canDrawOverlays(this)
+        panLog("show_screen: $spot (${if (mayOpen) "opened" else "notification"})")
+        if (mayOpen) { runCatching { startActivity(open) }.onFailure { panLog("show_screen failed: ${it.message}") }; return }
+        try {
+            ensureAlertChannel()
+            val pending = PendingIntent.getActivity(this, SHOW_NOTIF_ID, open, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+            val n = NotificationCompat.Builder(this, ALERT_CHANNEL_ID)
+                .setContentTitle("Here is where")
+                .setContentText("Tap to see it in ΠAN")
+                .setSmallIcon(android.R.drawable.ic_menu_info_details)
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setAutoCancel(true)
+                .setContentIntent(pending)
+                .build()
+            notificationManager?.notify(SHOW_NOTIF_ID, n)
+        } catch (e: Exception) { panLog("show_screen notification failed: ${e.message}") }
     }
 
     /** Dispatch actions from server response — handles new actions[] and backward-compat route field */
@@ -529,6 +566,54 @@ class PanForegroundService : Service() {
                 "show_notification" -> {
                     // Future: show system notification with action.args["title"] / action.args["body"]
                     panLog("show_notification action received (not yet implemented)")
+                }
+                // The phone's own acts, no screen control or shell needed (hub smart-tools.js
+                // phone_app / phone_flashlight / phone_settings, board 1332, app 0.5.133).
+                "open_app" -> Thread {   // the money check may ask the Play Store: never on the main thread
+                    val want = action.args?.get("app").orEmpty()
+                    val pm = packageManager
+                    val apps = pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
+                        .map { AppPick.App(it.loadLabel(pm).toString(), it.activityInfo.packageName) }.distinctBy { it.pkg }
+                    val app = AppPick.pick(want, apps)
+                    // The money lock (MoneyLock.kt, board 1389): a money app is never opened by ΠAN.
+                    val lock = app?.let { MoneyLock.app(this@PanForegroundService, it.pkg, justOpen = true) }
+                    if (lock?.locked == true) { panLog("open_app: money lock on ${app.pkg}"); mainHandler.post { panSpeak(lock.why) }; return@Thread }
+                    val launch = app?.let { pm.getLaunchIntentForPackage(it.pkg) }
+                    if (launch == null) { panLog("open_app: no app called \"$want\""); mainHandler.post { panSpeak("There's no app called $want on this phone.") } }
+                    else runCatching { startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                        .onFailure { panLog("open_app failed: ${it.message}"); mainHandler.post { panSpeak("${app.label} didn't open.") } }
+                }.apply { isDaemon = true }.start()
+                "flashlight" -> {
+                    runCatching {
+                        val cam = getSystemService(CAMERA_SERVICE) as CameraManager
+                        val id = cam.cameraIdList.firstOrNull { cam.getCameraCharacteristics(it).get(android.hardware.camera2.CameraCharacteristics.FLASH_INFO_AVAILABLE) == true }
+                            ?: error("no flash on this phone")
+                        flashlightOn = when (action.args?.get("on")) { "on" -> true; "off" -> false; else -> !flashlightOn }
+                        cam.setTorchMode(id, flashlightOn)
+                    }.onFailure { panLog("flashlight failed: ${it.message}"); mainHandler.post { panSpeak("The flashlight didn't switch.") } }
+                }
+                // Show me how (board 1365, hub show-me-how.js): open ΠAN at a spot and ring it. Points only.
+                "show_screen" -> showSpot(action.args?.get("spot").orEmpty())
+                "open_settings" -> {
+                    val page = when (action.args?.get("page")) {
+                        "wifi" -> android.provider.Settings.ACTION_WIFI_SETTINGS
+                        "bluetooth" -> android.provider.Settings.ACTION_BLUETOOTH_SETTINGS
+                        "display" -> android.provider.Settings.ACTION_DISPLAY_SETTINGS
+                        "sound" -> android.provider.Settings.ACTION_SOUND_SETTINGS
+                        "battery" -> Intent.ACTION_POWER_USAGE_SUMMARY
+                        "location" -> android.provider.Settings.ACTION_LOCATION_SOURCE_SETTINGS
+                        "apps" -> android.provider.Settings.ACTION_APPLICATION_SETTINGS
+                        "notifications" -> "android.settings.ALL_APPS_NOTIFICATION_SETTINGS"
+                        "network" -> android.provider.Settings.ACTION_WIRELESS_SETTINGS
+                        "storage" -> android.provider.Settings.ACTION_INTERNAL_STORAGE_SETTINGS
+                        "date" -> android.provider.Settings.ACTION_DATE_SETTINGS
+                        "language" -> android.provider.Settings.ACTION_LOCALE_SETTINGS
+                        "accessibility" -> android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS
+                        else -> android.provider.Settings.ACTION_SETTINGS
+                    }
+                    runCatching { startActivity(Intent(page).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                        .recoverCatching { startActivity(Intent(android.provider.Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                        .onFailure { panLog("open_settings failed: ${it.message}") }
                 }
                 else -> panLog("Unknown action type: ${action.type}")
             }
@@ -800,7 +885,9 @@ class PanForegroundService : Service() {
         // New screenshots go to the hub, for a look and for Intuition (board 1262).
         screenshotWatcher = ScreenshotWatcher(this, serviceScope, serverClient) { panLog(it) }.also { it.start() }
         // ΠAN's own shell (board 1233): asks the hub for shell actions only when switched on and its server runs.
-        dev.pan.app.shell.ShellClient.loop(this, serviceScope, PanAccessibilityService.hubDeviceId, dev.pan.app.di.DeviceNameHolder.name)
+        dev.pan.app.shell.ShellClient.loop(this, serviceScope, PanAccessibilityService.hubDeviceId, dev.pan.app.di.DeviceNameHolder.name) { panLog(it) }
+        // USB tethering on by itself when plugged into a cable he shares with (board 1232, AutoTether).
+        if (!isCarScreen) autoTether = dev.pan.app.shell.AutoTether.Watch(this, serviceScope, { setOfNotNull(accessoryHub.car.value) }) { panLog(it) }.also { it.start() }
 
         // Glasses, headphones, watch: route PAN's voice to the one chosen in Settings.
         runCatching { accessoryHub.start() }.onFailure { panLog("accessories: ${it.message}") }
@@ -901,6 +988,11 @@ class PanForegroundService : Service() {
             (sttEngine as? dev.pan.app.stt.SherpaStreamingStt)?.let { s ->
                 s.onPauseTts = { tts.pause() }
                 s.onResumeTts = { tts.resume() }
+                // Board 1261: words over ΠAN (no stop word): was it meant for ΠAN? The hub answers by meaning.
+                s.askOver = { words ->
+                    val r = serverClient.hubJson("POST", "/api/v1/voice/over", org.json.JSONObject().put("text", words))
+                    if (r != null && r.first == 200 && r.second.has("for_pan")) r.second.optBoolean("for_pan") else null
+                }
             }
             (sttEngine as? dev.pan.app.stt.SherpaStreamingStt)?.onBackchannel = {
                 if (tts.isSpeaking) 0L else tts.piper.hum()
@@ -1511,6 +1603,21 @@ class PanForegroundService : Service() {
                             val turn = note.data?.get("turn") as? String
                             dev.pan.app.network.ReportWatch.seen()
                             if (md.isNotEmpty()) serviceScope.launch { runCatching { dataRepository.addReport(md, turn) } }
+                        } else if (note.type == "show") {
+                            // A file from one of his computers (hub computer_show, board 1297): fetched
+                            // from the hub now, then shown under ΠAN's line. Never a notification.
+                            val path = note.data?.get("path") as? String
+                            val name = (note.data?.get("name") as? String)?.ifBlank { null } ?: note.body ?: "file"
+                            val mime = note.data?.get("mime") as? String ?: "application/octet-stream"
+                            val turn = note.data?.get("turn") as? String
+                            if (path != null && path.startsWith("/api/v1/shown/")) serviceScope.launch {
+                                runCatching {
+                                    val dir = java.io.File(cacheDir, dev.pan.app.ui.home.ShownFiles.DIR).apply { mkdirs() }
+                                    val dest = java.io.File(dir, dev.pan.app.ui.home.ShownFiles.keptName(path, name))
+                                    if (serverClient.hubDownload(path, dest)) dataRepository.addShown(name, dest.path, mime, turn)
+                                    else panLog("Show: the file from the hub did not download")
+                                }
+                            }
                         } else if (note.type == "car_say") {
                             // A line of the car screen's, said here through the car's speakers (car-seat.js).
                             val say = note.body?.trim().orEmpty()
@@ -1520,18 +1627,24 @@ class PanForegroundService : Service() {
                             // closed (thread relay). Say it, and leave it on
                             // screen in case it was missed or muted.
                             val say = note.body?.trim().orEmpty()
+                            // ΠAN's own words, said here outside a turn (a thread's answer, a late answer,
+                            // its own note): on Home as its line and in the talk, like any reply, said or
+                            // not (muted). In the car on Dec 7 a thread's answer about the relay was said,
+                            // was not in the chat, and the next turn's model denied it (board 1313).
+                            // A person's message or a call (data.kind) is the People tab's.
+                            if (say.isNotEmpty() && note.data?.get("kind") == null) {
+                                serviceScope.launch { runCatching { dataRepository.addPanResponse(say) } }
+                                mainHandler.post { addToHistory("PAN", say) }
+                                persistHistoryTurn("assistant", say)
+                            }
                             // Someone on this ΠAN is calling: it rings, and can be answered right there.
                             if (callNote(note) == "ring") {
                                 if (say.isNotEmpty()) mainHandler.post { panSpeak(say) }
                                 showCallNotification(note)
                             } else {
-                                // The buzz waits until ΠAN has stopped speaking, this line included:
-                                // the mic heard it as a voice over ΠAN and held the speech mid-sentence
-                                // (board 1253, BuzzHold). Muted, nothing is said and it buzzes at once.
-                                mainHandler.post {
-                                    if (say.isNotEmpty()) panSpeak(say)
-                                    alertAfterSpeech(note, expectSpeech = say.isNotEmpty() && !isMuted)
-                                }
+                                // Said in turn, once he is free (board 1329, SayWhenFree); its buzz
+                                // after it is said (board 1253, BuzzHold). Muted, it only shows.
+                                queueOwnLine(note, say)
                             }
                         } else {
                             // Everything else is shown and not read out: a meeting, or a message
@@ -1719,37 +1832,72 @@ class PanForegroundService : Service() {
     }
 
     /** A spoken note's notification, posted once ΠAN has finished speaking (BuzzHold, board 1253). */
-    private fun alertAfterSpeech(note: dev.pan.app.network.dto.SlackNotify, expectSpeech: Boolean) {
-        serviceScope.launch {
-            val start = android.os.SystemClock.elapsedRealtime()
-            var quietSince = start
-            var held = false
-            while (true) {
-                val now = android.os.SystemClock.elapsedRealtime()
-                val speaking = tts.isSpeaking
-                if (speaking) { quietSince = now; held = true }
-                // Not speaking yet: a line about to start gets the settle time to begin, nothing else waits.
-                val quiet = if (held) now - quietSince else if (expectSpeech) now - start else Long.MAX_VALUE
-                if (!dev.pan.app.audio.BuzzHold.waits(speaking, quiet, now - start)) break
-                delay(dev.pan.app.audio.BuzzHold.STEP_MS)
-            }
-            val waited = android.os.SystemClock.elapsedRealtime() - start
-            if (held) panLog("Alert #${note.id}: buzz held ${waited} ms until ΠAN stopped speaking")
-            mainHandler.post { showAlertNotification(note) }
-        }
+    // ΠAN's own lines (a thread's answer, a late answer, a failure), said one at a time, in order,
+    // only when he is free: he always has priority while he talks (the owner Dec 7, board 1329).
+    private val ownLines = kotlinx.coroutines.channels.Channel<Pair<dev.pan.app.network.dto.SlackNotify, String>>(
+        kotlinx.coroutines.channels.Channel.UNLIMITED)
+    private var ownLinesJob: Job? = null
+
+    private fun queueOwnLine(note: dev.pan.app.network.dto.SlackNotify, say: String) {
+        if (ownLinesJob?.isActive != true) ownLinesJob = serviceScope.launch { for ((n, s) in ownLines) sayOwnLine(n, s) }
+        ownLines.trySend(note to say)
     }
+
+    private suspend fun sayOwnLine(note: dev.pan.app.network.dto.SlackNotify, say: String) {
+        if (say.isEmpty() || isMuted) { mainHandler.post { showAlertNotification(note) }; return }
+        val start = android.os.SystemClock.elapsedRealtime()
+        var hisLast = 0L
+        var panLast = 0L
+        var waited = false
+        while (true) {
+            val now = android.os.SystemClock.elapsedRealtime()
+            val talking = heIsTalking()
+            if (talking) hisLast = now
+            val speaking = tts.isSpeaking
+            if (speaking) panLast = now
+            if (!dev.pan.app.audio.SayWhenFree.waits(talking, now - hisLast, sttEngine.queryPending, speaking, now - panLast)) break
+            if (dev.pan.app.audio.SayWhenFree.givesUp(now - start)) {
+                panLog("Own line #${note.id}: no free moment in 10 min, shown and not said")
+                mainHandler.post { showAlertNotification(note) }
+                return
+            }
+            waited = true
+            delay(dev.pan.app.audio.SayWhenFree.STEP_MS)
+        }
+        if (waited) panLog("Own line #${note.id}: waited ${android.os.SystemClock.elapsedRealtime() - start} ms for him to be free")
+        withContext(Dispatchers.Main) { panSpeak(say) }
+        // Its notification after its last word, and the next line only after that.
+        val said = android.os.SystemClock.elapsedRealtime()
+        while (!tts.isSpeaking && android.os.SystemClock.elapsedRealtime() - said < 3_000L) delay(100)
+        while (tts.isSpeaking && android.os.SystemClock.elapsedRealtime() - said < dev.pan.app.audio.BuzzHold.MAX_HOLD_MS) delay(200)
+        delay(dev.pan.app.audio.BuzzHold.SETTLE_MS)
+        mainHandler.post { showAlertNotification(note) }
+    }
+
+    // The last few of ΠAN's own lines, newest first, for its one notification (board 1329).
+    private val ownNoteLines = ArrayDeque<String>()
 
     private fun showAlertNotification(note: dev.pan.app.network.dto.SlackNotify) {
         ensureAlertChannel()
         // A thread's answer replaces that thread's last one: it was said out loud already, the
         // notification is only there in case it was missed.
-        val notifId = if (note.type == "speak") THREAD_NOTIF_BASE + Math.floorMod((note.title ?: "").hashCode(), 1000)
-            else alertNotifId(note.id)
+        // All of ΠAN's own lines share one notification that updates, newest on top, not a stack
+        // (the owner Dec 7, board 1329).
+        val own = note.type == "speak"
+        val notifId = if (own) THREAD_NOTIF_BASE else alertNotifId(note.id)
 
-        val title = note.title?.takeIf { it.isNotBlank() }
+        val noteTitle = note.title?.takeIf { it.isNotBlank() }
+        val title = if (own) "ΠAN" else noteTitle
             ?: note.type?.replaceFirstChar { it.uppercase() }
             ?: "ΠAN"
-        val body = note.body ?: ""
+        val body = if (!own) note.body ?: "" else {
+            val line = note.body?.trim().orEmpty()
+            val tagged = if (noteTitle != null && noteTitle != "ΠAN") "$noteTitle: $line" else line
+            ownNoteLines.remove(tagged)
+            ownNoteLines.addFirst(tagged)
+            while (ownNoteLines.size > 5) ownNoteLines.removeLast()
+            ownNoteLines.joinToString("\n\n")
+        }
 
         // Tap → open the app (reuse the ongoing-notification launch pattern).
         val openIntent = Intent(this, MainActivity::class.java).apply {
@@ -1762,7 +1910,7 @@ class PanForegroundService : Service() {
 
         val notification = NotificationCompat.Builder(this, ALERT_CHANNEL_ID)
             .setContentTitle(title)
-            .setContentText(body)
+            .setContentText(if (own) ownNoteLines.firstOrNull() ?: body else body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
             .setSmallIcon(android.R.drawable.ic_dialog_info)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
@@ -2091,8 +2239,11 @@ class PanForegroundService : Service() {
 
     // The turn sent last, until PAN starts answering it. Words that follow within
     // CARRY_ON_MS are the rest of it (onSpeech). Main thread only.
-    private class PendingTurn(val text: String, val audio: ShortArray?, val at: Long, val seq: Int)
+    // key: the turn_key it went to the hub under, so a line joined to it can name it (board 1309).
+    private class PendingTurn(val text: String, val audio: ShortArray?, val at: Long, val seq: Int, val key: String = "")
     private var pendingTurn: PendingTurn? = null
+    // The turn the hub read as the opening of a line (reason fragment_wait, board 1310): open for the rest.
+    @Volatile private var fragmentWaitSeq = -1
     private val CARRY_ON_MS = 5000L
     // While the answer to the last turn is still on its way, or has arrived and is waiting for him to
     // stop talking, his next words belong to that turn for this long. Without it a remark made 8 s
@@ -2140,7 +2291,11 @@ class PanForegroundService : Service() {
     private fun onSpeech(heard: String) {
         // The car's own mic listens while this phone says its lines (car-seat.js 'split'): the same
         // words heard here too would be answered twice.
-        if (speaksForCar && !isCarScreen) { VoiceEvents.emit("drop", "reason" to "car_listens", "text" to heard); return }
+        // A line he typed or tapped is his own, never ΠAN's echo (board 1363: Dec 10 in the car his Allow
+        // was dropped by the cooldown below, because the tts.stop() before it lands as "ΠAN stopped").
+        val typed = heard == typedLine
+        if (typed) typedLine = null
+        if (speaksForCar && !isCarScreen && !typed) { VoiceEvents.emit("drop", "reason" to "car_listens", "text" to heard); return }
         // Both can grow below, when this turn carries on from the last one (CARRY_ON_MS).
         var text = heard
         var lower = text.lowercase().trim()
@@ -2170,15 +2325,14 @@ class PanForegroundService : Service() {
         // Cooldown after TTS: ignore echo/residual audio for TTS_COOLDOWN_MS after PAN stops
         // talking. Not a turn heard entirely before PAN started (turnHeardBeforePan): that one
         // was only decided once PAN stopped, so it always landed in here and was lost.
-        if (!sttEngine.turnHeardBeforePan(text) &&
-            System.currentTimeMillis() - lastTtsDoneTime < TTS_COOLDOWN_MS) {
+        if (EchoGate.dropsAfterSpeech(typed, { sttEngine.turnHeardBeforePan(text) }, System.currentTimeMillis() - lastTtsDoneTime, TTS_COOLDOWN_MS)) {
             panLog("Cooldown (ignoring post-TTS echo): ${lower.take(30)}")
             VoiceEvents.emit("drop", "reason" to "cooldown", "text" to text)
             return
         }
 
         // Stop talking — only exact short phrases while TTS is active
-        if (tts.isSpeaking) {
+        if (EchoGate.checksWhileSpeaking(typed, tts.isSpeaking)) {
             if (STOP_WORDS.containsMatchIn(lower)) {
                 replySeq.incrementAndGet()
                 cancelInFlight()
@@ -2254,8 +2408,15 @@ class PanForegroundService : Service() {
         // to the hub as three turns (voicebench, 2026-11-02). The words and the audio go
         // together, and the reply to the first part is cancelled below as superseded.
         val prev = pendingTurn
-        val setupOpen = prev != null && prev.seq == roomVerdictSeq &&
-            dev.pan.app.audio.TurnRules.keepsOpenAfterRoomVerdict(prev.text, now - prev.at)
+        // This turn's name at the hub, and the earlier turn it carries when it joins one (board 1309).
+        val turnKey = java.util.UUID.randomUUID().toString()
+        var joinsTurn: String? = null
+        // His own words of this piece, before any join: what goes to the /audio record (board 1309:
+        // a joined line was recorded there with the earlier piece in it a second time).
+        val ownPiece = text
+        val setupOpen = prev != null && ((prev.seq == roomVerdictSeq &&
+            dev.pan.app.audio.TurnRules.keepsOpenAfterRoomVerdict(prev.text, now - prev.at)) ||
+            dev.pan.app.audio.TurnRules.keepsOpenForMore(prev.seq == fragmentWaitSeq, now - prev.at))
         val unanswered = prev != null && now - prev.at < CARRY_ON_OPEN_MS &&
             (inFlightQuery?.isActive == true || replyWaiting.isNotEmpty() || setupOpen)
         if (setupOpen) panLog("Joining to the line before, which ΠAN stayed out of: it was a setup")
@@ -2269,15 +2430,19 @@ class PanForegroundService : Service() {
             unheard = text == dev.pan.app.stt.UNHEARD,
             questionWaiting = questionWaiting,
             wouldJoin = prev != null && dev.pan.app.audio.CallRules.joinsLineBefore(wouldJoin, dev.pan.app.audio.CallAudio.active),
+            scrap = dev.pan.app.audio.TurnRules.isScrap(text),
         )
         val tentative = turnAction == dev.pan.app.audio.TurnRules.Action.TENTATIVE
         if (tentative) {
-            panLog("Tentative: no words while a question waits, it is not cancelled")
+            panLog(if (text == dev.pan.app.stt.UNHEARD) "Tentative: no words while a question waits, it is not cancelled" else "Tentative: a scrap while a question waits, it is not cancelled")
             VoiceEvents.emit("tentative", "text" to text)
         }
         if (prev != null && turnAction == dev.pan.app.audio.TurnRules.Action.JOIN) {
-            text = "${prev.text} $text"
+            text = dev.pan.app.audio.TurnRules.joinedText(prev.text, text, dev.pan.app.stt.UNHEARD)
             lower = text.lowercase().trim()
+            // The hub answered (or is answering) the first piece on its own; that answer was never
+            // spoken. Named here, the hub drops it instead of hearing the same words twice.
+            joinsTurn = prev.key.ifBlank { null }
             val a = turnAudio
             turnAudio = if (prev.audio != null && a != null && prev.audio.size + a.size <= CARRY_AUDIO_MAX) prev.audio + a else null
             // Two lines joined: their sound goes up together with the turn, as before.
@@ -2305,9 +2470,10 @@ class PanForegroundService : Service() {
         if (!unheard) persistHistoryTurn("user", text)
         serviceScope.launch {
             attachReading(dataRepository.addUserMessage(text), text, null)
-            if (!unheard) dataRepository.queueAudioUpload(
+            // Only this piece's own words: a joined line's first piece is on record already.
+            if (!unheard && ownPiece != dev.pan.app.stt.UNHEARD) dataRepository.queueAudioUpload(
                 AudioUpload(
-                    transcript = text,
+                    transcript = ownPiece,
                     timestamp = System.currentTimeMillis(),
                     duration_ms = 0,
                     source = "phone_mic"
@@ -2451,7 +2617,7 @@ class PanForegroundService : Service() {
             }
             cancelTentative()
             mySeq = replySeq.incrementAndGet()
-            pendingTurn = PendingTurn(text, turnAudio, now, mySeq)
+            pendingTurn = PendingTurn(text, turnAudio, now, mySeq, turnKey)
             inFlightHasWords = text != dev.pan.app.stt.UNHEARD
         }
         // Promoted: the hub streamed a real reply to the tentative clip. The waiting turn is
@@ -2691,6 +2857,7 @@ class PanForegroundService : Service() {
             // a fresh utterance IS the evidence that the last one was not for us.
             if (!tentative) cancelHold("new utterance")
             sttEngine.queryPending = true
+            if (!tentative) sttEngine.waitsForAnswer = false
 
             // PanThinkingCard surfaces — flip ON for the duration of this query.
             // Picked filler is shown in the UI. Not spoken.
@@ -2740,7 +2907,9 @@ class PanForegroundService : Service() {
                 val addressedNow = System.currentTimeMillis() < addressedUntil
                 if (addressedNow) addressedUntil = 0L
                 // How the last reply sounded goes now, before this turn's pieces start (task 1107).
-                shipSpeechTimes(newTurn = true)
+                // Not for a tentative clip: the reply it may join is still being said, and its
+                // pieces would be thrown away (board 1375).
+                if (!tentative) shipSpeechTimes(newTurn = true)
                 val response = serverClient.askPanStream(
                     text = text,
                     addressed = addressedNow,
@@ -2749,6 +2918,8 @@ class PanForegroundService : Service() {
                     listenMode = dev.pan.app.audio.ListenMode.mode.value.wire,
                     modeWords = dev.pan.app.audio.ListenMode.wordsJson(),
                     personality = dev.pan.app.util.Personality.forTurn(),
+                    turnKey = turnKey,
+                    joinsTurn = joinsTurn,
                     onListenMode = { wire ->
                         // A mode command the hub heard. Mute comes as the done's mute flag below.
                         dev.pan.app.audio.ListenMode.Mode.of(wire)?.let { m -> mainHandler.post { setListenMode(m) } }
@@ -2826,7 +2997,14 @@ class PanForegroundService : Service() {
                 // sent beside the turn's own steps (task 1107).
                 if (promoted && response != null) {
                     runCatching { response.timing?.let { org.json.JSONObject(it).optString("turn") } }.getOrNull()
-                        ?.takeIf { it.isNotBlank() }?.let { speechTurn = it; if (!tts.isSpeaking) shipSpeechTimes() }
+                        ?.takeIf { it.isNotBlank() }?.let {
+                            speechTurn = it
+                            // Sent now only if the reply was already said. The done can come before its
+                            // sentences reach the speaker (they are posted to the main thread): sending then
+                            // sent nothing and cleared the turn, and the whole reply went unrecorded
+                            // (board 1375, test Pixel Dec 10). Quiet sends it once the reply is said.
+                            mainHandler.post { if (!tts.isSpeaking && synchronized(speechPieces) { speechPieces.isNotEmpty() }) shipSpeechTimes() }
+                        }
                 }
                 // A tentative clip the hub answered without streaming (the reply came only in done):
                 // real words for ΠAN all the same, so it takes over.
@@ -2884,6 +3062,8 @@ class PanForegroundService : Service() {
                 // #462: ambient verdict — no TTS, no fallback.
                 if (response?.intent == "ambient") {
                     panLog("Ambient (${elapsed}ms): no-op")
+                    // Board 1335: ΠAN held this line back while he dictates to Claude; a short note says so.
+                    if (response.held_back) { feedbackSounds.onHeldBack(); panLog("Held back a line while he dictates to Claude (note played, hold ended)") }
                     // The line STAYS in the history. A person in the room remembers what was
                     // said near them, and "what did I say the dog is called" needs it. Dropping
                     // it also dropped every statement the hub misjudged as room talk, which is
@@ -2893,13 +3073,34 @@ class PanForegroundService : Service() {
                     // The hub heard no words, dropped the line as a short noise, or heard ΠAN's own
                     // voice: nothing was said, so the line goes from Home and from the talk and is
                     // kept only in the log (TurnRules.nothingSaid; car road noise, Dec 6).
-                    if (dev.pan.app.audio.TurnRules.nothingSaid(response?.reason)) {
-                        panLog("Not a line (${response?.reason}), kept out of the chat: ${text.take(60)}")
-                        withContext(Dispatchers.Main) { if (conversationHistory.lastOrNull()?.second == text) conversationHistory.removeAt(conversationHistory.size - 1) }
-                        runCatching { dataRepository.dropUserLine(text) }
+                    // The opening of a line (hub whole-line.js, board 1310): nothing answered, the
+                    // line stays open so his next words join it (onSpeech setupOpen), and it leaves
+                    // the talk until then: joined, it comes back whole.
+                    if (dev.pan.app.audio.TurnRules.waitsForMore(response?.reason)) {
+                        panLog("The opening of a line, waiting for the rest: ${text.take(60)}")
+                        VoiceEvents.emit("fragment_wait", "text" to text)
+                        withContext(Dispatchers.Main) {
+                            if (conversationHistory.lastOrNull()?.second == text) conversationHistory.removeAt(conversationHistory.size - 1)
+                            fragmentWaitSeq = mySeq
+                        }
+                        runCatching { dataRepository.dropUserLine(text, heardText) }
                         return@launch
                     }
-                    notForPanNote(response?.reason)?.let { note -> runCatching { dataRepository.addNote(note) } }
+                    if (dev.pan.app.audio.TurnRules.nothingSaid(response?.reason)) {
+                        panLog("Not a line (${response?.reason}), kept out of the chat: ${text.take(60)}")
+                        // By the hub's words too: its "heard" event already put them in place of the
+                        // phone's (onHeard), so the phone's words alone found nothing and the scrap stayed
+                        // on Home as his line (short_noise and own_echo come after the hub's hearing; board 1312).
+                        val heard = heardText
+                        withContext(Dispatchers.Main) {
+                            val last = conversationHistory.lastOrNull()?.second
+                            if (last == text || last == heard) conversationHistory.removeAt(conversationHistory.size - 1)
+                        }
+                        runCatching { dataRepository.dropUserLine(text, heard) }
+                        return@launch
+                    }
+                    // Kept, but folded on Home as "n ignored" with why, never as his line (board 1312).
+                    notForPanNote(response?.reason)?.let { note -> runCatching { dataRepository.markUserLineIgnored(text, heardText, note) } }
                     roomVerdictSeq = mySeq
                     return@launch
                 }
@@ -2910,6 +3111,13 @@ class PanForegroundService : Service() {
                     panLog("Camera from hub (${elapsed}ms): $text")
                     handleCameraCommand(text)
                     return@launch
+                }
+
+                // The reply ends with a question for his yes: his words over it are his answer. Set
+                // when the stream ends, while the question (its last piece) is still being said.
+                if (response?.asks_yes == true && replySeq.get() == mySeq) {
+                    sttEngine.waitsForAnswer = true
+                    panLog("Reply asks his yes: words over it answer it")
                 }
 
                 // Held reply: the hub was unsure this was aimed at us, so nothing
@@ -3127,6 +3335,7 @@ class PanForegroundService : Service() {
 
     private fun handleCameraCommand(userText: String) {
         val question = userText.ifBlank { "What is this?" }
+        val camAt = System.currentTimeMillis()   // board 1221: the tapped answer says how long the look took
         panLog("Camera command detected: $question")
 
         // Check if camera is enabled in PAN sensor settings
@@ -3211,7 +3420,17 @@ class PanForegroundService : Service() {
                         dir.listFiles()?.sortedBy { it.lastModified() }?.dropLast(60)?.forEach { it.delete() }
                         java.io.File(dir, "${System.currentTimeMillis()}.jpg").apply { writeBytes(shot ?: photoBytes) }.absolutePath
                     }.getOrNull()
-                    dataRepository.addPanResponse(finalDescription, photoPath)
+                    // Tapping the answer opens where the look ran and how long, like any other reply (board 1221).
+                    val lookMs = (System.currentTimeMillis() - camAt).takeIf { it in 1..120_000 }
+                    val lookDetail = runCatching {
+                        org.json.JSONObject().apply {
+                            lookMs?.let { put("first_ms", it) }
+                            put("path", "look")
+                            vision?.parts?.let { put("parts", org.json.JSONObject(it.toString())) }
+                            intuitionSummary?.let { put("read", it) }
+                        }.toString()
+                    }.getOrNull()
+                    dataRepository.addPanResponse(finalDescription, photoPath, ms = lookMs, detail = lookDetail)
                     // Surface to PanThinkingCard before speaking.
                     lastResponseText.value = finalDescription
                     currentFiller.value = ""
@@ -3248,7 +3467,8 @@ class PanForegroundService : Service() {
         }
 
         // Camera / vision
-        if (CameraAsk.matches(lower)) {
+        // Not right after the assistant button with the screen in hand: "what is this" is about the screen then.
+        if (CameraAsk.matches(lower) && dev.pan.app.assist.AssistScreen.fresh() == null) {
             handleCameraCommand(text)
             return "CAMERA_ASYNC"
         }
@@ -3317,7 +3537,8 @@ class PanForegroundService : Service() {
         }
 
         // Camera / vision commands — handle async, return a placeholder
-        if (CameraAsk.matches(lower)) {
+        // Not right after the assistant button with the screen in hand: "what is this" is about the screen then.
+        if (CameraAsk.matches(lower) && dev.pan.app.assist.AssistScreen.fresh() == null) {
             handleCameraCommand(text)
             return "CAMERA_ASYNC" // signal that this was handled
         }
@@ -3633,6 +3854,12 @@ class PanForegroundService : Service() {
             match?.let { pm.getLaunchIntentForPackage(it.packageName) }
         }
 
+        // The money lock (MoneyLock.kt, board 1389): a money app is never opened by ΠAN.
+        val lockPkg = launchIntent?.component?.packageName ?: launchIntent?.`package`
+        if (lockPkg != null && MoneyLock.app(this, lockPkg, justOpen = true).locked) {
+            Log.i(TAG, "launchPhoneApp: money lock on $lockPkg")
+            return false
+        }
         return if (launchIntent != null) {
             launchIntent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
             startActivity(launchIntent)
@@ -3721,6 +3948,8 @@ class PanForegroundService : Service() {
                 dev.pan.app.ui.people.PeopleSignal.bump()
             }
         }
+        // The cable question's Share button (AutoTether): his yes for this cable.
+        if (intent?.action == dev.pan.app.shell.AutoTether.ACTION_YES) { autoTether?.yes(); return START_STICKY }
         // Screenshots were just allowed (MainActivity): watched again, now that they can be read.
         if (intent?.action == ScreenshotWatcher.ACTION_ALLOWED) {
             screenshotWatcher?.let { it.stop(); it.start() }
@@ -3832,6 +4061,28 @@ class PanForegroundService : Service() {
             // Straight to the voice: a muted test phone holds panSpeak back.
             mainHandler.post { tts.speak(t) }
             mainHandler.postDelayed({ tts.piper.remoteBuilder = null; dev.pan.app.tts.TetherVoice.testing = false; panLog("TEST_CABLE: done") }, 30_000)
+        }
+        // TEST_MONEY_LOCK --es pkgs a,b --es act read_screen: the money lock's verdicts and one screen
+        // command through it, logged (board 1389). Debug builds only; a test phone paired for a person
+        // gets no screen commands from the hub.
+        if (dev.pan.app.BuildConfig.DEBUG && intent?.action == "TEST_MONEY_LOCK") {
+            val pkgs = intent.getStringExtra("pkgs").orEmpty().split(',').map { it.trim() }.filter { it.isNotEmpty() }
+            val act = intent.getStringExtra("act").orEmpty()
+            val args = intent.getStringExtra("args").orEmpty()
+            Thread {
+                for (p in pkgs) {
+                    val t0 = System.currentTimeMillis()
+                    val k = MoneyLock.kindOf(this, p)
+                    val v = MoneyLock.app(this, p, justOpen = true)
+                    Log.i("MoneyLockTest", "app $p kind=$k open=${if (v.locked) "LOCKED" else "ok"} ${System.currentTimeMillis() - t0}ms")
+                }
+                if (act.isNotEmpty()) {
+                    val svc = PanAccessibilityService.instance
+                    val cmd = runCatching { org.json.JSONObject(args.ifEmpty { "{}" }) }.getOrDefault(org.json.JSONObject()).put("action", act)
+                    val r = svc?.testCommand(cmd)
+                    Log.i("MoneyLockTest", "act $act -> ${r?.toString()?.take(300) ?: "no screen service"}")
+                }
+            }.apply { isDaemon = true }.start()
         }
         // TEST_OWNER_VIEW [--ez on false]: the owner's Models page on a test phone paired for a person.
         if (dev.pan.app.BuildConfig.DEBUG && intent?.action == "TEST_OWNER_VIEW") {
@@ -4056,6 +4307,29 @@ class PanForegroundService : Service() {
             val reps = intent.getStringExtra("reps")?.toIntOrNull() ?: 5
             serviceScope.launch(Dispatchers.Default) { tts.piper.benchSupertonic(threads, steps, provider, reps) }
         }
+        // TEST_LEVEL_BENCH (board 1384): how loud lines come out per path, by peak and by loudness. No sound.
+        //   adb shell am startservice -n dev.pan.app/.service.PanForegroundService -a TEST_LEVEL_BENCH
+        //   adb logcat -d | grep LevelBench
+        // --es loud 1|0: turn leveling by loudness on or off for this run of the app.
+        if (dev.pan.app.BuildConfig.DEBUG && intent?.action == "TEST_LEVEL_BENCH") {
+            intent.getStringExtra("loud")?.let { tts.piper.levelByLoudness = it == "1"; panLog("level by loudness: ${tts.piper.levelByLoudness}") }
+            // --es line "<text>" --ei times N: that one line built N times, bursts counted (report 207).
+            val one = intent.getStringExtra("line")
+            if (one != null) serviceScope.launch(Dispatchers.Default) { tts.piper.burstBench(intent.getStringExtra("lang") ?: "en", one, intent.getIntExtra("times", 20)) }
+            else if (intent.getStringExtra("loud") == null) serviceScope.launch(Dispatchers.Default) {
+                tts.piper.levelBench(listOf(
+                    "en" to "Right.",
+                    "en" to "Sure, it's twenty past four.",
+                    "en" to "The panel is 0.8 mm, so the cover glass decides how thick it gets.",
+                    "en" to "Okay. So tomorrow looks cold and windy, about six degrees in the morning, with rain after lunch.",
+                    "en" to "Sixty six percent.",
+                    "en" to "She sells sea shells, so it says, and the shop is shut on Sundays.",
+                    "el" to "Ναι, βέβαια.",
+                    "el" to "Αύριο θα κάνει κρύο, γύρω στους έξι βαθμούς το πρωί.",
+                    "ja" to "はい、わかりました。",
+                    "ja" to "明日は寒くて、朝は六度くらいです。午後から雨が降ります。"))
+            }
+        }
         // TEST_INTERP_BENCH: what the interpreter could run on this phone (debug/InterpretBench.kt).
         if (dev.pan.app.BuildConfig.DEBUG && intent?.action == "TEST_INTERP_BENCH") {
             val what = (intent.getStringExtra("what") ?: "asr").split(",")
@@ -4169,6 +4443,7 @@ class PanForegroundService : Service() {
                 lastTtsDoneTime = 0L
                 addressedUntil = System.currentTimeMillis() + 20_000L
                 panLog("Typed line (${typed.length} chars)")
+                typedLine = typed
                 mainHandler.post { onSpeech(typed) }
             }
             return START_STICKY
@@ -4266,6 +4541,7 @@ class PanForegroundService : Service() {
         sensorContext.stop()
         screenshotWatcher?.stop()
         try { unregisterReceiver(screenOffReceiver) } catch (_: Exception) {}
+        autoTether?.stop()
         releaseWakeLock()
         super.onDestroy()
     }
@@ -4371,4 +4647,19 @@ class PanForegroundService : Service() {
             panLog("Battery optimization already exempted")
         }
     }
+}
+
+/**
+ * When a line is dropped as ΠAN's own echo (board 1363). Pure. A line he typed or tapped (Home's box,
+ * the Allow and Deny of a question) never is: on Dec 10 in the car his Allow came while ΠAN was still
+ * saying the question, the tts.stop() before it landed as "ΠAN just stopped talking", the 300 ms
+ * cooldown dropped it, and the thread he wanted to ask was never asked.
+ */
+internal object EchoGate {
+    /** After ΠAN stops talking: a heard line inside the cooldown, unless the turn was heard before ΠAN spoke. */
+    fun dropsAfterSpeech(typed: Boolean, heardBeforePan: () -> Boolean, msSincePanStopped: Long, cooldownMs: Long): Boolean =
+        !typed && msSincePanStopped < cooldownMs && !heardBeforePan()
+
+    /** While ΠAN talks, a heard line is only checked for stop words, else dropped as echo; a typed one goes on. */
+    fun checksWhileSpeaking(typed: Boolean, speaking: Boolean): Boolean = speaking && !typed
 }

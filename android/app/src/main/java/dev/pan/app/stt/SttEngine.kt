@@ -33,6 +33,13 @@ interface SttEngine {
     var onInterrupt: (() -> Unit)?
     /** True while a server query is in flight, so STT does not treat TTS as input. */
     var queryPending: Boolean
+    /**
+     * True while PAN's reply ends with a question for his yes or no: any words he says over it are his
+     * answer, so they stop PAN and go to the hub. Only an engine that reads words over PAN uses it.
+     */
+    var waitsForAnswer: Boolean
+        get() = false
+        set(_) {}
     /** Tell the engine what PAN just said, so it can subtract its own echo. */
     fun registerTtsOutput(text: String)
     fun destroy()

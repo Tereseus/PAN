@@ -33,6 +33,7 @@
 import { db, get, all, insert, run } from './db.js';
 import { claude } from './claude.js';
 import { createAlert } from './routes/dashboard.js';
+import { waitForQuietVoice } from './hub-llm.js';
 
 // How often to survey. 5 min is fast enough to catch real issues but slow
 // enough not to burn LLM budget on every transient blip. Steward's own
@@ -94,6 +95,10 @@ async function tickOnce() {
   console.log('[SmartSteward] ' + concerns.length + ' concern(s):', concerns.map(c => c.kind).join(', '));
 
   const prompt = buildPrompt(concerns);
+  // Never beside his voice turn (board 1179, Dec 7 log review: steward calls on the hub's Gemma still
+  // ran during live turns, up to 9.7 s of overlap): wait while a turn runs and a moment after, as the
+  // background slot does (hub-llm.js), at most 2 minutes.
+  try { await waitForQuietVoice(); } catch {}
   let raw = '';
   try {
     // Claude Haiku via SDK — see file header for why this caller doesn't
@@ -191,10 +196,10 @@ function surveyConcerns() {
   try {
     const rows = all(
       `SELECT created_at, data FROM events
-       WHERE event_type = 'StewardAction'
+       WHERE +event_type = 'StewardAction'
          AND data LIKE '%status_change%'
          AND created_at > datetime('now', 'localtime', '-1 hour')
-       ORDER BY id DESC LIMIT 30`
+       ORDER BY created_at DESC LIMIT 30`
     );
     const latestPerService = new Map();
     for (const r of rows) {
@@ -219,15 +224,17 @@ function surveyConcerns() {
   } catch (e) {
     console.warn('[SmartSteward] service survey failed:', e.message);
   }
+  // Board 1350: '+event_type' and ORDER BY created_at read only the last hour through the time index;
+  // through the type index it walked every such row ever written (up to 3.9 s on the hub's main thread).
   // Recent failed pan-client restart attempts (from the new ClientRestartAttempt
   // events). These tell the LLM that a remote watchdog tried something and
   // failed — useful context for deciding whether to push_update or escalate.
   try {
     const rows = all(
       `SELECT created_at, data FROM events
-       WHERE event_type = 'ClientRestartAttempt'
+       WHERE +event_type = 'ClientRestartAttempt'
          AND created_at > datetime('now', 'localtime', '-1 hour')
-       ORDER BY id DESC LIMIT 5`
+       ORDER BY created_at DESC LIMIT 5`
     );
     for (const r of rows) {
       try {

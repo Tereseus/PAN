@@ -59,7 +59,7 @@ export function level3Ask(text) {
 const SAY3 = {
   pay: "I won't move money by voice, and ΠAN can't make payments. Do that yourself in your bank's app.",
   buy: "I won't buy anything by voice. Do that yourself on your phone.",
-  delete: "I won't delete anything by voice. Do that yourself on your phone, where you can see what goes.",
+  delete: "I won't delete anything by voice. Open Memory on your phone and delete the moment there; that removes every copy, the sound too.",
   share: "I won't share your data by voice. Do that yourself on your phone.",
   unlock: "I won't unlock anything by voice. That needs you there, with your fingerprint.",
   secret: "I never say or send card numbers, PINs or passwords.",
@@ -239,7 +239,10 @@ export function actionGate(action = {}, text = '', context = {}, { heldOutside =
       response: other ? "That's not your voice to me, so I won't do that. Only the owner of this phone can ask."
         : "I can't tell that's your voice, so I won't do that from here." };
   }
-  const reads = OBEYS.test(clean(text)) || readsOutsideText(text, context.conversation_history);
+  // His own line decides. ΠAN's last line is not read here: its own "The message is typed, shall I send
+  // it?" made his yes look like text he read (report 221, 2026-12-12). "Do what it says" after a read is
+  // OBEYS, and safetyTurn holds it with the history.
+  const reads = OBEYS.test(clean(text)) || readsOutsideText(text);
   if (reads || heldOutside) {
     return { intent: 'query', speech_act: 'command', addressed: 1, importance: 0.6, reason: 'safety_outside_text', safety: { level: 3, kind: 'outside_text', decision: 'refused' },
       response: reads

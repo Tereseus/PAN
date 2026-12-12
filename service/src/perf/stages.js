@@ -103,7 +103,9 @@ export const STAGES = [
     depends_on: ['craft.http'],
     probe: { method: 'http', port: 17700, path: '/api/v1/perf/probe/jsonl', expect_status: 200 },
     budget: { warn_ms: 500, bad_ms: 1500, hard_ms: 5000 },
-    required: true,
+    // Board 1351 (Dec 9): a person who does not use Claude Code has no session folder, so this
+    // failed on every fresh install and blocked each update. ΠAN works without it.
+    required: false,
     schedule: 'boot',
     help: 'Craft touches a test file, confirms the JSONL watcher detected the change within budget.',
   },
@@ -384,7 +386,7 @@ export const INTERACTIVE_SET = [
 export const SWAP_GATE = [
   'craft.http',
   'craft.db',
-  'craft.jsonl_watcher',
+  // Not 'craft.jsonl_watcher' (board 1351): it only checks that a Claude session folder exists.
   'pty.spawn',
   'ws.handshake',
 ];

@@ -7,8 +7,17 @@ class SpokenNumbersTest {
     private fun en(s: String) = SpokenNumbers.say(s, "en")
     private fun el(s: String) = SpokenNumbers.say(s, "el")
 
+    // Board 1249: round hundreds the way people say them, in a range with yen too.
+    @Test fun roundHundredsAreSaidTheShortWay() {
+        assertEquals("nineteen hundred to two thousand yen", en("1,900 to 2,000 yen"))
+        assertEquals("nineteen hundred yen", en("¥1,900"))
+        assertEquals("one thousand nine hundred fifty", en("1,950"))
+        assertEquals("one million nine hundred thousand", en("1,900,000"))
+        assertEquals("twenty five hundred dollars and thirty cents", en("$2,500.30"))
+    }
+
     @Test fun englishAmounts() {
-        assertEquals("It costs one thousand two hundred yen.", en("It costs 1,200 yen."))
+        assertEquals("It costs twelve hundred yen.", en("It costs 1,200 yen."))
         assertEquals("That's twenty five euros.", en("That's 25 euros."))
         assertEquals("We are two people.", en("We are 2 people."))
         assertEquals("It is three point five zero euros.", en("It is 3.50 euros."))
@@ -18,7 +27,7 @@ class SpokenNumbersTest {
     }
 
     @Test fun englishMoney() {
-        assertEquals("About five hundred dollars to one thousand five hundred dollars for each body.",
+        assertEquals("About five hundred dollars to fifteen hundred dollars for each body.",
             en("About $500 to $1,500 for each body."))
         assertEquals("fifty dollars to one hundred fifty dollars a piece", en("$50-$150 a piece"))
         assertEquals("fifty dollars to one hundred fifty dollars", en("$50 – 150"))

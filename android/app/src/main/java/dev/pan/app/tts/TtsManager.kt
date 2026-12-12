@@ -124,6 +124,7 @@ class TtsManager @Inject constructor(
 
     /** For the app's own log, which goes to the hub: why a voice other than ΠAN's is speaking. */
     var onLog: ((String) -> Unit)? = null
+        set(v) { field = v; piper.onLog = v }
     private val toldWhy = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 
     // Each reason once per language while the app runs: a line the Android voice takes is never

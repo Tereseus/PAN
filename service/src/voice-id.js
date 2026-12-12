@@ -217,7 +217,9 @@ export function shortNoiseGateOn() {
 // instead, from the lines own-tail already knows were only ΠAN's own words coming back. No turn
 // audio or prints were kept before this, so there was nothing labelled to tune the drop on: the
 // learning ships with the drop off (setting pan_echo_gate = on turns it on) and every turn logs its
-// echo score, so the line can be set from the car's real numbers.
+// echo score, so the line can be set from the car's real numbers. Dec 10: still none to set it by.
+// No device had its 5 echoes yet (the car 1, the Pixel 2), so 0 of the 1,685 turns logged with an
+// echo field carried an echo score; 0.6 stays until they do.
 export const ECHO_SAME = Number(process.env.PAN_ECHO_SAME || 0.6);
 const ECHO_POOL_MAX = Number(process.env.PAN_ECHO_POOL || 40);   // env: tests only
 const ECHO_MIN = Number(process.env.PAN_ECHO_MIN || 5);          // echoes before a device's echo print counts
@@ -324,9 +326,27 @@ export function whoseVoice(print, device = null) {
   return { verdict, likeness: l, from, wearer: gateMode() === 'on' ? verdict : undefined };
 }
 
-/** After every real turn with audio: that device's pool learns, and his voice is found again now and then. */
-export function learnWearer(print, device = null) {
+// His profile learns only from lines that are his by a sign besides the voice itself (board 1102
+// step 5, Dec 10). The voice that came back most on a device became his, so a TV, a radio or a guest
+// talking to ΠAN on his phone long enough could have become "him". A line teaches the profile only
+// when it was kept as his own line (trust 'self': not another voice, not room talk, not refused, not
+// a camera or thread turn), voice ID did not say it was someone else, and it named ΠAN or ΠAN
+// answered it. Other lines are still checked against the profile; they only do not teach it.
+/** sign: { trust, intent, verdict, named, answered } of the turn. True when the line may teach his profile. */
+export function mayLearnWearer(sign = {}) {
+  if (!sign || typeof sign !== 'object') return false;
+  if (sign.verdict === false) return false;
+  if (sign.trust != null && sign.trust !== 'self') return false;
+  if (sign.intent === 'ambient' || sign.intent === 'cancelled') return false;
+  return !!(sign.named || sign.answered);
+}
+
+/** After every real turn with audio: that device's pool learns, and his voice is found again now and then.
+ *  sign (board 1102 step 5): the turn's other signs (mayLearnWearer); a line without them teaches
+ *  nothing. A caller that passes no sign keeps the old way (the voice that comes back most). */
+export function learnWearer(print, device = null, sign = undefined) {
   if (!print) return;
+  if (sign !== undefined && !mayLearnWearer(sign)) return;
   // PAN's own voice must never become his: one of his 200 pool turns scored 0.54 against it (Nov 15).
   if ((panVoiceLikeness(print)?.likeness ?? 0) >= PAN_SELF) return;
   // Nor ΠAN's echo through this device's speaker (Nov 28).

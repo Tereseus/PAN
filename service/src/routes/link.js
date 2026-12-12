@@ -13,6 +13,7 @@ import { notePairingFor, setDevicePerson, personOfDevice, forgetDevice, devicePe
 import { get as dbGet } from '../db.js';
 import { getDataDir } from '../platform.js';
 import { linkSecret, HEADER_SECRET } from '../pan-link-auth.js';
+import * as friends from '../friends.js';
 
 const router = Router();
 
@@ -175,6 +176,104 @@ router.put('/devices/:id/limited', async (req, res) => {
   if (status === 200) console.log(`[PAN Link] device ${id} ${req.body.limited ? 'limited' : 'given full access'} by the owner`);
   res.status(status || 503).json(body);
 });
+
+// ---- Friends' hubs (board 1398; friends.js, pan-link/friend.go) ----
+// A friend's hub only ever reaches this hub's letter box; these are the owner's side of it.
+
+function myName() {
+  try {
+    const s = dbGet("SELECT value FROM settings WHERE key = 'display_name'")?.value;
+    if (s) return String(s).slice(0, 60);
+    return String(dbGet('SELECT display_name FROM users WHERE id = 1')?.display_name || '').slice(0, 60) || 'ΠAN';
+  } catch { return 'ΠAN'; }
+}
+
+// A one time link to share (a day, one use). Answers { link, expires }.
+router.post('/friends/invite', async (req, res) => {
+  try {
+    const { invite, link } = await friends.createInvite(myName(), callAdmin);
+    console.log('[friends] a friend link was made');
+    res.json({ link, expires: invite.expires });
+  } catch (e) { res.status(503).json({ error: e.message }); }
+});
+
+// A friend's link, opened here. Pairs, answers the 6 digits to compare, and sends my own code back
+// as the first letter once this friendship's link is up (pan-link friends picks it up within 20 s).
+router.post('/friends/accept', async (req, res) => {
+  try {
+    const f = await friends.acceptLink(String(req.body?.link || ''), myName());
+    console.log(`[friends] accepted a link from ${f.name}`);
+    res.json({ id: f.id, name: f.name, digits: f.digits });
+    (async () => {
+      for (let i = 0; i < 12; i++) {
+        await new Promise((r) => setTimeout(r, 5000));
+        try { await friends.sendCodeBack(f.id, myName(), callAdmin); console.log(`[friends] my side sent to ${f.name}`); return; }
+        catch (e) { if (i === 11) console.warn(`[friends] could not send my side to ${f.name}: ${e.message}`); }
+      }
+    })();
+  } catch (e) { res.status(400).json({ error: e.message }); }
+});
+
+// The owner says the digits match: letters may go to this friend from now on.
+router.post('/friends/:id/confirm', (req, res) => {
+  const f = friends.confirmFriend(String(req.params.id || ''));
+  if (!f) return res.status(404).json({ error: 'no such friend' });
+  res.json({ ok: true, id: f.id, name: f.name });
+});
+
+router.post('/friends/:id/letter', async (req, res) => {
+  const text = typeof req.body?.text === 'string' ? req.body.text.slice(0, 4000) : '';
+  if (!text) return res.status(400).json({ error: 'text is needed' });
+  try { res.json(await friends.sendLetter(String(req.params.id || ''), { kind: 'words', text })); }
+  catch (e) { res.status(502).json({ error: e.message }); }
+});
+
+router.get('/friends', (req, res) => {
+  const list = friends.listFriends().map(({ id, name, added, digits, confirmed, their_device_on_me }) => ({ id, name, added, digits, confirmed, can_write_to_me: !!their_device_on_me }));
+  res.json({ friends: list, paused: friends.notices() });
+});
+
+// Letters in, as words (the 'keys' letters that finish a friendship are handled, not shown).
+router.get('/friends/letters', (req, res) => {
+  res.json({ letters: friends.inbox().filter((l) => l.kind === 'words' || l.kind === 'cut') });
+});
+
+// Job offers (board 1396; friends.js): ask a friend's hub whether it can run a job, see the offers
+// both ways, and say yes or no to one. Words and numbers only; nothing in an offer is run.
+router.post('/friends/:id/offer', async (req, res) => {
+  try { res.json({ offer: await friends.sendOffer(String(req.params.id || ''), req.body?.job || req.body || {}) }); }
+  catch (e) { res.status(/needs|no such/.test(e.message) ? 400 : 502).json({ error: e.message }); }
+});
+router.get('/friends/offers', (req, res) => {
+  res.json({ in: friends.offersIn(), out: friends.offersOut() });
+});
+router.post('/friends/:id/offers/:offer/answer', async (req, res) => {
+  if (typeof req.body?.yes !== 'boolean') return res.status(400).json({ error: 'yes must be true or false' });
+  try { res.json({ offer: await friends.answerOffer(String(req.params.id || ''), String(req.params.offer || ''), req.body.yes) }); }
+  catch (e) { res.status(/no such|run out/.test(e.message) ? 400 : 502).json({ error: e.message }); }
+});
+
+// Ends a friendship: a last letter says so, their key on my hub is dropped, my key on theirs goes.
+router.delete('/friends/:id', async (req, res) => {
+  const id = String(req.params.id || '');
+  const f = friends.listFriends().find((x) => x.id === id);
+  if (!f) return res.status(404).json({ error: 'no such friend' });
+  try { await friends.sendLetter(id, { kind: 'cut', text: 'this friendship was ended' }); } catch {}
+  if (f.their_device_on_me) await callAdmin(`/admin/devices/${f.their_device_on_me}`, { method: 'DELETE' });
+  friends.forgetFriendFolder(id);
+  console.log(`[friends] ${f.name} removed by the owner`);
+  res.json({ ok: true });
+});
+
+if (!process.argv.some((a) => /__tests__/.test(a))) {
+  setInterval(() => {
+    friends.handleKeysLetters(myName()).then((done) => { for (const d of done) console.log(`[friends] ${d}`); }).catch(() => {});
+    import('../phone-notes.js').then(({ addNote }) => {
+      const n = friends.announceNewLetters(addNote);
+      if (n) console.log(`[friends] ${n} new letter${n === 1 ? '' : 's'} said on the phone`);
+    }).catch(() => {});
+  }, 15_000).unref?.();
+}
 
 // pan-link's own view: hub key, addresses it can be reached on, number of devices.
 router.get('/status', async (req, res) => {

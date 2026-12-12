@@ -1,0 +1,15 @@
+{
+  "id": "data-dividend",
+  "name": "Data Dividend",
+  "about": "Be paid when you choose to answer a buyer's question about your data. The question runs on your own devices, you see the exact answer before anything leaves, and nothing goes without your yes, twice. 99% of what the buyer pays goes to you, 1% to the ΠAN Foundation.",
+  "switch": "/api/v1/dividend",
+  "ready": true,
+  "builtin": true,
+  "needs": {
+    "memory": "allowed",
+    "outside": [
+      "the buyer, through the ΠAN Foundation, only the answer you said yes to twice"
+    ]
+  },
+  "memory_note": "Reads only to answer a question you said yes to, and asks you again before the answer leaves."
+}

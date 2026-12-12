@@ -64,6 +64,9 @@ export function claudeProgram() {
  * (car, Nov 24: his question got no reply for 36 s). Running as SYSTEM, the calls now use the Claude
  * folder of the person who signs in on this computer (`claude auth login`), the most recently
  * renewed one if there are several. CLAUDE_CONFIG_DIR, when set, wins. Null = Claude's own default.
+ * A login made only for ΠAN (`.claude-pan` in a user folder, Dec 8: the owner moved ΠAN's own Claude
+ * use to his second account and kept his main one for his own threads) comes before every `.claude`.
+ * Removing that folder goes back to the newest `.claude`.
  */
 export function claudeConfigDir(env = process.env, fsx = { readdirSync, statSync }, platform = process.platform) {
   if (env.CLAUDE_CONFIG_DIR) return env.CLAUDE_CONFIG_DIR;
@@ -72,6 +75,10 @@ export function claudeConfigDir(env = process.env, fsx = { readdirSync, statSync
   let best = null, bestAt = 0;
   let names = [];
   try { names = fsx.readdirSync(root); } catch { return null; }
+  for (const name of names) {
+    const own = `${root}\\${name}\\.claude-pan`;
+    try { fsx.statSync(`${own}\\.credentials.json`); return own; } catch {}
+  }
   for (const name of names) {
     const dir = `${root}\\${name}\\.claude`;
     try {

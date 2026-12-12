@@ -11,8 +11,23 @@
 //   answer, and on Nov 25 a spoken request was cancelled by a 2 s clip of nothing.
 //   A tentative turn cancels nothing and is not the newest turn. It runs under its own key and only
 //   takes over (cancels the waiting turn) when promoted, i.e. it streamed a real reply.
+// - A scrap (two words or fewer, not a stop word) sent while a turn is in flight is tentative too.
+//   Car, Dec 11: a question to the smart model was 12 s in when "as we" (road noise the phone's ear
+//   wrote two words for) came in, cancelled it, and was then dropped as noise. Nothing answered, the
+//   car said "Your computer isn't answering", and "try again" got "I'm here." (board 1270 report 203).
 
 const LATE_WINDOW_MS = 120_000; // a phone whose clock was set back is not shut out
+
+// Short lines that must still cancel the waiting turn at once.
+const STOP_WORDS = /^(stop|cancel|wait|quiet|enough|shut up|be quiet|never ?mind|forget it|hold on|pause|nothing|no stop|okay stop|ok stop)$/;
+
+/** Pure: a line too short to be sure it is words for ΠAN, that may not cancel a turn in flight. */
+export function isScrap(text) {
+  const t = String(text || '').toLowerCase().replace(/[^\p{L}\p{N}' ]+/gu, ' ').replace(/\s+/g, ' ').trim();
+  if (!t) return false;   // no words at all: the phone's own tentative rule covers it
+  if (STOP_WORDS.test(t)) return false;
+  return t.split(' ').length <= 2;
+}
 
 export function turnSlots(streams, newest, { ttlMs = 60_000, log = () => {} } = {}) {
   const register = (key, controller) => streams.set(key, { controller, expiresAt: Date.now() + ttlMs });
@@ -30,9 +45,10 @@ export function turnSlots(streams, newest, { ttlMs = 60_000, log = () => {} } = 
    * otherwise a slot: slot.key is where its controller sits, slot.promote() makes a tentative turn
    * the device's live turn, slot.release() clears it if it still owns its key.
    */
-  function open({ streamKey, sentAt = 0, tentative = false, controller }) {
+  function open({ streamKey, sentAt = 0, tentative = false, scrap = false, controller }) {
     const newestSent = newest.get(streamKey) || 0;
     if (sentAt && sentAt < newestSent && newestSent - sentAt < LATE_WINDOW_MS) return { late: true, gapMs: newestSent - sentAt };
+    if (!tentative && scrap && streams.has(streamKey)) { tentative = true; log(`scrap held as tentative, the turn in flight goes on`); }
     const tentativeKey = `${streamKey}:tentative`;
     let key = tentative ? tentativeKey : streamKey;
     let promoted = !tentative;

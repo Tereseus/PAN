@@ -39,4 +39,23 @@ class TurnRulesTest {
     @Test fun aShortRemarkDoesNot() = assertFalse(TurnRules.keepsOpenAfterRoomVerdict("yeah that was funny", 3_000L))
     @Test fun aSetupClosesAfterTwentySeconds() = assertFalse(TurnRules.keepsOpenAfterRoomVerdict(
         "i have a popcorn bag the microwave has a popcorn button and it burns at sixty per cent", 21_000L))
+
+    // Dec 7, the car (board 1310): the opening of a line waits for the rest; the placeholder is no word.
+    @Test fun anOpeningWaitsForMore() = assertTrue(TurnRules.waitsForMore("fragment_wait") && !TurnRules.nothingSaid("fragment_wait"))
+    @Test fun otherVerdictsDoNotWait() = assertFalse(TurnRules.waitsForMore("short_noise") || TurnRules.waitsForMore(null))
+    @Test fun anOpeningStaysOpenTenSeconds() = assertTrue(TurnRules.keepsOpenForMore(true, 9_000L) && !TurnRules.keepsOpenForMore(true, 11_000L) && !TurnRules.keepsOpenForMore(false, 1_000L))
+    @Test fun thePlaceholderIsNotJoinedAsAWord() {
+        assertEquals("later today", TurnRules.joinedText("…", "later today", "…"))
+        assertEquals("open the", TurnRules.joinedText("open the", "…", "…"))
+        assertEquals("open the door", TurnRules.joinedText("open the", "door", "…"))
+    }
+
+    @Test fun scrapWhileQuestionWaitsIsTentative() {
+        assertEquals(Action.TENTATIVE, TurnRules.decide(unheard = false, questionWaiting = true, wouldJoin = false, scrap = true))
+        assertEquals(Action.NEW, TurnRules.decide(unheard = false, questionWaiting = false, wouldJoin = false, scrap = true))
+        assertEquals(Action.JOIN, TurnRules.decide(unheard = false, questionWaiting = true, wouldJoin = true, scrap = true))
+        assertEquals(true, TurnRules.isScrap("as we"))
+        assertEquals(false, TurnRules.isScrap("Stop."))
+        assertEquals(false, TurnRules.isScrap("what time is it"))
+    }
 }

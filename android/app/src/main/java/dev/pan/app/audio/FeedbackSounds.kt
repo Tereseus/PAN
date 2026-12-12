@@ -56,6 +56,12 @@ class FeedbackSounds @Inject constructor(
         }
     }
 
+    /** ΠAN held back a line that may have been for it (board 1335): one quiet low note. */
+    fun onHeldBack() {
+        if (!soundOn) return
+        Thread { playTone(Tone.heldBackNote()) }.start()
+    }
+
     /** Muted: two soft notes going down, so it is heard as "off". */
     fun onMuted() {
         Log.i(TAG, "Playing muted feedback")

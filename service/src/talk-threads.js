@@ -19,6 +19,10 @@ import { run, all, insert, get } from './db.js';
 import { recordTiming } from './voice-timing.js';
 import { embedBatch, cosineSimilarity, toBlob, fromBlob } from './memory/embeddings.js';
 import { contentStems, topicLabel } from './intuition/conversation.js';
+import { join, dirname } from 'path';
+import { fileURLToPath } from 'url';
+import { labelSet, lineVector } from './meaning-gate.js';
+import { classScores } from './project-focus.js';
 
 const GAP_MS = 30 * 60_000;      // a talk that went quiet this long starts a new thread
 const SAME_COS = Number(process.env.TT_SAME ?? 0.5);           // an exchange this close to the thread's mean stays in it
@@ -37,27 +41,52 @@ const clip = (s, n) => { const t = String(s || '').replace(/\s+/g, ' ').trim(); 
 const firstSentence = (s) => clip(String(s || '').trim().split(/(?<=[.!?])\s+/)[0], 160);
 
 // ── Lines that reach back ──────────────────────────────────────────────────
-// By form: he points at what ΠAN said or picked, or goes back to a topic by name. "strong" lines are
-// almost always about this talk; "weak" ones ("who came up with ...") also fit a world question, so
-// they only count when a thread really matches.
-const STRONG = new RegExp([
-  String.raw`\b(?:you|u|my ai|my assistant|pan)\s+(?:just\s+|already\s+|earlier\s+|originally\s+|first\s+)?(?:said|say|told|picked|pick|chose|choose|named|suggested|recommended|mentioned|wanted|came up with|come up with|went with|gave|promised|landed on|settled on|decided|offered|proposed)\b`,
-  String.raw`\bwhat (?:did|was it|were|was that|was the) (?:you|it|thing|one|name|place|idea)\b`,
-  String.raw`\bback to (?:the|that|our|my|your)\b`,
-  String.raw`\bagain\s*[?.!]*\s*$`,
-  String.raw`\b(?:remind me|earlier|before|a while ago|last time)\b.{0,60}\b(?:you|we)\b`,
-  String.raw`\b(?:you|we)\b.{0,60}\b(?:earlier|before|a while ago)\b`,
-  String.raw`\b(?:we|did we|have we) (?:land|landed|settle|settled|decide|decided|agree|agreed|go with|went with|pick|picked|say|said)\b`,
-  String.raw`\bthe one you\b`,
-].join('|'), 'i');
-const WEAK = /\bwho (?:came up with|suggested|picked|named|chose|thought of|said|recommended)\b|\bwhat was (?:that|the)\b/i;
+// By meaning (board 1292, Dec 7; takes in 1138): the line is compared with labelled lines in three
+// languages (reach-labels.json, 'back' and 'other'), never with a word pattern. The patterns it
+// replaces read a complaint about the last answer ("why would you pick that") as going back to an
+// earlier topic. "strong" lines are almost always about this talk; "weak" ones only count when a
+// thread really matches (router.js). A line that cannot be read in time reaches back to nothing.
+// Held-out bench (evals/reach/reach_bench.mjs, the hub's embedder, K 5, Dec 7): 14 back lines in three
+// languages at 0.009 to 0.195 (back minus other), 15 of 16 other lines at 0.000 or less; a world
+// question naming who chose something at 0.069, so it is "weak" and needs a close thread.
 
-/** 'strong' | 'weak' | null: does his line reach back to something said earlier? */
-export function reachesBack(text) {
-  const t = String(text || '');
-  if (STRONG.test(t)) return 'strong';
-  if (WEAK.test(t)) return 'weak';
-  return null;
+const REACH = labelSet('reach-label', [join(dirname(fileURLToPath(import.meta.url)), 'reach-labels.json')], { back: 'back', other: 'other' });
+export const REACH_STRONG = 0.07;
+export const REACH_WEAK = 0.005;
+const REACH_K = 5;
+const REACH_WAIT_MS = 900;
+setTimeout(() => { REACH.prepare(); }, 9_000).unref?.();
+
+/** Pure: 'strong' | 'weak' | null from back minus other. */
+export function reachFromMargin(m) {
+  if (m == null || !Number.isFinite(m)) return null;
+  return m >= REACH_STRONG ? 'strong' : m >= REACH_WEAK ? 'weak' : null;
+}
+
+const _within = (p, ms) => Promise.race([p, new Promise((r) => setTimeout(() => r(null), ms).unref?.())]);
+
+/** back minus other for the line, or null when it cannot be read in time. Never throws. */
+export async function reachMargin(text, { waitMs = REACH_WAIT_MS } = {}) {
+  try {
+    const t = String(text || '').trim();
+    if (!t || t.length > 400) return null;
+    const t0 = Date.now();
+    const vp = lineVector(t, 2000);
+    let refs = REACH.refs();
+    if (!refs) { await _within(REACH.prepare(), waitMs); refs = REACH.refs(); }
+    if (!refs) return null;
+    const v = await _within(vp, Math.max(50, waitMs - (Date.now() - t0)));
+    if (!v) return null;
+    const classes = classScores(v, refs, { cos: cosineSimilarity, k: REACH_K });
+    const back = classes.find((x) => x.cls === 'back')?.s;
+    const other = classes.find((x) => x.cls === 'other')?.s;
+    return back == null || other == null ? null : back - other;
+  } catch { return null; }
+}
+
+/** 'strong' | 'weak' | null: does his line reach back to something said earlier? Never throws. */
+export async function reachesBack(text, opts = {}) {
+  return reachFromMargin(await reachMargin(text, opts));
 }
 
 // ── Stores ─────────────────────────────────────────────────────────────────

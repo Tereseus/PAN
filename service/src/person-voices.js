@@ -124,6 +124,25 @@ export function whoseOnDevice(userId, print, { owner = null } = {}) {
 }
 
 /**
+ * Whose voice this is among the people whose voice the hub learned (Dec 8, Memory names who said a
+ * line): { user, likeness } when one is clearly that person (SAME or more, and ahead of the next by
+ * CLEARER), else null. The owner is not in here (voice-id.js has his).
+ */
+export function knownVoice(print) {
+  if (!print) return null;
+  let best = null, second = null;
+  for (const [id, p] of Object.entries(load())) {
+    if (!p?.centre) continue;
+    const l = dot(print, p.centre);
+    if (!best || l > best.likeness) { second = best; best = { user: Number(id), likeness: l }; }
+    else if (!second || l > second.likeness) second = { user: Number(id), likeness: l };
+  }
+  if (!best || best.likeness < SAME) return null;
+  if (second && second.likeness >= best.likeness - CLEARER) return null;
+  return { user: best.user, likeness: Math.round(best.likeness * 100) / 100 };
+}
+
+/**
  * After a real turn on [userId]'s device that was taken as theirs: their pool learns.
  * owner: how much it sounds like the owner. pan: it is in ΠAN's own voice. -> whether it went in
  */

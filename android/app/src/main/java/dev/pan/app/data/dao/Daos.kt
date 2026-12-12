@@ -63,6 +63,11 @@ interface ConversationDao {
     @Query("DELETE FROM conversations WHERE id = (SELECT id FROM conversations WHERE role = 'user' AND text = :text ORDER BY id DESC LIMIT 1)")
     suspend fun dropUserLine(text: String)
 
+    // The same, by the phone's words or the hub's: the hub's "heard" may already have replaced them
+    // (correctUserLine) when the turn is dropped as noise or echo (board 1312).
+    @Query("DELETE FROM conversations WHERE id = (SELECT id FROM conversations WHERE role = 'user' AND (text = :rough OR text = :heard) ORDER BY id DESC LIMIT 1)")
+    suspend fun dropUserLineEither(rough: String, heard: String)
+
     // The "Not for PAN" note that belongs to that line, if it has one (the row right after it).
     @Query("DELETE FROM conversations WHERE role = 'note' AND id = (SELECT MIN(id) FROM conversations WHERE id > (SELECT id FROM conversations WHERE role = 'user' AND text = :text ORDER BY id DESC LIMIT 1))")
     suspend fun dropNoteAfterUserLine(text: String)

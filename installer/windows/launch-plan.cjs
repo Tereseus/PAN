@@ -4,6 +4,7 @@
 // These run for as long as the person is logged in:
 //   pan-link  the way in for the person's phone and other computers
 //   PAN       the service itself, on this computer's own address only
+//   pool      the computer pool's job queue, when Setup gave the install a Python
 //   Ollama    the program that runs the models, when PAN Setup installed voice
 //             (install.json "ollama"). Only when nothing answers on its port already:
 //             a person's own Ollama, or Ollama's own tray app, is left to do the job.
@@ -19,6 +20,7 @@ const DEFAULTS = {
   carrierPort: 17760,
   craftPortBase: 17700,
   linkPort: 41720,      // pan-link, UDP, the only port other devices reach
+  letterPort: 7812,     // the letter box, on this computer only (board 1398)
   linkAdmin: '127.0.0.1:7792',
 };
 
@@ -57,6 +59,10 @@ function launchPlan(config, hostname, baseEnv = {}, platform = 'win32') {
   const linkAdmin = config.linkAdmin || DEFAULTS.linkAdmin;
 
   const node = windows ? p.join(appDir, 'node', 'node.exe') : p.join(appDir, 'node', 'bin', 'node');
+  const linkExe = p.join(appDir, 'pan-link', windows ? 'pan-link.exe' : 'pan-link');
+  const lettersDir = p.join(dataDir, 'letters');
+  const friendsDir = p.join(dataDir, 'friends');
+  const letterBoxJs = p.join(appDir, 'service', 'letterbox', 'letterbox.cjs');
   const env = { ...baseEnv };
   // An installed PAN never opens its ports to the network: other devices come in through
   // pan-link. Whatever the person's environment says, this stays shut.
@@ -72,6 +78,11 @@ function launchPlan(config, hostname, baseEnv = {}, platform = 'win32') {
     PAN_CARRIER_INTERNAL_PORT: String(carrierPort),
     PAN_CRAFT_PORT_BASE: String(craftPortBase),
     PAN_LINK_ADMIN: `http://${linkAdmin}`,
+    // Friends' hubs (board 1398): where letters land, where each friendship's link lives, and the
+    // pan-link program that pairs a new one.
+    PAN_LETTERS_DIR: lettersDir,
+    PAN_FRIENDS_DIR: friendsDir,
+    PAN_LINK_EXE: linkExe,
     PAN_INSTALLED: '1',
   });
 
@@ -90,7 +101,7 @@ function launchPlan(config, hostname, baseEnv = {}, platform = 'win32') {
     },
     link: {
       name: 'pan-link',
-      exe: p.join(appDir, 'pan-link', windows ? 'pan-link.exe' : 'pan-link'),
+      exe: linkExe,
       args: [
         'hub',
         '--data', dataDir,
@@ -101,9 +112,35 @@ function launchPlan(config, hostname, baseEnv = {}, platform = 'win32') {
         // Away from home, phones get in because pan-link asks the router to forward its UDP port
         // by itself (UPnP, NAT-PMP or PCP), and drops the mapping when it stops (the owner, Dec 7 2026).
         '--open-router-port',
+        // A friend's hub reaches only the letter box (pan-link/friend.go).
+        '--letter-box', `http://127.0.0.1:${DEFAULTS.letterPort}`,
+        '--letter-secret-file', p.join(lettersDir, '.secret'),
       ],
       cwd: p.join(appDir, 'pan-link'),
       log: p.join(dataDir, 'pan-link.log'),
+      env: baseEnv,
+      restartOnCleanExit: true,
+    },
+    // The letter box (service/letterbox/letterbox.cjs): shut in by Node's permission model, it may
+    // read only itself and its folder and write only its folder, and start nothing.
+    letterbox: {
+      name: 'letter box',
+      exe: node,
+      args: ['--permission', `--allow-fs-read=${letterBoxJs}`, `--allow-fs-read=${lettersDir}`, `--allow-fs-write=${lettersDir}`,
+        '--disallow-code-generation-from-strings', letterBoxJs],
+      cwd: lettersDir,
+      log: p.join(dataDir, 'letterbox.log'),
+      // Nothing of the person's environment but what Windows needs to start a program.
+      env: { ...(baseEnv.SystemRoot ? { SystemRoot: baseEnv.SystemRoot } : {}), LETTER_DIR: lettersDir, LETTER_PORT: String(DEFAULTS.letterPort) },
+      restartOnCleanExit: true,
+    },
+    // This hub's links to its friends' hubs: one per friendship, each with its own key.
+    friends: {
+      name: 'friends',
+      exe: linkExe,
+      args: ['friends', '--data', friendsDir],
+      cwd: p.join(appDir, 'pan-link'),
+      log: p.join(dataDir, 'friends.log'),
       env: baseEnv,
       restartOnCleanExit: true,
     },
@@ -118,6 +155,19 @@ function launchPlan(config, hostname, baseEnv = {}, platform = 'win32') {
       env: config.ollamaModels ? { ...baseEnv, OLLAMA_MODELS: String(config.ollamaModels) } : baseEnv,
       restartOnCleanExit: true,
       onlyIfDown: 'http://127.0.0.1:11434/api/version',
+    } : null,
+    // The computer pool's job queue (service/pool/pool_service.py, board 1355): only when Setup gave
+    // this install a Python (install.json "python"). ΠAN's own code, on this computer's own address,
+    // its data in <data>/pool. Computers reach it only through PAN's door (/api/v1/pool/*).
+    pool: config.python ? {
+      name: 'pool',
+      exe: String(config.python),
+      args: [p.join(appDir, 'service', 'pool', 'pool_service.py')],
+      cwd: p.join(appDir, 'service', 'pool'),
+      log: p.join(dataDir, 'pool.log'),
+      env: { ...baseEnv, POOL_ROOT: p.join(dataDir, 'pool'), POOL_PORT: '7810' },
+      restartOnCleanExit: true,
+      onlyIfDown: 'http://127.0.0.1:7810/health',
     } : null,
     healthUrl: `http://127.0.0.1:${panPort}/health`,
     pairUrl: `http://127.0.0.1:${panPort}/pair/`,

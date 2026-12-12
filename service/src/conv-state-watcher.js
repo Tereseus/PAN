@@ -205,6 +205,11 @@ export function dictatingToClaude() {
   return now < _claudeDictation.until ? _claudeDictation : null;
 }
 
+/** Ends the Claude dictation hold now (router.js, board 1335): a line leaned to as for ΠAN. Not the live hotkey. */
+export function endClaudeHold() {
+  if (Date.now() < _claudeDictation.until) _claudeDictation = { ..._claudeDictation, until: Date.now() };
+}
+
 /** True if PAN said something to him in the last `ms`. Replies to lines that turned out to
  *  be for Claude do not count: those were PAN talking over his dictation. */
 export function panSpokeWithin(ms, orgId = 'org_personal') {

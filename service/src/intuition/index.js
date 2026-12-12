@@ -32,9 +32,11 @@ import { currentUserId } from './nourishment.js';
 import { dispatchAction } from './action.js';
 import { getConversationState, panSpokeWithin, dictatingToClaude, overheardWithin } from '../conv-state-watcher.js';
 import { readHim } from './reader.js';
+import { moodOf } from './mood-meaning.js';
 import { hisWords } from '../memory/things.js';
 import { hisZone, localHour } from './time.js';
 import { recentTriggers } from '../device-triggers.js';
+import { recentMessages, recentPicks } from '../messages-in.js';
 import { lastPlace, homePlace, placeName } from './place.js';
 
 // In-memory snapshot of last intuition verdict — used to compute deltas and
@@ -706,6 +708,7 @@ function buildSnapshot(trigger = 'heartbeat') {
     activity,
     focus,
     dictating,
+    moodOf,   // each line's mood by meaning (mood-meaning.js, board 1325), not the word table
   });
 
   // ─── Recent topics (keyword-extracted from terminal + wrap messages) ───
@@ -873,6 +876,18 @@ function buildSnapshot(trigger = 'heartbeat') {
       // What just happened on his devices (device-triggers.js, board 1262): a screenshot he took,
       // the ΠAN app opened. Only the kind, the device and how long ago, never what a picture shows.
       device_triggers: recentTriggers(now).map((t) => ({ kind: t.kind, device: t.device, age_ms: now - t.at })),
+      // Messages from his other apps (messages-in.js, board 1367): how many came in the last hour, and
+      // the ones the hub's own model judged to matter to him (work, a friend, his life), with why.
+      // Who and where, never the words.
+      messages: (() => {
+        try {
+          return {
+            last_hour: recentMessages(3600_000, now).length,
+            picks: recentPicks(24 * 3600_000, now).slice(0, 10).map((m) => ({ sender: m.sender, app: m.app_name, conversation: m.conversation || null,
+              about: m.judged.about, project: m.judged.project, why: m.judged.why, age_ms: now - m.at })),
+          };
+        } catch { return null; }
+      })(),
       // Identity/webcam is OPT-IN (PAN_ENABLE_IDENTITY=1). When off — the
       // default — getWebcamContext() returns null and webcam_context is simply
       // absent from the snapshot. Intuition does NOT depend on it: presence is
@@ -915,6 +930,7 @@ function buildSnapshot(trigger = 'heartbeat') {
 const SLEEP_GAP_MS = 4 * 60 * 60_000;
 const AWAKE_WINDOW_MS = 30 * 60 * 60_000;
 let _awake = { at: 0, since: null };
+const _awakeSeen = {};   // type -> { last: newest id read, times: his line times in the window }
 function awakeSince(now = Date.now()) {
   if (now - _awake.at < 10 * 60_000) return _awake.since;
   let since = null;
@@ -929,11 +945,20 @@ function awakeSince(now = Date.now()) {
       if (/-bench$/.test(String(r.dev || ''))) return false;
       return r.a == null || Number(r.a) >= 0.5;
     };
-    const times = ['RouterCommand', 'UserPromptSubmit'].flatMap((type) => all(
-      `SELECT created_at, substr(json_extract(data, '$.prompt'), 1, 300) AS p, json_extract(data, '$.device_id') AS dev,
-         json_extract(data, '$.addressed') AS a FROM events WHERE event_type = :type ORDER BY id DESC LIMIT 2000`,
-      { ':type': type }
-    ).filter((r) => his(type, r))).map((r) => new Date(r.created_at).getTime()).filter((t) => t > now - AWAKE_WINDOW_MS);
+    // Board 1350: the 2,000 newest of each kind once, then only rows newer than the last read (the
+    // type index with an id bound): it read 4,000 rows every 10 minutes, up to 10 s on the main thread.
+    for (const type of ['RouterCommand', 'UserPromptSubmit']) {
+      const seen = _awakeSeen[type] || { last: 0, times: [] };
+      const rows = all(
+        `SELECT id, created_at, substr(json_extract(data, '$.prompt'), 1, 300) AS p, json_extract(data, '$.device_id') AS dev,
+           json_extract(data, '$.addressed') AS a FROM events WHERE event_type = :type AND id > :last ORDER BY id DESC LIMIT 2000`,
+        { ':type': type, ':last': seen.last }
+      );
+      if (rows.length) seen.last = rows[0].id;
+      seen.times = [...rows.filter((r) => his(type, r)).map((r) => new Date(r.created_at).getTime()), ...seen.times].filter((t) => t > now - AWAKE_WINDOW_MS);
+      _awakeSeen[type] = seen;
+    }
+    const times = [..._awakeSeen.RouterCommand.times, ..._awakeSeen.UserPromptSubmit.times];
     let prev = null;
     for (const t of times.sort((a, b) => b - a)) {
       if (prev != null && prev - t >= SLEEP_GAP_MS) { since = prev; break; }

@@ -14,6 +14,8 @@
 
 import { createRequire } from 'module';
 import { Worker } from 'node:worker_threads';
+import { existsSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 const require = createRequire(import.meta.url);
 const sqliteVec = require('sqlite-vec');
 
@@ -519,6 +521,58 @@ function vectorSearch(path, blob, limit, timeoutMs) {
   });
 }
 
+// The text half of a search of the main database, and the rows it returns, off the main thread
+// as well (board 1350, Dec 11; memory-read-worker.js). On Dec 10 a voice turn's recall took 3.35 s
+// there and froze the whole hub with it. Returns the rows, or null to read in place: not the main
+// encrypted database (tests, other scopes), or the thread failed. Past READ_WAIT_MS the turn gets
+// no rows rather than waiting on a stalled disk; the hub itself stays free either way.
+const READ_WAIT_MS = 8000;
+let _reader = null;
+let _readerBroken = false;
+function readWorker(path) {
+  if (_reader) return _reader;
+  const worker = new Worker(new URL('./memory-read-worker.js', import.meta.url), { workerData: { path } });
+  const r = { worker, pending: new Map(), next: 1 };
+  const fail = (err) => {
+    if (_reader === r) _reader = null;
+    for (const p of r.pending.values()) p.reject(err);
+    r.pending.clear();
+  };
+  worker.on('message', (msg) => {
+    const p = r.pending.get(msg.id);
+    if (!p) return;
+    r.pending.delete(msg.id);
+    if (msg.error) p.reject(new Error(msg.error)); else p.resolve(msg.rows);
+  });
+  worker.on('error', (err) => { _readerBroken = true; fail(err); });
+  worker.on('exit', () => fail(new Error('read thread exited')));
+  worker.unref();
+  console.log('[PAN MemorySearch] text search reads now on their own thread');
+  _reader = r;
+  return r;
+}
+async function readOffThread(db, msg) {
+  if (_readerBroken || process.env.VITEST || db !== getDb('main')) return null;
+  const path = db.name;
+  if (!path || !existsSync(join(dirname(path), 'pan.key'))) return null;
+  const r = readWorker(path);
+  const id = r.next++;
+  try {
+    return await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => { r.pending.delete(id); reject(Object.assign(new Error(`read over ${READ_WAIT_MS}ms`), { slow: true })); }, READ_WAIT_MS);
+      r.pending.set(id, { resolve: (v) => { clearTimeout(timer); resolve(v); }, reject: (e) => { clearTimeout(timer); reject(e); } });
+      r.worker.postMessage({ id, ...msg });
+    });
+  } catch (err) {
+    console.warn(`[PAN MemorySearch] ${msg.kind} read off the main thread: ${err.message}`);
+    // Slow: nothing, never the same read again on the main thread. A query error (an FTS
+    // grammar slip) is the caller's to see, so it is thrown as before.
+    if (err.slow) return [];
+    if (/exited/.test(err.message)) return null;
+    throw err;
+  }
+}
+
 /**
  * Nearest events by meaning, for keyword search to fall back on (GET
  * /dashboard/api/events?q=, which pan_search calls). Returns [{ id, distance }],
@@ -583,7 +637,8 @@ async function searchMemory(query, opts = {}) {
       .map(t => t.length > 1 ? `"${t}"*` : `"${t}"`)
       .join(' OR ');
     if (ftsQuery) {
-      ftsRows = db.prepare(`
+      const off = await readOffThread(db, { kind: 'fts', query: ftsQuery, limit: candidates });
+      ftsRows = off || db.prepare(`
         SELECT events_fts.rowid AS id, bm25(events_fts) AS score
         FROM events_fts
         WHERE events_fts MATCH ?
@@ -678,7 +733,7 @@ async function searchMemory(query, opts = {}) {
   const ranked = Array.from(fused.values()).sort((a, b) => b.rrf - a.rrf).slice(0, limit);
   const ids = ranked.map(r => r.id);
   const placeholders = ids.map(() => '?').join(',');
-  const rows = db.prepare(`
+  const rows = (await readOffThread(db, { kind: 'rows', ids })) || db.prepare(`
     SELECT id, session_id, event_type, data, created_at, trust_origin, context_safe
     FROM events
     WHERE id IN (${placeholders}) AND context_safe = 1
@@ -958,4 +1013,5 @@ export {
   abortBackfill,
   diskBusy,
   indexEventForSearch,
+  readOffThread,
 };

@@ -157,6 +157,29 @@ describe('plainAsReply with the share', () => {
     expect(JSON.parse(out).response).toBe('The first sentence is long enough. The second one is long too.');
     expect(asked).toBe(false);
   });
+  it('the line said before a search does not take one of the sentences (report 187)', async () => {
+    const GAP = '\u2063';
+    let seen = null;
+    let out = '';
+    for await (const c of plainAsReply(pieces('Let me check where the talks stand now.', ` ${GAP}`, "That's partly true. ", 'Boris Johnson did urge them to keep fighting. ', 'But the front has moved since then. ', 'And both armies are tired now.'), 3, null, { onCut: async (x) => { seen = x; return ''; } })) out += c;
+    const r = JSON.parse(out).response;
+    expect(r).toBe("Let me check where the talks stand now. That's partly true. Boris Johnson did urge them to keep fighting. But the front has moved since then.");
+    expect(r.includes(GAP)).toBe(false);
+    expect(seen.rest).toBe('And both armies are tired now.');
+    expect(seen.spoken.includes(GAP)).toBe(false);
+  });
+  it('two searches and a screen report after the third sentence: all three are said (report 190)', async () => {
+    const GAP = '\u2063';
+    let out = '';
+    for await (const c of plainAsReply(pieces('Let me check what small ones exist now.', ` ${GAP}`, ` ${GAP}`, 'Not all giants: going by model pages, Liquid has a small voice model that runs without a graphics card. ', "It takes turns, though, and a shrunken Moshi needs about 5 gigs but isn't very smart. ", 'My bet is small listening, thinking and speaking models, all streaming together on your hub.', '\n\n[SHOW]\n- a\n- b'), 3, () => {}, { onCut: async () => '' })) out += c;
+    const r = JSON.parse(out).response;
+    expect(r.endsWith('all streaming together on your hub.')).toBe(true);
+  });
+  it('with no search the count is as before', async () => {
+    let out = '';
+    for await (const c of plainAsReply(pieces('Let me check where the talks stand now. ', "That's partly true. ", 'Boris Johnson did urge them to keep fighting. ', 'But the front has moved since then.'), 3, null, { onCut: async () => '' })) out += c;
+    expect(JSON.parse(out).response).toBe("Let me check where the talks stand now. That's partly true. Boris Johnson did urge them to keep fighting.");
+  });
   it('a [SHOW] report after the cut goes to onCut with the rest', async () => {
     let seen = null;
     let out = '';

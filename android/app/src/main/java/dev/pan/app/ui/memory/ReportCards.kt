@@ -44,6 +44,26 @@ internal data class ReportRow(
 
 /** The words on a report, kept plain (pure, so the tests can read them). */
 internal object ReportText {
+    const val TEAM_REPO = "https://github.com/Tereseus/PAN"
+
+    /** What goes to the ΠAN team (board 1276): the diagnosis, where and which build. Never his words or the turns. */
+    fun teamReport(row: ReportRow): String = buildString {
+        append("What went wrong")
+        row.diagnosisModel?.let { append(" (worked out by $it)") }
+        append(": ").append(row.diagnosis.orEmpty().trim())
+        if (row.part.isNotBlank()) append("\nWhere: ").append(plainPart(row.part))
+        val build = listOfNotNull(row.appVersion?.let { "app $it" }, row.craft?.let { "hub $it" }, row.version.takeIf { it.isNotBlank() })
+        if (build.isNotEmpty()) append("\nBuild: ").append(build.joinToString(", "))
+        append("\n\nSent by the person from Memory, Reports. Their own words and the talk stayed on their phone.")
+    }
+
+    /** The GitHub address that opens a new issue with the report filled in. */
+    fun teamIssueUrl(row: ReportRow): String {
+        val enc = { t: String -> java.net.URLEncoder.encode(t, "UTF-8").replace("+", "%20") }
+        val title = "Report: " + (row.diagnosis.orEmpty().trim().take(70).ifBlank { plainPart(row.part) })
+        return "$TEAM_REPO/issues/new?title=${enc(title)}&body=${enc(teamReport(row))}"
+    }
+
     /** The card's title by kind (the owner Nov 28). Older or unknown kinds were noticed by the hub. */
     fun title(kind: String?): String = when (kind?.trim()?.lowercase(Locale.US)) {
         "his_report" -> "You reported"
@@ -144,6 +164,8 @@ internal fun ReportsPart(viewModel: MemoryViewModel) {
 
     Column(Modifier.fillMaxSize()) {
         ReportNote("What you reported, and what ΠAN noticed in itself. They stay on your hub. Nothing is sent anywhere else.")
+        // Ideas from his talks (the idea catcher mod, board 1251): here with the reports, the owner Dec 9.
+        IdeasWaiting(viewModel)
         if (crash != null) {
             ListItem(headlineContent = { Text("The app stopped on this phone") },
                 supportingContent = { Text(crash, style = MaterialTheme.typography.bodySmall) })
@@ -229,6 +251,27 @@ private fun ReportCard(row: ReportRow, onRemove: () -> Unit) {
                 if (about.isNotEmpty()) {
                     Text(about.joinToString(", "), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
+                // Board 1276 (the owner Dec 9): a fault in ΠAN itself can go to the ΠAN team, only on his
+                // yes. ΠAN runs no server: this opens a filled-in GitHub issue that he reads, may edit and
+                // sends himself. His words and the turns stay on his phone; only what is shown goes.
+                if (row.diagnosis != null) {
+                    var asking by remember(row.id) { mutableStateOf(false) }
+                    val ctx = androidx.compose.ui.platform.LocalContext.current
+                    TextButton(onClick = { asking = true }, contentPadding = PaddingValues(0.dp)) { Text("Send to the ΠAN team") }
+                    if (asking) {
+                        val body = ReportText.teamReport(row)
+                        androidx.compose.material3.AlertDialog(
+                            onDismissRequest = { asking = false },
+                            title = { Text("Send this to the ΠAN team?") },
+                            text = { Text("Only this goes, as a public GitHub issue you can still change before you send it. Your words and the talk stay on your phone.\n\n$body", style = MaterialTheme.typography.bodySmall) },
+                            confirmButton = { TextButton(onClick = {
+                                asking = false
+                                runCatching { ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(ReportText.teamIssueUrl(row))).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                            }) { Text("Open it") } },
+                            dismissButton = { TextButton(onClick = { asking = false }) { Text("Not now") } },
+                        )
+                    }
+                }
                 if (row.turns.isNotEmpty()) {
                     TextButton(onClick = { open = !open }, contentPadding = PaddingValues(0.dp)) {
                         Text(if (open) "Hide the turns" else if (row.turns.size == 1) "Show the turn" else "Show the ${row.turns.size} turns")
@@ -251,4 +294,37 @@ private fun TurnLines(t: ReportTurn) {
             Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
+}
+
+
+/**
+ * Ideas the idea catcher found in his finished talks (board 1251; the owner Dec 9: they belong with the reports
+ * in Memory, not in Settings). Keep sends one to his ΠAN thread to check against the board; Drop forgets it.
+ * Shows nothing when the idea catcher is off or nothing is waiting.
+ */
+@Composable
+private fun IdeasWaiting(viewModel: MemoryViewModel) {
+    val scope = rememberCoroutineScope()
+    var ideas by remember { mutableStateOf<List<Pair<Long, String>>>(emptyList()) }
+    var tries by remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    LaunchedEffect(tries) {
+        val r = viewModel.hub("GET", "/api/v1/ideas") ?: return@LaunchedEffect
+        val a = r.second.optJSONArray("ideas")
+        ideas = (0 until (a?.length() ?: 0)).mapNotNull { i -> a?.optJSONObject(i)?.let { it.optLong("id") to it.optString("idea") } }
+    }
+    if (ideas.isEmpty()) return
+    Text("Ideas from your talks", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold,
+        modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp))
+    ideas.forEach { (id, idea) ->
+        Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
+            Column(Modifier.padding(start = 14.dp, end = 8.dp, top = 8.dp, bottom = 4.dp)) {
+                Text(idea, style = MaterialTheme.typography.bodyMedium)
+                Row {
+                    TextButton(onClick = { scope.launch { val r = viewModel.hub("PUT", "/api/v1/ideas/$id", org.json.JSONObject().put("status", "kept")); if (r?.first == 200) tries++ } }) { Text("Keep") }
+                    TextButton(onClick = { scope.launch { val r = viewModel.hub("PUT", "/api/v1/ideas/$id", org.json.JSONObject().put("status", "dropped")); if (r?.first == 200) tries++ } }) { Text("Drop") }
+                }
+            }
+        }
+    }
+    HorizontalDivider(Modifier.padding(top = 6.dp))
 }

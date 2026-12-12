@@ -85,6 +85,11 @@ data class QueryResponse(
     // in the middle of that range: say it only if he has stopped talking.
     val addressed: Double? = null,
     val hold_ms: Long = 0L,
+    // The reply ends with a question waiting for his yes or no (router.js read-back): words he says
+    // over it are his answer, so they stop PAN and go to the hub (SherpaStreamingStt.waitsForAnswer).
+    val asks_yes: Boolean = false,
+    // ΠAN held back a line while he dictates to Claude, and ended the hold (board 1335): play a short note.
+    val held_back: Boolean = false,
     // The hub decided answering needs a look: take a photo and answer from it.
     val camera: Boolean = false,
     // The hub heard him tell PAN to mute (hub of 2026-11-18 on). The device checks its own words
@@ -135,7 +140,9 @@ data class VisionRequest(
 data class VisionResponse(
     val description: String,
     // What the hub looked at: "phone_back", "pendant", or "screenshot" (board 1262). Older hubs leave it out.
-    val source: String? = null
+    val source: String? = null,
+    // Where the look ran and how long, shaped like a turn's timing parts (board 1221). Older hubs leave it out.
+    val parts: com.google.gson.JsonObject? = null
 )
 
 data class ConversationSearchResponse(
@@ -364,7 +371,9 @@ data class MemoryItem(
     val heard: String? = null,
     val said: String? = null,
     val photo: String? = null,              // a path on the hub, e.g. /photos/x.jpg
-    val device: String? = null
+    val device: String? = null,
+    val who: String? = null,                // "his", "other" (voice ID) or null (not sure)
+    @com.google.gson.annotations.SerializedName("who_name") val whoName: String? = null   // someone else the hub knows by voice
 )
 
 data class MemoryResponse(

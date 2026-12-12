@@ -13,6 +13,10 @@
 //   for idleMs. When the turn arrives the words are usually ready, and the turn waits on that same
 //   hearing, never a second one.
 // - Sound after a hearing started makes that hearing stale: the next tail starts a new one.
+// - Long talk (board 1336, car Dec 8: one 16 s stretch heard about a dozen times from its start, up to
+//   1.8 s of hearing each, on the CPU the models share): one early hearing at a time per stream; a
+//   pause during it waits and hears the newest sound once it ends. A pause on the idle timer alone
+//   (no tail from the phone) starts another early hearing only after minNewBytes of new sound.
 // - Memory only, nothing written to disk: a stream goes 60 s after its last piece, one stream can
 //   hold at most maxStreamBytes, and all of them together at most maxTotalBytes (oldest go first).
 // - A turn that finds its stream gone or missing pieces gets an error, and the phone sends the
@@ -42,6 +46,7 @@ export function audioStreams({
   maxStreamBytes = 64 * 32_000,       // 64 s of 16 kHz PCM16 (40 s until Dec 6; the hub hears up to 60 s)
   maxTotalBytes = 16 * 1024 * 1024,
   idleMs = 300,
+  minNewBytes = 32_000,               // 1 s of 16 kHz PCM16
   now = () => Date.now(),
   timers = { set: (fn, ms) => { const t = setTimeout(fn, ms); t.unref?.(); return t; }, clear: (t) => clearTimeout(t) },
   log = () => {},
@@ -88,9 +93,20 @@ export function audioStreams({
   function startEarly(s, why) {
     if (!whole(s) || (s.asr && s.asr.count === s.have)) return;
     if (!shouldTranscribe(s.device)) return;
-    hear(s, s.have);
+    // One early hearing at a time: the pause waits for it, then hears the newest sound.
+    if (s.earlyBusy) { s.earlyAgain = s.earlyAgain === 'tail' ? 'tail' : why; return; }
+    if (why === 'pieces stopped' && s.earlyBytes && s.bytes - s.earlyBytes < minNewBytes) return;
+    const promise = hear(s, s.have);
     s.asr.early = true;
+    s.earlyBusy = true;
+    s.earlyBytes = s.bytes;
     log(`stream ${s.id}: hearing ${s.have} pieces early (${why})`);
+    promise.finally(() => {
+      s.earlyBusy = false;
+      const again = s.earlyAgain;
+      s.earlyAgain = null;
+      if (again && streams.get(s.key) === s) startEarly(s, again);
+    });
   }
 
   /** A piece arrives. Returns { ok, have } or { ok: false, error }. */
@@ -103,7 +119,8 @@ export function audioStreams({
     let s = streams.get(key);
     if (!s) {
       s = { key, device, id, chunks: new Map(), have: 0, maxSeq: -1, tailSeq: -1, bytes: 0,
-        createdAt: now(), lastAt: now(), asr: null, idle: null, waiters: [], over: false, gone: null };
+        createdAt: now(), lastAt: now(), asr: null, idle: null, waiters: [], over: false, gone: null,
+        earlyBusy: false, earlyAgain: null, earlyBytes: 0 };
       streams.set(key, s);
     }
     s.lastAt = now();

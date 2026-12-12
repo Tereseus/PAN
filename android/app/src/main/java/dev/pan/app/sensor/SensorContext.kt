@@ -337,6 +337,8 @@ class SensorContext @Inject constructor(
         if (phoneSensors.isNotEmpty()) envelope["phone"] = phoneSensors
         (car ?: if (carUnit) "car unit" else null)?.let { envelope["car"] = it }
         if (pendantSensors.isNotEmpty()) envelope["pendant"] = pendantSensors
+        // What was on the screen when he called ΠAN as the phone's assistant, for 30 s (assist/PanAssistant.kt).
+        dev.pan.app.assist.AssistScreen.fresh()?.let { envelope["screen"] = it }
 
         return envelope
     }

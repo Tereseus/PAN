@@ -28,6 +28,7 @@ import { cosineSimilarity } from './memory/embeddings.js';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
 import { startReportThread } from './report-thread.js';
+import { turnRestSeen } from './say-again.js';
 
 // New reports go to the ΠAN thread by themselves (report-thread.js, board 1270).
 if (!process.env.VITEST) startReportThread();
@@ -391,7 +392,11 @@ export async function afterTurn({ text, result = {}, deviceId = null, sincePanMs
     const before = turnsForReport(prior, '', { max: 15, now });
     const turn = { at: now, he_said: String(text || '').slice(0, 400), pan_said: spoke ? said.slice(0, 400) : '',
       path: timing.path || null, model: timing.model || null, total_ms: Number.isFinite(timing.total_ms) ? timing.total_ms : null,
-      reason: result?.reason || null, topic: currentTopic(deviceId) };
+      reason: result?.reason || null, topic: currentTopic(deviceId),
+      // What the diagnosis could not see (ΠAN report 187, Dec 10: it called a real web search a
+      // made-up action, and missed that the answer's end went to the screen unsaid).
+      tools: turnId ? (globalThis.__panToolsUsedIn?.(turnId) || []).map((x) => x.tool) : [],
+      cut: turnId ? turnRestSeen(turnId) : null };
     rememberTurn(deviceId, turn);
     // The turn's topic (talk-topics.js), in the background: until it is known the turn carries the
     // topic it most likely continues.
@@ -433,7 +438,9 @@ export function diagnosisPrompt(report) {
     `  He said: ${t.he_said || '(nothing heard)'}`,
     `  PAN said: ${t.pan_said || `(nothing${t.reason ? `, kept quiet: ${t.reason}` : ''})`}`,
     `  Path: ${t.path || 'unknown'}; model: ${t.model || 'unknown'}; whole turn: ${Number.isFinite(t.total_ms) ? `${(t.total_ms / 1000).toFixed(1)} s` : 'unknown'}`,
-  ].join('\n')).join('\n');
+    t.tools?.length ? `  Tools the model really used this turn: ${t.tools.join(', ')}` : '',
+    t.cut?.screen_chars ? `  Only part was said aloud: ${t.cut.said_chars} chars said, ${t.cut.screen_chars} chars ${t.cut.shown ? 'put on his screen' : 'not said'}` : '',
+  ].filter(Boolean).join('\n')).join('\n');
   const how = { his_report: 'He asked PAN by voice to file this report', complaint: 'PAN filed this itself because he complained', app: 'He sent this from the app' }[report.kind] || 'A report';
   const text = [
     'You are diagnosing a fault in PAN, a personal voice assistant: a phone app that sends what it hears to a hub, which picks a path (quick rules in code, a small voice model, a bigger hub model, a cloud model) and answers.',

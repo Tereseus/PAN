@@ -37,6 +37,13 @@ object SpokenNumbers {
         else -> cardinal(n / 1_000_000) + " million" + if (n % 1_000_000 != 0L) " " + cardinal(n % 1_000_000) else ""
     }
 
+    // A whole amount the way people say it (board 1249, the owner Dec 5: "1,900 to 2,000 yen" read as
+    // "one thousand nine hundred" was wrong to him; he wanted "nineteen hundred"). Round hundreds from
+    // 1,100 to 9,900 that are not round thousands. Only for a whole number on its own, never inside a
+    // bigger one (1,900,000 stays "one million nine hundred thousand").
+    private fun spoken(n: Long): String =
+        if (n in 1_100..9_900 && n % 100 == 0L && n % 1_000 != 0L) cardinal(n / 100) + " hundred" else cardinal(n)
+
     private fun ordinal(n: Long): String {
         val words = cardinal(n).split(" ")
         val last = words.last()
@@ -67,12 +74,12 @@ object SpokenNumbers {
         val dec = m.groupValues[3]
         val scale = SCALE[m.groupValues[4]]
         if (scale != null) {
-            val num = cardinal(n) + if (dec.isNotEmpty()) " point " + digits(dec, ONES) else ""
+            val num = spoken(n) + if (dec.isNotEmpty()) " point " + digits(dec, ONES) else ""
             return "$num $scale $many"
         }
-        val main = "${cardinal(n)} ${if (n == 1L) one else many}"
+        val main = "${spoken(n)} ${if (n == 1L) one else many}"
         if (dec.isEmpty()) return main
-        if (dec.length != 2 || small.isEmpty()) return cardinal(n) + " point " + digits(dec, ONES) + " " + many
+        if (dec.length != 2 || small.isEmpty()) return spoken(n) + " point " + digits(dec, ONES) + " " + many
         val c = dec.toLong()
         return when {
             c == 0L -> main
@@ -95,8 +102,8 @@ object SpokenNumbers {
         }
         s = EN_POINT.replace(s) { m -> cardinal(m.groupValues[1].toLong()) + " point " + digits(m.groupValues[2], ONES) }
         s = EN_ORDINAL.replace(s) { m -> ordinal(m.groupValues[1].toLong()) }
-        s = EN_GROUPED.replace(s) { m -> m.value.replace(",", "").let { if (it.length <= LONGEST) cardinal(it.toLong()) else digits(it, ONES) } }
-        return EN_PLAIN.replace(s) { m -> if (m.value.length <= LONGEST) cardinal(m.value.toLong()) else digits(m.value, ONES) }
+        s = EN_GROUPED.replace(s) { m -> m.value.replace(",", "").let { if (it.length <= LONGEST) spoken(it.toLong()) else digits(it, ONES) } }
+        return EN_PLAIN.replace(s) { m -> if (m.value.length <= LONGEST) spoken(m.value.toLong()) else digits(m.value, ONES) }
     }
 
     private val EL_ONES = ("μηδέν ένα δύο τρία τέσσερα πέντε έξι επτά οκτώ εννέα δέκα έντεκα δώδεκα δεκατρία " +

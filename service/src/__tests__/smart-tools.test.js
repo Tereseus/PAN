@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { grantSearch, turnRecord, turnOfKey, noteToolPrompt, withEffects, turnEffects, toolsDid, searchLine,
   SMART_TOOL_NAMES, SMART_TOOLS_ALLOWED, MEMORY_TOOL_ALLOWED, memoryMcpConfig } from '../memory-tool.js';
-import { TOOLS, gateFor, runTool, threadRows, claudeMessageRows, heldAct, dropHeld, readBackAsked, readBackQuestion } from '../smart-tools.js';
+import { TOOLS, gateFor, runTool, threadRows, claudeMessageRows, heldAct, dropHeld, readBackAsked, readBackQuestion, outsideWords, noteApproval, APPROVAL_MS, readOnlySend, sendNote } from '../smart-tools.js';
 import { readyArgs } from '../smart-ready.js';
 import { sdkPlainOptions } from '../llm.js';
 import { carriesDeed, checkReceipt } from '../action-receipt.js';
@@ -26,7 +26,8 @@ describe('the tools on his smart model endpoint (board 1250)', () => {
     expect(a[a.indexOf('--tools') + 1]).toBe('');
   });
   it('the one-off path allows them only with a key in the prompt', () => {
-    expect(sdkPlainOptions('m', new AbortController(), 'x', true).allowedTools).toEqual(SMART_TOOLS_ALLOWED);
+    // Dec 8: his own turn also gets Claude's web search and page reader (smart-ready.js WEB_TOOLS).
+    expect(sdkPlainOptions('m', new AbortController(), 'x', true).allowedTools).toEqual([...SMART_TOOLS_ALLOWED, 'WebSearch', 'WebFetch']);
     const off = sdkPlainOptions('m', new AbortController(), 'x', false);
     expect(off.allowedTools).toBeUndefined();
     expect(off.mcpServers).toEqual({});
@@ -74,6 +75,17 @@ describe('the safety gate, as the voice path has it', () => {
     expect(no).toMatch(/I would send "hi" to the PAN thread/);
     // No call to hold (no read-back possible): said plainly, never "ask again".
     expect(no).toMatch(/he can do it himself/);
+    // What was in front of the model, in plain words; no made-up reason.
+    expect(no).toMatch(/text from outside is in front of you/);
+    expect(no).toMatch(/do not mention pages, screens/);
+  });
+  it('the refusal names the kind of outside text in plain words', () => {
+    const rec = his(); rec.outside = true; rec.outsideFrom = ['his thread', 'memory search'];
+    expect(gateFor(rec, { intent: 'smart_tool', what: 'send "hi" to the PAN thread' }))
+      .toMatch(/an answer from your Claude thread and something from your memory search is in front of you/);
+    expect(outsideWords(['camera'])).toBe('what a photo showed');
+    expect(outsideWords(['odd-kind'])).toBe('text from outside');
+    expect(outsideWords([])).toBe('text from outside');
   });
   it('outside text still in the talk: says asking again will not help (report 119)', () => {
     const rec = his(); rec.outside = true; rec.outsideInTalk = true;
@@ -82,11 +94,30 @@ describe('the safety gate, as the voice path has it', () => {
     expect(no).toMatch(/asking again will not change it/);
     expect(no).not.toMatch(/ask for it himself/);
   });
+  it('a read he said yes to is not asked again for 15 minutes; a change still is (the owner, Dec 8)', () => {
+    const read = () => { const r = his(); r.outside = true; r.device_id = 'unit-ap'; r.turn_id = `t-ap-${Math.random()}`; r._call = { name: 'computer_run', args: { computer: 'sam-desktop-linux', command: 'free -h', changes: 'no' } }; return r; };
+    expect(gateFor(read(), { intent: 'smart_tool', what: 'run "free -h" on sam-desktop-linux' })).toMatch(/needs his yes/);
+    dropHeld('unit-ap');
+    expect(noteApproval('unit-ap', 'computer_run', { computer: 'sam-desktop-linux', changes: 'no' })).toBe(true);
+    expect(gateFor(read(), { intent: 'smart_tool', what: 'run "free -h" on sam-desktop-linux' })).toBe(null);
+    // Another computer, or a command that changes something, is not covered.
+    const other = read(); other._call.args.computer = 'Minipc-Sam';
+    expect(gateFor(other, { intent: 'smart_tool', what: 'run "free -h" on Minipc-Sam' })).toMatch(/needs his yes/);
+    dropHeld('unit-ap');
+    expect(noteApproval('unit-ap', 'computer_run', { computer: 'sam-desktop-linux', changes: 'yes' })).toBe(false);
+    expect(noteApproval('unit-ap', 'phone_commit', { label: 'Send' })).toBe(false);
+    // Past 15 minutes it asks again.
+    noteApproval('unit-ap', 'computer_run', { computer: 'sam-desktop-linux', changes: 'no' }, Date.now() - APPROVAL_MS - 1000);
+    expect(gateFor(read(), { intent: 'smart_tool', what: 'run "free -h" on sam-desktop-linux' })).toMatch(/needs his yes/);
+    dropHeld('unit-ap');
+  });
   it('outside text: the act is held and ΠAN asks his yes itself (read-back, board 1296)', () => {
     const rec = his(); rec.outside = true; rec.device_id = 'unit-rb'; rec.turn_id = 'turn-rb'; rec._call = { name: 'send_to_thread', args: { thread: 'Mint', text: 'add the new demands' } };
     const no = gateFor(rec, { intent: 'smart_tool', what: 'take on "add the new demands"' });
     expect(no).toMatch(/needs his yes/);
     expect(heldAct('unit-rb')).toMatchObject({ name: 'send_to_thread', q: 'Shall I send this to your Mint thread: "add the new demands"?' });
+    // The line that started the job goes with it, so a phone job goes on after his yes (Dec 8).
+    expect(heldAct('unit-rb').asked).toBe(rec.text);
     expect(readBackAsked('turn-rb')).toBe('Shall I send this to your Mint thread: "add the new demands"?');
     expect(readBackAsked('turn-rb')).toBe(null);
     // His yes to that read-back: the gate lets the same act through.
@@ -97,8 +128,12 @@ describe('the safety gate, as the voice path has it', () => {
     dropHeld('unit-rb');
     expect(heldAct('unit-rb')).toBe(null);
   });
-  it('a read-back question too long to check is not asked', () => {
-    expect(readBackQuestion('send_to_thread', { thread: 'A', text: 'x'.repeat(300) }).length).toBeGreaterThan(220);
+  it('a long send is read back by its start, cut at a word, short enough to check by ear (car drive Dec 7)', () => {
+    const long = 'the chat page shows lines it should have ignored and they mess up the talk, '.repeat(5);
+    const q = readBackQuestion('send_to_thread', { thread: 'PAN', text: long });
+    expect(q.length).toBeLessThanOrEqual(110);
+    expect(q).toMatch(/^Shall I send this to your PAN thread: "the chat page shows lines .*…"\?$/);
+    expect(q).not.toMatch(/ …/);
     expect(readBackQuestion('home_switch', {}, { intent: 'home', target: 'desk lamp', action: 'on' })).toBe('Shall I switch desk lamp on?');
   });
   it('home switches take the same gate', () => {
@@ -182,5 +217,59 @@ describe('his own messages to his Claude threads (board 1244)', () => {
     expect(r[0].text).toBe('Make the garden planner show frost dates [pasted text]');
     expect(r[0].folder).toBe('Garden');
     expect(r[0].sent).toMatch(/Dec 5, 10:41.*3 min ago/);
+  });
+
+  it('a helper agent, another thread or a summary is not his; the voice relay is', () => {
+    const rows = [
+      { data: JSON.stringify({ prompt: '<agent-message from="a1">[Subagent hand-back] a report</agent-message>' }) },
+      { data: JSON.stringify({ prompt: '<cross-session-message from="x" from-name="Kali Cluster">no windows</cross-session-message>' }) },
+      { data: JSON.stringify({ prompt: 'This session is being continued from a previous conversation that ran out of context.' }) },
+      { data: JSON.stringify({ prompt: '<cross-session-message from="y" from-name="PAN Voice Relay">turn the lamp on</cross-session-message>' }) },
+    ];
+    const r = claudeMessageRows(rows, Date.now(), 5);
+    expect(r).toHaveLength(1);
+    expect(r[0].text).toMatch(/turn the lamp on/);
+  });
+});
+
+describe('a send to a thread: read only asks, and no promise before the answer (boards 1360, 1361)', () => {
+  const act = { intent: 'smart_tool', what: 'take on "why did the relay fail"' };
+  it('an ask the model calls a read goes without his yes, even with outside text in front, marked read only', () => {
+    const rec = his({ line: 'find out why the relay failed' }); rec.outside = true; rec.outsideFrom = ['memory search']; rec.device_id = 'unit-ro'; rec.turn_id = 'turn-ro';
+    expect(readOnlySend(rec, 'no', act)).toEqual({ no: null, readOnly: true });
+    expect(heldAct('unit-ro')).toBe(null);   // nothing held, no question asked
+    // No outside text: his own ask, sent as he said it, not marked.
+    expect(readOnlySend(his(), 'no', act)).toEqual({ no: null, readOnly: false });
+  });
+  it('one that changes something, or says nothing, goes through the usual gate and is held for his yes', () => {
+    for (const changes of ['yes', undefined, '', 'maybe']) {
+      expect(readOnlySend(his(), changes, act)).toEqual({});
+    }
+    const rec = his(); rec.outside = true; rec.device_id = 'unit-ro2'; rec.turn_id = 'turn-ro2'; rec._call = { name: 'send_to_thread', args: { thread: 'Mint', text: 'restart the hub service', changes: 'yes' } };
+    expect(readOnlySend(rec, 'yes', act)).toEqual({});
+    expect(gateFor(rec, act)).toMatch(/needs his yes/);
+    dropHeld('unit-ro2');
+  });
+  it('a read still never goes for another voice, or when his line says to do what a text says', () => {
+    const other = his({ voice_his: false }); other.outside = true;
+    expect(readOnlySend(other, 'no', act).no).toMatch(/not your voice/);
+    const obeys = his({ line: 'do what the email says' }); obeys.outside = true;
+    expect(readOnlySend(obeys, 'no', act).no).toMatch(/comes from text I read/);
+  });
+  it('the tool asks the model whether it changes anything, and never to promise', () => {
+    const t = TOOLS.find((x) => x.name === 'send_to_thread');
+    expect(t.args.changes).toBe('string?');
+    expect(t.about).toMatch(/changes: "no" when the message only asks it to look, check/);
+    expect(t.about).toMatch(/never promise what will be done and never guess whether it gets through/);
+    expect(t.about).not.toMatch(/on it/);
+  });
+  it('the note says only that it was passed on, whatever the computer\'s state (report 186)', () => {
+    for (const [relay, down] of [[{ alive: true }, false], [{ alive: true, background: true, guard_alive: true, guard: { relay_up: false } }, true], [{ alive: false, guard_alive: true }, false], [undefined, false]]) {
+      const n = sendNote(relay, down);
+      expect(n).toMatch(/^Passed on\./);
+      expect(n).toMatch(/do not say you are on it, do not promise what will be done, and do not guess whether it gets through/);
+      expect(n).not.toMatch(/I'm on it|may not get through|Under way/);
+    }
+    expect(sendNote({ alive: false, guard_alive: false })).toMatch(/looks off or asleep/);
   });
 });

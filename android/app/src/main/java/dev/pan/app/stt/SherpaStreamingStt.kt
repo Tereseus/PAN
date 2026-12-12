@@ -70,6 +70,8 @@ import javax.inject.Singleton
 class SherpaStreamingStt @Inject constructor(
     @ApplicationContext private val context: Context
 ) : SttEngine {
+    /** On a car unit (no real battery): stricter holds while PAN speaks (board 1341). */
+    private val carUnit by lazy { dev.pan.app.sensor.SensorContext.isCarUnit(context) }
 
     companion object {
         private const val TAG = "SherpaSTT"
@@ -136,6 +138,9 @@ class SherpaStreamingStt @Inject constructor(
         // and it is logged when it does, so a slow model can never go unnoticed
         // or leave him hanging.
         private const val TURN_JUDGE_TIMEOUT_MS = 800L
+        // Dec 11: the wait above now fits each device's own look times (JudgeCost.kt, board 1342):
+        // 800 ms on a fast phone, up to 1.6 s on a slow car unit, so its verdict is not dropped.
+        private val judgeCost = JudgeCost()
 
         // Echo window. GoogleStreamingStt needs 8000ms because its finals land
         // 4-5s after PAN speaks - it waits out its own silence timeout first.
@@ -200,6 +205,10 @@ class SherpaStreamingStt @Inject constructor(
          * what he says next is read clean. Then PAN stops for good or carries on.
          */
         private const val BARGE_PAUSE_MS = 96L
+        // The car unit (Dec 8, board 1341): its loud speakers leave peaks of PAN's own voice over the
+        // echo gate, and 101 and 160 ms runs of them held PAN mid-sentence twice ("it hears itself and
+        // cuts out"). There a hold needs the speech detector too and this long a run; his "stop" is longer.
+        private const val CAR_BARGE_PAUSE_MS = 300L
         // Quiet after a sound that did not stop PAN, before it carries on.
         private const val BARGE_RESUME_AFTER_MS = 900L
         // The same quiet when the sound read clean as listening ("yeah", "mm hmm", "right") and
@@ -254,6 +263,10 @@ class SherpaStreamingStt @Inject constructor(
         // These stop PAN even alone.
         // With how the recogniser writes them under PAN's voice ("wait" came out as "WEIGHT").
         private val STOP_LIKE = Regex("^s[tnmpkclwhq]")
+        // Board 1261: how long ΠAN waits on the hub's "was that for ΠAN?", and how long the same talk
+        // (the TV, someone else) is let be after a "no".
+        private const val OVER_ASK_MS = 800L
+        private const val OVER_IGNORE_MS = 4000L
         private val STOP_WORDS = setOf("stop", "wait", "weight", "await", "no", "nope", "nah", "hey", "pan",
             "don't", "dont", "shut", "silence", "shush",
             "pam", "hold", "actually", "quiet", "enough", "pause", "sorry", "but", "what", "why", "how",
@@ -388,6 +401,12 @@ class SherpaStreamingStt @Inject constructor(
     }
 
     private var readJob: Job? = null
+    // The loop stopListening() cancelled, still closing. Car, Dec 11: mute and unmute in the same
+    // second (the updater turning the mic on as the car seat turned it off and on) started a new loop
+    // while the old one was still in its finally; the old one then logged "released" after the new
+    // one's "AEC attached", and the ear wrote no words for the rest of the drive while the hub heard
+    // him fine. The next start waits for this one too (board 1381).
+    private var closingJob: Job? = null
 
     private var callback: ((String, Boolean) -> Unit)? = null
     private var _enabled = true
@@ -404,6 +423,13 @@ class SherpaStreamingStt @Inject constructor(
     /** Hold PAN's voice where it is (true when it could), and let it carry on. */
     var onPauseTts: (() -> Boolean)? = null
     var onResumeTts: (() -> Unit)? = null
+    /**
+     * Board 1261 (the owner Dec 9): ΠAN stops when he says something meant for it and keeps going for
+     * other people, the TV or the radio. Given words said over ΠAN (no stop word in them), answers
+     * whether they were meant for ΠAN (the hub, by meaning: POST /api/v1/voice/over); null when it
+     * cannot tell, which stops ΠAN as before. Set by the service.
+     */
+    var askOver: (suspend (String) -> Boolean?)? = null
     /** Plays the soft "mm-hm" and says how long it is in ms, or 0 when it did not play. */
     var onBackchannel: (() -> Long)? = null
     // When the sound of the current reply began. 0 until it does.
@@ -415,6 +441,7 @@ class SherpaStreamingStt @Inject constructor(
     @Volatile private var speechStartListener: (() -> Unit)? = null
     override fun onSpeechStart(listener: () -> Unit) { speechStartListener = listener }
     @Volatile override var queryPending: Boolean = false
+    @Volatile override var waitsForAnswer: Boolean = false
 
     override var enabled: Boolean
         get() = _enabled
@@ -543,6 +570,16 @@ class SherpaStreamingStt @Inject constructor(
             pan.addAll(recentTtsOutput[i].split(' '))
         }
         val words = heard.lowercase().replace(Regex("[^\\p{L}' ]+"), " ").split(' ').filter { it.isNotBlank() }
+        // PAN is asking his yes or no (a read-back): what he says over it is his answer, held or not.
+        // Dec 8, the owner in the car: he had to hear the whole question before his yes counted. Two
+        // causes: his "yes" was dropped as PAN's own echo because PAN had said "I need your yes" a
+        // moment before, and a lone yes only counted once PAN was already held, which the car's loud
+        // speakers rarely allow. Now only the piece being said (the question itself) is taken as echo,
+        // and any word of his ends it. The hub still judges yes by meaning and by voice ID.
+        if (waitsForAnswer) {
+            val last = recentTtsOutput.lastOrNull()?.split(' ')?.toHashSet() ?: hashSetOf()
+            return words.any { it.length >= 2 && !HUM.matches(it) && it !in last }
+        }
         val his = words.filter { w ->
             w !in pan && !(w.length > 3 && pan.any { it.length > 3 && (it.contains(w) || w.contains(it)) })
         }
@@ -760,6 +797,7 @@ class SherpaStreamingStt @Inject constructor(
 
     @SuppressLint("MissingPermission")
     override fun startListening(onResult: (String, Boolean) -> Unit) {
+        runCatching { PausePace.init(context) }   // board 1342: his pauses, kept on the phone
         // isListening only becomes true INSIDE the coroutine, after the model
         // loads, so it cannot guard the gap between this call and that point.
         // The previous job is the real interlock.
@@ -772,7 +810,8 @@ class SherpaStreamingStt @Inject constructor(
         // about 5 s from tap to listening.
         if (readJob?.isActive == true) return
 
-        val previous = readJob
+        val previous = readJob ?: closingJob
+        closingJob = null
         readJob = scope.launch {
             // Wait out the old loop before touching audio or the models. This is
             // what makes "two loops at once" impossible rather than unlikely.
@@ -884,6 +923,7 @@ class SherpaStreamingStt @Inject constructor(
             // the first quiet window after every reply. End-of-turn is keyed on this instead.
             var heardAt = 0L
             var speechRunStart = 0L    // start of the current run of him talking over PAN
+            var speechRunPeak = 0f     // its loudest frame, for the barge-in log (board 1375)
             var lastLoudAt = 0L        // last window of that run
             var barged = false         // already interrupted this TTS turn
             var pausedAt = 0L          // PAN's voice is held since then, waiting for a decision
@@ -893,11 +933,16 @@ class SherpaStreamingStt @Inject constructor(
             var wordsCheckAt = 0L      // when the last reading started
             var wordsCheckedEnd = 0L   // the lastLoudAt it covered
             var wordsCheckEnded = false // the run was over when it started
+            var overAsk: Deferred<Boolean?>? = null   // board 1261: was it meant for ΠAN? (the hub)
+            var overAskWords = ""
+            var overIgnoreUntil = 0L                  // after "not for ΠAN", the same talk does not hold it again at once
             var wordsRun = 0L          // the run (speechRunStart) the readings belong to
             var overWords: String? = null // what the last reading of this run heard
             val wordsPad = FloatArray((BARGE_WORDS_PAD_S * SAMPLE_RATE).toInt())
             var gateOpen = false       // was the recogniser being fed last window
             var heldIncomplete = false // logged the hold once for this utterance
+            var paceHeldFor = -1L      // the pause (heardAt) held because the line sounded unfinished (PausePace)
+            var paceSentFor = -1L      // the pause after which a line that sounded unfinished was sent
             var lastCommitAt = 0L      // when a turn was last handed to the service
             var ttsStartedAt = 0L      // when the current TTS playback began
             var ttsBeganAt = 0L        // the same, kept after PAN stops (turnHeardBeforePan)
@@ -1018,6 +1063,7 @@ class SherpaStreamingStt @Inject constructor(
                     var sumSq = 0.0
                     for (v in frame) sumSq += v.toDouble() * v
                     val rms = kotlin.math.sqrt(sumSq / frame.size).toFloat()
+                    dev.pan.app.audio.VoiceStatus.frame(rms)   // the live level on Home's top line
 
                     val ttsOn = isTtsSpeaking?.invoke() == true
                     if (isSpeech && !ttsOn) {
@@ -1108,10 +1154,11 @@ class SherpaStreamingStt @Inject constructor(
                         // speech detector says: it missed 25 of 36 short "stop"s on the Pixel
                         // one run and 3 of 30 the next, and every one of them was over the gate.
                         // Holding costs a second if it was nothing.
-                        val canHold = onPauseTts != null && !interpreting
+                        val canHold = onPauseTts != null && !interpreting && !carUnit
                         if ((isSpeech || canHold) && rms >= threshold) {
-                            if (now - lastLoudAt > BARGE_IN_GAP_MS) speechRunStart = now
+                            if (now - lastLoudAt > BARGE_IN_GAP_MS) { speechRunStart = now; speechRunPeak = 0f }
                             lastLoudAt = now
+                            if (rms > speechRunPeak) speechRunPeak = rms
                         }
                         val alive = now - lastLoudAt <= BARGE_IN_GAP_MS
                         if (wordsRun != speechRunStart) {
@@ -1119,8 +1166,8 @@ class SherpaStreamingStt @Inject constructor(
                             overWords = null
                             wordsCheckedEnd = 0L
                         }
-                        if (pausedAt == 0L && !interpreting && alive && speechRunStart != 0L &&
-                            lastLoudAt - speechRunStart >= BARGE_PAUSE_MS &&
+                        if (pausedAt == 0L && !interpreting && alive && speechRunStart != 0L && now >= overIgnoreUntil &&
+                            lastLoudAt - speechRunStart >= (if (carUnit) CAR_BARGE_PAUSE_MS else BARGE_PAUSE_MS) &&
                             !MusicDetector.get(context).heardMusic() && onPauseTts?.invoke() == true) {
                             pausedAt = now
                             log("held: a voice over PAN, %d ms at rms %.4f over %.4f".format(
@@ -1138,9 +1185,29 @@ class SherpaStreamingStt @Inject constructor(
                                 val his = interrupts(heard, wordsCheckEnded, pausedAt != 0L)
                                 VoiceEvents.emit("over_words", "text" to heard, "ms" to (now - wordsCheckAt), "his" to his,
                                     "ended" to wordsCheckEnded, "held" to (pausedAt != 0L))
-                                if (his) { bargeBy = "words"; bargeWords = heard }
+                                val stopWord = heard.lowercase().split(Regex("[^\\p{L}']+")).any { w -> w.isNotBlank() && STOP_WORDS.any { it == w || (w.length >= 3 && it.startsWith(w)) } }
+                                val ask = askOver
+                                if (his && !stopWord && !waitsForAnswer && ask != null) {
+                                    // Not a stop word: ask whether it was meant for ΠAN, holding ΠAN's voice meanwhile.
+                                    if (pausedAt == 0L && onPauseTts?.invoke() == true) pausedAt = now
+                                    overAskWords = heard
+                                    overAsk = scope.async(Dispatchers.IO) { withTimeoutOrNull(OVER_ASK_MS) { runCatching { ask(heard) }.getOrNull() } }
+                                } else if (his) { bargeBy = "words"; bargeWords = heard }
                             }
                         }
+                        overAsk?.let { a ->
+                            if (a.isCompleted) {
+                                overAsk = null
+                                val forPan = runCatching { a.getCompleted() }.getOrNull()
+                                VoiceEvents.emit("over_ask", "text" to overAskWords, "for_pan" to forPan)
+                                if (forPan == false) {
+                                    log("kept talking: words over it were not for ΠAN: \"${overAskWords.takeLast(40)}\"")
+                                    if (pausedAt != 0L) { pausedAt = 0L; speechRunStart = 0L; lastLoudAt = 0L; onResumeTts?.invoke() }
+                                    overIgnoreUntil = now + OVER_IGNORE_MS
+                                } else { bargeBy = "words"; bargeWords = overAskWords }
+                            }
+                        }
+                        val asking = overAsk != null
                         // Interpreting, the other person speaks a language this recogniser cannot
                         // read, so there the level rule stays as it was.
                         if (bargeBy == null && wordsCheck == null && !interpreting && speechRunStart != 0L &&
@@ -1158,14 +1225,14 @@ class SherpaStreamingStt @Inject constructor(
                         // Sound with no words in it. Words that were not his (PAN's own, "mm hmm")
                         // never count here, however long they go on.
                         val levelMs = if (interpreting) BARGE_IN_SPEECH_MS else BARGE_IN_LEVEL_MS
-                        if (bargeBy == null && wordsCheck == null && alive && now - speechRunStart >= levelMs &&
+                        if (bargeBy == null && wordsCheck == null && !asking && now >= overIgnoreUntil && alive && now - speechRunStart >= levelMs &&
                             (interpreting || (overWords.isNullOrBlank() && !MusicDetector.get(context).heardMusic()))) {
                             bargeBy = "level"
                         }
                         // Held, the sound is over, and its last reading was taken while it was
                         // still going: judge that reading as the finished sound it now is.
                         var loneStop = false
-                        if (pausedAt != 0L && bargeBy == null && wordsCheck == null && !alive &&
+                        if (pausedAt != 0L && bargeBy == null && wordsCheck == null && !asking && !alive &&
                             lastLoudAt == wordsCheckedEnd && interrupts(overWords ?: "", true, true)) {
                             bargeBy = "words"
                             bargeWords = overWords ?: ""
@@ -1173,10 +1240,12 @@ class SherpaStreamingStt @Inject constructor(
                         // One short sound and then quiet stopped a held PAN. What it read as is
                         // not what he said ("stop" read "WRONG", "SNAPPED"), so it is a stop and
                         // not a turn: nothing of it goes to the recogniser or the hub.
-                        if (pausedAt != 0L && bargeBy == "words" && !alive) loneStop = true
+                        // An answer to PAN's question is a turn, never a lone stop.
+                        val answer = bargeBy == "words" && waitsForAnswer
+                        if (pausedAt != 0L && bargeBy == "words" && !alive && !answer) loneStop = true
                         // Held, and what was heard did not stop PAN ("mm hmm", a cough, nothing
                         // readable) and nothing followed: carry on from where it was.
-                        if (pausedAt != 0L && bargeBy == null && wordsCheck == null &&
+                        if (pausedAt != 0L && bargeBy == null && wordsCheck == null && !asking &&
                             ((!alive && now - lastLoudAt >= (if (onlyListening(overWords)) BACK_RESUME_AFTER_MS else BARGE_RESUME_AFTER_MS)) ||
                                 now - pausedAt >= BARGE_PAUSE_MAX_MS)) {
                             log("carrying on after ${now - pausedAt} ms: \"${overWords ?: ""}\"")
@@ -1190,10 +1259,12 @@ class SherpaStreamingStt @Inject constructor(
                             barged = true
                             val heldSince = pausedAt
                             pausedAt = 0L
-                            log("barge-in by $bargeBy: ${now - speechRunStart}ms of speech at rms " +
-                                "%.4f over threshold %.4f (residual %.4f) $bargeWords".format(rms, threshold, residualPeak))
+                            // The speech's loudest frame, not this frame's: by the time the words are
+                            // read the speech is often over and this frame is quiet (board 1375).
+                            log("barge-in by $bargeBy: ${now - speechRunStart}ms of speech, peak rms " +
+                                "%.4f (now %.4f) over threshold %.4f (residual %.4f) $bargeWords".format(speechRunPeak, rms, threshold, residualPeak))
                             VoiceEvents.emit("barge_in", "speech_ms" to (now - speechRunStart),
-                                "rms" to rms, "threshold" to threshold, "by" to bargeBy, "words" to bargeWords,
+                                "rms" to rms, "peak" to speechRunPeak, "threshold" to threshold, "by" to bargeBy, "words" to bargeWords,
                                 "lone" to loneStop)
                             onInterrupt?.invoke()
                             if (loneStop) {
@@ -1203,8 +1274,11 @@ class SherpaStreamingStt @Inject constructor(
                                 // After a hold, only what he said once PAN was quiet: the part
                                 // before it is what the echo canceller chewed ("okay, stop" went
                                 // to the hub as "snog").
+                                // An answer keeps all of what he said: "yes" is often before the hold.
                                 val clean = if (heldSince == 0L) preroll.size
+                                    else if (answer) ((now - speechRunStart + BARGE_WORDS_LEAD_MS) / 32).toInt().coerceIn(1, preroll.size)
                                     else ((now - heldSince - 64L) / 32).toInt().coerceIn(0, preroll.size)
+                                if (answer) waitsForAnswer = false
                                 for (w in preroll.toList().takeLast(clean)) feed(w)
                                 gateOpen = true   // or the gate feeds these windows a second time
                             }
@@ -1235,7 +1309,31 @@ class SherpaStreamingStt @Inject constructor(
                     }
 
                     feed(frame, isSpeech)
-                    if (isSpeech) heardAt = now
+                    if (isSpeech) {
+                        // His own pause length (PausePace, board 1342): only a pause where the line
+                        // sounded unfinished and was held, the one decision the learnt wait makes. Every
+                        // gap between words drowned these out (step 1 learnt 0.9 s, far below his holds).
+                        // A line that sounded unfinished and was sent when the wait ran out counts too
+                        // when he speaks again within PausePace.CEIL_MS, so a shorter wait cannot hide
+                        // the longer pauses it cuts. Never while ΠAN talks or once it began (that is its
+                        // own voice, or a new turn).
+                        if (heardAt != 0L && heardAt == paceHeldFor && heardAt != decidedFor && turnLen > 0 &&
+                            isTtsSpeaking?.invoke() != true && ttsBeganAt <= heardAt) {
+                            val gap = now - heardAt
+                            if (PausePace.notePause(gap)) {
+                                log("pace: he went on after ${gap}ms, held as unfinished")
+                                VoiceEvents.emit("pace_gap", "ms" to gap, "sent" to false)
+                            }
+                        } else if (heardAt != 0L && heardAt == paceSentFor && heardAt == decidedFor &&
+                            isTtsSpeaking?.invoke() != true && ttsBeganAt <= heardAt) {
+                            val gap = now - heardAt
+                            if (PausePace.notePause(gap, PausePace.CEIL_MS)) {
+                                log("pace: he went on ${gap}ms after an unfinished line was sent")
+                                VoiceEvents.emit("pace_gap", "ms" to gap, "sent" to true)
+                            }
+                        }
+                        heardAt = now
+                    }
                     while (rec.isReady(st)) rec.decode(st)
 
                     val endpoint = rec.isEndpoint(st)
@@ -1253,6 +1351,7 @@ class SherpaStreamingStt @Inject constructor(
                             // 32 ms window of the same pause, forever.
                             CpuBoost.done(now - judgeStarted)
                             lastJudgeMs = now - judgeStarted
+                            judgeCost.add(lastJudgeMs)
                             if (judgeFor == heardAt) {
                                 // A look between the scheduled ones only counts when it is sure.
                                 val counts = !judgeMid || p >= STRONG_TURN_P
@@ -1272,6 +1371,7 @@ class SherpaStreamingStt @Inject constructor(
                         if (j.isCompleted) {
                             val p = runCatching { j.getCompleted() }.getOrDefault(-1f)
                             lastJudgeMs = now - earlyStarted
+                            judgeCost.add(lastJudgeMs)
                             val counts = earlyFor == heardAt && judgedFor != heardAt && p >= STRONG_TURN_P
                             if (counts) {
                                 verdict = p
@@ -1343,10 +1443,11 @@ class SherpaStreamingStt @Inject constructor(
                         val awaiting = model != null && judgedFor != heardAt
                         // Measured from the PAUSE, not from judgeStarted: a stale call
                         // for an earlier pause may still be the one in flight.
-                        val timedOut = awaiting && waited > EOT_VAD_SILENCE_MS + TURN_JUDGE_TIMEOUT_MS
+                        val judgeLimit = judgeCost.timeoutMs()
+                        val timedOut = awaiting && waited > EOT_VAD_SILENCE_MS + judgeLimit
                         if (timedOut && slowLoggedFor != heardAt) {
                             slowLoggedFor = heardAt
-                            log("smart-turn slow (>${TURN_JUDGE_TIMEOUT_MS}ms) - deciding on words alone")
+                            log("smart-turn slow (>${judgeLimit}ms, this device's own limit) - deciding on words alone")
                             VoiceEvents.emit("turn_slow")
                         }
 
@@ -1380,7 +1481,7 @@ class SherpaStreamingStt @Inject constructor(
                             val needed = when {
                                 !complete -> when {
                                     reading -> READING_MAX_WAIT_MS
-                                    !interpreting -> INCOMPLETE_MAX_WAIT_MS
+                                    !interpreting -> (if (PausePace.LIVE) PausePace.unfinishedWait() else null) ?: INCOMPLETE_MAX_WAIT_MS
                                     judgedFor == heardAt && verdict >= 0f && verdict < UNFINISHED_P -> INTERPRETING_UNFINISHED_WAIT_MS
                                     else -> INTERPRETING_MAX_WAIT_MS
                                 }
@@ -1391,6 +1492,7 @@ class SherpaStreamingStt @Inject constructor(
                                 // Mid-thought pause. Do NOT reset - keep the stream open so
                                 // the rest of the sentence appends to what he already said
                                 // instead of arriving as a separate, headless utterance.
+                                if (!complete && !reading && !interpreting) paceHeldFor = heardAt
                                 if (!heldIncomplete) {
                                     heldIncomplete = true
                                     log(if (complete) "holding, still talking$pTag: ...${text.takeLast(24)}"
@@ -1398,6 +1500,12 @@ class SherpaStreamingStt @Inject constructor(
                                         else "holding, sounds unfinished$pTag: ...${text.takeLast(24)}")
                                     VoiceEvents.emit("hold", "complete" to complete, "in_flow" to inFlow, "reading" to reading,
                                         "needed_ms" to needed, "text" to text)
+                                    // What his own pauses say this wait would be (board 1342, learning only).
+                                    if (!complete && !reading && !interpreting) {
+                                        val learnt = PausePace.unfinishedWait() ?: -1L
+                                        log("pace: fixed ${INCOMPLETE_MAX_WAIT_MS}ms, his pauses say ${if (learnt > 0) "${learnt}ms" else "not yet"} (${PausePace.samples()} pauses)")
+                                        VoiceEvents.emit("pace", "fixed_ms" to INCOMPLETE_MAX_WAIT_MS, "learnt_ms" to learnt, "samples" to PausePace.samples())
+                                    }
                                 }
                                 if (backchannelOn && !complete && !interpreting && backFor != heardAt &&
                                     waited >= BACK_AFTER_MS && now - lastBackAt >= BACK_EVERY_MS &&
@@ -1441,6 +1549,7 @@ class SherpaStreamingStt @Inject constructor(
                                     "p" to (if (judgedFor == heardAt) verdict else null), "text" to text)
                                 heldIncomplete = false
                                 decidedFor = heardAt
+                                paceSentFor = if (!complete && !reading && !interpreting) heardAt else -1L
                                 lastCommitAt = now
                                 spokeSinceCommit = false
                                 rec.reset(st)
@@ -1558,7 +1667,7 @@ class SherpaStreamingStt @Inject constructor(
 
     override fun destroy() {
         destroyed = true
-        val running = readJob
+        val running = readJob ?: closingJob?.takeIf { it.isActive }
         stopListening()
         // No loop to free it: free it here. A running loop frees it on its way out.
         if (running == null) synchronized(recLock) { runCatching { warmRec?.release() }; warmRec = null }
@@ -1575,8 +1684,10 @@ class SherpaStreamingStt @Inject constructor(
      */
     override fun stopListening() {
         LiveWords.text.value = ""
+        dev.pan.app.audio.VoiceStatus.micOff()
         isListening = false
         readJob?.cancel()
+        readJob?.let { closingJob = it }
         readJob = null
         log("stopping")
     }

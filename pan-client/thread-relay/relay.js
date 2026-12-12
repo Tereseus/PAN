@@ -29,7 +29,8 @@
 
 import { readFileSync, writeFileSync, existsSync, readdirSync, statSync, openSync, readSync, closeSync, mkdirSync, utimesSync } from 'fs';
 import { spawn, execFile } from 'child_process';
-import { guardPlan, openInApp, appRunning, sendPlan, headlessArgs } from './guard-plan.js';
+import { guardPlan, openInApp, appRunning, sendPlan, headlessArgs, liveSession } from './guard-plan.js';
+import { connect } from 'net';
 import { join, dirname } from 'path';
 import { homedir, platform } from 'os';
 import { fileURLToPath } from 'url';
@@ -117,11 +118,48 @@ function listThreads() {
   const threads = [];
   for (const f of metaIndex().values()) {
     const m = readMeta(f);
-    if (!m || m.isArchived || !m.title || RELAY_TITLE_RE.test(m.title)) continue;
+    // A scheduled task's run (a keeper, Overnight) is a new session each time: never offered to the
+    // hub, so voice can never match one and the list does not fill with them (board 1387, Dec 11).
+    if (!m || m.isArchived || !m.title || m.scheduledTaskId || RELAY_TITLE_RE.test(m.title)) continue;
     if ((m.lastActivityAt || 0) < cutoff) continue;
     threads.push({ session_id: m.sessionId, title: m.title, cwd: m.cwd || null, last_activity: m.lastActivityAt || null, pinned: !!m.isStarred });
   }
   return threads.sort((a, b) => (b.last_activity || 0) - (a.last_activity || 0));
+}
+
+// ── Session sockets (board 1357, Dec 10) ─────────────────────────────────────
+// Every running Claude session (desktop app or terminal) listens on its own socket for messages
+// from other sessions, and starts a turn when one comes in while it is idle. The guard writes the
+// voice message there itself, so no relay thread is needed. See liveSession in guard-plan.js.
+
+function sessionRegistry() {
+  const dir = join(process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'), 'sessions');
+  let names = [];
+  try { names = readdirSync(dir); } catch { return []; }
+  const out = [];
+  for (const n of names) {
+    const m = /^(\d+)\.json$/.exec(n);
+    if (!m) continue;
+    const e = readMeta(join(dir, n));
+    if (!e?.messagingSocketPath) continue;
+    const key = names.find(k => k.startsWith(`${m[1]}.`) && k.endsWith('.key'));
+    const tok = key ? readMeta(join(dir, key))?.peerToken : null;
+    if (tok) out.push({ ...e, pid: Number(m[1]), peerToken: tok });
+  }
+  return out;
+}
+
+function sendToSession(entry, text) {
+  return new Promise((resolve, reject) => {
+    const s = connect(entry.messagingSocketPath);
+    const timer = setTimeout(() => { s.destroy(); reject(new Error('the session socket did not answer')); }, 10_000);
+    s.on('error', (e) => { clearTimeout(timer); reject(e); });
+    s.on('connect', () => {
+      s.end(JSON.stringify({ type: 'auth', token: entry.peerToken }) + '\n'
+        + JSON.stringify({ type: 'user', message: { role: 'user', content: String(text) } }) + '\n');
+    });
+    s.on('close', () => { clearTimeout(timer); resolve(); });
+  });
 }
 
 // ── Transcripts ──────────────────────────────────────────────────────────────
@@ -199,6 +237,8 @@ function scanForReply(job) {
     let o; try { o = JSON.parse(line); } catch { continue; }
     if (!sawMarker) {
       if (o.type === 'user' && contentText(o.message?.content).includes(marker)) sawMarker = true;
+      // A message put in through the session's socket while it was busy is written as a queued command.
+      if (o.type === 'attachment' && String(o.attachment?.prompt || '').includes(marker)) sawMarker = true;
       continue;
     }
     if (o.type === 'assistant') { assistants.push(o); lastLine = o; continue; }
@@ -403,9 +443,21 @@ async function waitLoop() {
       continue;
     }
     if (res?.job) {
+      const j = res.job;
+      // A thread running in a session here takes it through its socket: the relay thread is not
+      // woken and spends nothing (board 1357, Dec 10). Only the rest go to the relay thread.
+      const live = liveSession({ cliSessionId: metaFor(j.session_id)?.cliSessionId, hostSessionId: j.session_id }, sessionRegistry(), pidAlive);
+      if (live) {
+        try {
+          await sendToSession(live, j.message);
+          await api('POST', `/api/v1/threads/jobs/${j.id}/delivered`, { delivery: 'socket' });
+          log(`sent ${j.id} to ${j.title} through its session socket`);
+          startReplyCheck();
+          continue;
+        } catch (e) { log(`socket send ${j.id}: ${e.message}; waking the relay thread`); }
+      }
       // Even if a newer loop took the lock mid-poll, this job is claimed by
       // us now and must be delivered, so print it either way.
-      const j = res.job;
       await finish(replyTimer, 'JOB ' + JSON.stringify({ job_id: j.id, session_id: j.session_id, title: j.title, message: j.message }));
     }
   }
@@ -497,6 +549,17 @@ async function guardJob(job) {
     return;
   }
   const meta = metaFor(job.session_id);
+  // Running in a session on this computer: straight into it through its socket.
+  const live = liveSession({ cliSessionId: meta?.cliSessionId, hostSessionId: job.session_id }, sessionRegistry(), pidAlive);
+  if (live) {
+    try {
+      await sendToSession(live, job.message);
+      await api('POST', `/api/v1/threads/jobs/${job.id}/delivered`, { delivery: 'socket' });
+      log(`sent ${job.id} to ${job.title} through its session socket`);
+      startReplyCheck();
+      return;
+    } catch (e) { log(`socket send ${job.id}: ${e.message}; trying the other ways`); }
+  }
   if (!meta?.cliSessionId) { await api('POST', `/api/v1/threads/jobs/${job.id}/fail`, { error: 'that thread is not on this computer any more' }); return; }
   const lines = await claudeLines();
   const plan = sendPlan({ open: lines == null || openInApp(meta.cliSessionId, lines), askedAt: job.created_at });
@@ -524,16 +587,20 @@ async function guardLoop() {
   mkdirSync(STATE_DIR, { recursive: true });
   writeFileSync(GLOCK, String(process.pid));
   log(`guard for ${HOST} on ${HUB}`);
+  // Answers to messages sent through a session socket are read from the thread's transcript.
+  setInterval(startReplyCheck, 5000).unref?.();
   let lastLaunchAt = 0, lastBeat = 0, lastReport = 0, appUp = null, wasUp = true;
   const busy = new Set();
   for (;;) {
     const w = waitState();
     if (!w.waitPidAlive && w.lockAgeMs > 60_000 && platform() !== 'darwin') { const l = await claudeLines(); appUp = l == null ? null : appRunning(l); }
     else appUp = null;
-    const plan = guardPlan({ ...w, appUp, lastLaunchAt });
+    const socket = sessionRegistry().length > 0;
+    const plan = guardPlan({ ...w, appUp, lastLaunchAt, socket });
     if (plan.relayUp !== wasUp) { log(plan.relayUp ? 'the relay is back' : `the relay is gone (app ${appUp === false ? 'closed' : appUp ? 'open' : 'unknown'}): taking over`); wasUp = plan.relayUp; }
     if (Date.now() - lastBeat > 30_000) {
-      try { await api('POST', '/api/v1/threads/guard', { host: HOST, relay_up: plan.relayUp, app_up: appUp }); } catch (e) { log(`guard beat: ${e.message}`); }
+      // Sessions that take messages on their sockets reach every open thread, relay thread or not.
+      try { await api('POST', '/api/v1/threads/guard', { host: HOST, relay_up: plan.relayUp || socket, app_up: appUp }); } catch (e) { log(`guard beat: ${e.message}`); }
       lastBeat = Date.now();
     }
     if (plan.launchApp && launchApp()) { lastLaunchAt = Date.now(); log('started the Claude app again'); }
@@ -570,8 +637,13 @@ try {
   } else if (cmd === 'status') {
     const j = await api('GET', '/api/v1/threads');
     const me = (j?.relays || []).find(r => r.host === HOST);
-    console.log(me?.alive ? `ALIVE ${HOST} (heartbeat ${Math.round(me.age_ms / 1000)}s ago)` : `DEAD ${HOST}${me ? ` (last heartbeat ${Math.round(me.age_ms / 1000)}s ago)` : ' (never seen)'}`);
-    process.exit(me?.alive ? 0 : 1);
+    // The guard polls too while the wait loop is gone, so a fresh heartbeat alone is not the relay
+    // (Dec 7: the in-app relay was down 14:03 to 15:0x UTC, every send to a thread open in the app
+    // failed, and this still said ALIVE). The guard's own report of the wait loop decides.
+    const up = !!me?.alive && me?.guard?.relay_up !== false;
+    console.log(up ? `ALIVE ${HOST} (heartbeat ${Math.round(me.age_ms / 1000)}s ago)`
+      : `DEAD ${HOST}${me ? (me.alive ? ' (only the guard is polling: the wait loop is gone)' : ` (last heartbeat ${Math.round(me.age_ms / 1000)}s ago)`) : ' (never seen)'}`);
+    process.exit(up ? 0 : 1);
   } else if (cmd === 'threads') {
     for (const t of listThreads()) console.log(`${t.session_id}  ${t.title}`);
   } else if (cmd === 'scan') {

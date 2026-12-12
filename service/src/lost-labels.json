@@ -1,8 +1,8 @@
 {
-  "about": "Labelled example lines for lost-ask.js (ΠAN report 119, Dec 7 2026): 'lost' says he does not follow ΠAN's last answer, finds it confusing or nonsense, asks what it meant, or says ΠAN is going in circles; 'other' is everything else in a talk: a follow-up that understood, a new question (also one about what a word means in the world), a statement, a joke, asking to hear it again because of noise. Made-up lines, written Dec 7 2026, none of them said by anyone. Matched by the hub's embedder, never by words. Add lines, never rules.",
+  "about": "Labelled example lines for lost-ask.js (ΠAN report 119, Dec 7 2026): 'lost' says he does not follow ΠAN's last answer, finds it confusing or nonsense, asks what it meant, or says ΠAN is going in circles; 'other' is everything else in a talk: a follow-up that understood, a new question (also one about what a word means in the world), a statement, a joke, asking to hear it again because of noise. Made-up lines, written Dec 7 2026, none of them said by anyone. Matched by the hub's embedder, never by words. Add lines, never rules. Dec 10 2026 (board 1294): more 'other' lines of the kinds the hub read as lost in real talk: annoyed but understood, a correction or a new order, a reason, a report of a fault, an ask about the screen, a big question about the world; made up too.",
   "classes": {
     "lost": "he does not follow ΠAN's last answer: confused, asks what it meant, says it makes no sense or keeps repeating itself",
-    "other": "anything else: a follow-up that understood, a new question, a statement, a joke, a request to hear it again because of noise"
+    "other": "anything else: a follow-up that understood, a new question, a statement, a joke, a request to hear it again because of noise, an order, a correction or a complaint about an answer he did follow"
   },
   "lines": {
     "en": {
@@ -56,7 +56,32 @@
         "how does a heat pump work",
         "send that to my work thread",
         "what do people usually mean by a soft launch",
-        "that sounds about right to me"
+        "that sounds about right to me",
+        "come on, you could have just looked that up online",
+        "that's a lazy answer, go find a real source",
+        "seriously, you can search the web, so just search it",
+        "ugh, you're so slow today, hurry up",
+        "there you go, that's the answer I wanted from the start",
+        "that topic is boring, give me a different one",
+        "give me a random thing to talk about",
+        "no, I meant the other recipe, the one with lentils",
+        "no, go back to the part about the ferry schedule",
+        "the reason I said no is that the first hotel was too far away",
+        "you don't need to list the ones from my old job",
+        "leave out anything about the game when you sum it up",
+        "the app keeps freezing for a second whenever I switch screens",
+        "lots of little glitches lately and they keep adding up",
+        "I'm driving through bad signal so you might cut out",
+        "what's showing on my screen right now",
+        "open the browser on my laptop",
+        "put that photo up on my phone screen",
+        "what would it really mean if time was just an illusion",
+        "so if the universe is expanding, what is it expanding into",
+        "what did I tell my cousin about the trip last week",
+        "if you could pick your own name, what would it be",
+        "you stopped halfway, keep going",
+        "alright, that's actually pretty neat",
+        "perhaps"
       ]
     },
     "el": {
@@ -74,7 +99,9 @@
         "τι σημαίνει η λέξη δημοκρατία",
         "συγγνώμη, είχε θόρυβο, ξαναπές το",
         "ωραία, βάλε ένα ξυπνητήρι",
-        "πάω για καφέ τώρα"
+        "πάω για καφέ τώρα",
+        "βαρετό θέμα, πες μου κάτι άλλο",
+        "τι δείχνει η οθόνη μου τώρα"
       ]
     },
     "ja": {
@@ -104,7 +131,9 @@
         "vale, entendido",
         "¿y mañana qué tiempo hace?",
         "perdona, había ruido, repítelo",
-        "¿qué significa la palabra efímero?"
+        "¿qué significa la palabra efímero?",
+        "no, me refería a la otra receta",
+        "ese tema es aburrido, dame otro"
       ]
     },
     "de": {

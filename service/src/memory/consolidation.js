@@ -11,6 +11,72 @@ import * as semantic from './semantic.js';
 import * as procedural from './procedural.js';
 // Dream promotes only his own words and ΠAN's own, never text from someone else (outside-text.js).
 import { isOwnEvent, wrapOutside, outsideId } from '../outside-text.js';
+// A fact is kept only when the model quotes the owner's own words and code finds the quote (board 1102).
+import { quoteIsHis, quoteCheckMode } from './things.js';
+
+// ── Where a memory came from (board 1102 step 6, Dec 10) ──────────────────────────────────────
+// Every fact keeps the event it stands on, the quote, and whose words those are; every episode keeps
+// the events it was made from. Before, facts and episodes held no event id at all, so nothing could
+// say later whether a fact was his own words, his thread's report, or text that only passed by.
+// Columns added here the way the other tables add theirs (ALTER TABLE in a try).
+let _provenance = false;
+export function ensureProvenance() {
+  if (_provenance) return;
+  _provenance = true;
+  for (const [table, col] of [['semantic_facts', 'source TEXT'], ['semantic_facts', 'source_event INTEGER'], ['semantic_facts', 'quote TEXT'], ['episodic_memories', 'source_events TEXT']]) {
+    try { dbRun(`ALTER TABLE ${table} ADD COLUMN ${col}`); } catch {}
+  }
+}
+
+/**
+ * Whose words an event row holds: { his, thread, from }. his: the owner's own words (a typed prompt,
+ * or the line he said, never ΠAN's answer to it); thread: a thread's report. from: 'he', 'he_unsure'
+ * (a spoken line voice ID could not tell was his), 'thread', or 'synced:<hub>' for a row that came
+ * from another of his hubs (routes/sync.js import).
+ */
+export function wordsOf(e) {
+  let d = {};
+  try { d = typeof e?.data === 'string' ? JSON.parse(e.data) : (e?.data || {}); } catch {}
+  const synced = d._sync_source_org ? `synced:${String(d._sync_source_org).slice(0, 40)}` : '';
+  if (e?.event_type === 'UserPromptSubmit') return { his: String(d.prompt || ''), from: synced || 'he' };
+  if (e?.event_type === 'RouterCommand') return { his: String(d.text || ''), from: synced || (d.voice_his === true ? 'he' : 'he_unsure') };
+  if (e?.event_type === 'Stop') return { thread: String(d.last_assistant_message || ''), from: 'thread' };
+  return {};
+}
+
+/**
+ * The model's facts checked against the events they were taken from (pure). A fact stays only when
+ * its quote is found, word for word, in the owner's own words of the event it names (or, when it
+ * names none or the wrong one, of any event in the batch), or in a thread's report; a thread's report
+ * never says what he likes or wants (user_preference). Kept facts get source, sourceEvent and quote.
+ * keep: nothing is taken out (observe), unbacked facts get source 'none'.
+ */
+export function checkFactQuotes(facts, events, { keep = false } = {}) {
+  const byId = new Map((events || []).map((e) => [Number(e.id), e]));
+  const find = (quote, e) => {
+    if (!e) return null;
+    const w = wordsOf(e);
+    if (w.his && quoteIsHis(quote, w.his)) return w.from;
+    if (w.thread && quoteIsHis(quote, w.thread)) return 'thread';
+    return null;
+  };
+  const kept = [], dropped = [];
+  for (const f of Array.isArray(facts) ? facts : []) {
+    let ev = byId.get(Number(f?.event));
+    let source = find(f?.quote, ev);
+    if (!source) for (const e of events || []) { if ((source = find(f?.quote, e))) { ev = e; break; } }
+    if (source === 'thread' && f?.category === 'user_preference') source = null;
+    if (source) kept.push({ ...f, source, sourceEvent: Number(ev.id), quote: String(f.quote).slice(0, 200) });
+    else { dropped.push(f); if (keep) kept.push({ ...f, source: 'none' }); }
+  }
+  return { kept, dropped };
+}
+
+/** The event ids an episode names that are in the batch, as a JSON list, or null. */
+function episodeSources(ep, ids) {
+  const list = (Array.isArray(ep?.events) ? ep.events : []).map(Number).filter((n) => ids.has(n));
+  return list.length ? JSON.stringify([...new Set(list)].slice(0, 40)) : null;
+}
 
 // Heuristic patterns for extracting facts without LLM
 // Extract episodes and facts from recent events using heuristics
@@ -63,6 +129,7 @@ function heuristicExtract(events) {
           outcome: data.error ? 'failure' : 'success',
           importance,
           sessionId: e.session_id,
+          events: [e.id],
         });
       }
     }
@@ -76,6 +143,7 @@ function heuristicExtract(events) {
         outcome: 'failure',
         importance: 0.8,
         sessionId: e.session_id,
+        events: [e.id],
       });
     }
   }
@@ -104,7 +172,8 @@ async function llmExtract(events) {
       // A thread's report may quote a page or an email: it goes in marked (outside-text.js).
       if (m.length >= 30) text = `Claude: ${wrapOutside(m.slice(0, 300), 'his thread', { id: oid })}`;
     }
-    if (text) entries.push(`[${e.created_at}] ${text}`);
+    // The event's number goes with it: a fact names the event it stands on (board 1102).
+    if (text) entries.push(`[#${e.id} ${e.created_at}] ${text}`);
   }
 
   if (entries.length < 3) return { episodes: [], facts: [], procedures: [] };
@@ -120,10 +189,10 @@ Extract and return a JSON object with three arrays:
 
 {
   "episodes": [
-    {"summary": "brief what happened", "detail": "more context", "type": "interaction|task|error|observation", "outcome": "success|failure|partial", "importance": 0.0-1.0, "participants": ["Person Name"]}
+    {"summary": "brief what happened", "detail": "more context", "type": "interaction|task|error|observation", "outcome": "success|failure|partial", "importance": 0.0-1.0, "participants": ["Person Name"], "events": [the # numbers of the events it comes from]}
   ],
   "facts": [
-    {"subject": "entity", "predicate": "relationship", "object": "value", "description": "natural language", "category": "user_preference|domain_knowledge|codebase|process|tool", "confidence": 0.0-1.0}
+    {"subject": "entity", "predicate": "relationship", "object": "value", "description": "natural language", "category": "user_preference|domain_knowledge|codebase|process|tool", "confidence": 0.0-1.0, "event": the # number of the event it comes from, "quote": "3 to 12 words copied exactly from that event"}
   ],
   "procedures": [
     {"name": "procedure name", "description": "what it does", "triggerPattern": "when to use it", "steps": [{"action": "step description"}]}
@@ -133,6 +202,7 @@ Extract and return a JSON object with three arrays:
 Rules:
 - Episodes: only meaningful interactions, not routine status checks
 - Facts: corrections ("no, actually X"), preferences ("I want X"), domain knowledge ("X uses Y")
+- Every fact quotes the event it comes from, word for word: the owner's own words (a User line, or a Voice Q before the arrow), or a Claude line. A Claude line is what an assistant reported, never what the owner likes or wants. Leave out a fact you cannot quote.
 - Procedures: multi-step patterns that were repeated or explicitly taught
 - Importance: errors=0.7+, corrections=0.8+, routine=0.3-0.5
 - Participants: real people involved in or discussed during the episode, e.g. colleagues, friends, family, named third parties. Use the name as written. Use [] when nobody is named. NEVER include the user themself, PAN, Claude, an AI model, a company, a tool, or a service name.
@@ -297,6 +367,8 @@ async function consolidateWindow({ since = null, useLLM = true } = {}) {
   }
 
   console.log(`[PAN Memory] Consolidating ${events.length} events since ${sinceTime}...`);
+  ensureProvenance();
+  const quoteMode = quoteCheckMode();
 
   // Extract PER SESSION rather than over the whole batch.
   //
@@ -336,10 +408,19 @@ async function consolidateWindow({ since = null, useLLM = true } = {}) {
 
     // Stamp provenance on anything that did not set it itself. episodic.store()
     // turns sessionId into project_id via the session's own cwd.
-    const stamp = (arr) => (arr || []).map((x) => ({ ...x, sessionId: x.sessionId || sid || null }));
+    const ids = new Set(sessionEvents.map((e) => Number(e.id)));
+    const stamp = (arr) => (arr || []).map((x) => ({ ...x, sessionId: x.sessionId || sid || null, sourceEvents: episodeSources(x, ids) }));
 
     allEpisodes.push(...stamp(llm.episodes), ...stamp(heuristic.episodes));
-    allFacts.push(...(llm.facts || []), ...(heuristic.facts || []));
+    // Only facts whose quote is found in the events (board 1102 step 6). Setting quote_check
+    // 'observe' only logs what would go, 'off' keeps every fact as before.
+    let facts = [...(llm.facts || []), ...(heuristic.facts || [])];
+    if (quoteMode !== 'off' && facts.length) {
+      const { kept, dropped } = checkFactQuotes(facts, sessionEvents, { keep: quoteMode === 'observe' });
+      if (dropped.length) console.log(`[PAN Memory] ${dropped.length} of ${facts.length} facts had no quote in the events${quoteMode === 'observe' ? ' (observe only, kept)' : ', left out'}`);
+      facts = kept;
+    }
+    allFacts.push(...facts);
     allProcedures.push(...(llm.procedures || []));
   }
 
@@ -347,8 +428,9 @@ async function consolidateWindow({ since = null, useLLM = true } = {}) {
   let storedEpisodes = 0;
   for (const ep of allEpisodes) {
     try {
-      await episodic.store(ep);
+      const id = await episodic.store(ep);
       storedEpisodes++;
+      if (id && ep.sourceEvents) try { dbRun(`UPDATE episodic_memories SET source_events = :s WHERE id = :id`, { ':s': ep.sourceEvents, ':id': id }); } catch {}
     } catch (err) {
       console.error('[PAN Memory] Episode store error:', err.message);
     }
@@ -358,8 +440,13 @@ async function consolidateWindow({ since = null, useLLM = true } = {}) {
   let storedFacts = 0;
   for (const fact of allFacts) {
     try {
-      await semantic.store(fact);
+      const id = await semantic.store(fact);
       storedFacts++;
+      // A near duplicate returns the fact it matched: that one gets the quote only if it had none.
+      if (id && fact.source) try {
+        dbRun(`UPDATE semantic_facts SET source = :s, source_event = :e, quote = :q WHERE id = :id AND source IS NULL`,
+          { ':s': fact.source, ':e': fact.sourceEvent ?? null, ':q': fact.quote ?? null, ':id': id });
+      } catch {}
     } catch (err) {
       console.error('[PAN Memory] Fact store error:', err.message);
     }

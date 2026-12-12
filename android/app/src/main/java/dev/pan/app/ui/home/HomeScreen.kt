@@ -1,5 +1,6 @@
 package dev.pan.app.ui.home
 
+import dev.pan.app.ui.components.pointedAt
 import android.graphics.BitmapFactory
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
@@ -89,7 +90,11 @@ fun HomeScreen(viewModel: MainViewModel) {
     // after the reply), until the newest lines have theirs.
     val topics by viewModel.topics.collectAsState()
     val shown = remember(talk) { talk.filter { it.text.isNotBlank() || it.photo != null } }
-    val turns = remember(shown) { shown.map { if (it.role == "user" || it.role == "pan") TalkTopics.turnOf(it.detail) else null } }
+    // Lines ΠAN left alone fold into one small "n ignored" row (IgnoredLines.kt, board 1312); they
+    // start no topic.
+    val ignored = remember(shown) { IgnoredLines.marks(shown.map { it.role }, shown.map { it.detail }) }
+    var openFolds by remember { mutableStateOf(setOf<Long>()) }
+    val turns = remember(shown, ignored) { shown.mapIndexed { i, it -> if (!ignored[i] && (it.role == "user" || it.role == "pan")) TalkTopics.turnOf(it.detail) else null } }
     val lineTopics = remember(turns, topics) { TalkTopics.layout(turns, topics) }
     LaunchedEffect(Unit) { viewModel.refreshTopics() }
     val newestTurns = turns.take(4)
@@ -157,6 +162,7 @@ fun HomeScreen(viewModel: MainViewModel) {
                             style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
                     }
                 }
+                VoiceChip()
                 // Interpreting stays on until he ends it, and every line is then translated, not answered:
                 // he forgot it was on and asked ΠAN its name (2026-11-17). Say so where he looks.
                 interpreting?.let { lang ->
@@ -252,12 +258,56 @@ fun HomeScreen(viewModel: MainViewModel) {
                     if (thinking) item(key = "thinking") { ThinkingBubble() }
                     // Blank lines from before 0.5.4 stay in the store; they are not shown (`shown`).
                     // The list runs bottom up, so a topic's divider comes after its first line here.
-                    shown.forEachIndexed { i, line ->
+                    // A run of lines ΠAN left alone is one fold (board 1312).
+                    val newestHis = shown.indexOfFirst { it.role == "user" }
+                    var i = 0
+                    while (i < shown.size) {
+                        if (ignored[i]) {
+                            var end = i
+                            while (end < shown.size && ignored[end]) end++
+                            val run = shown.subList(i, end)
+                            val key = run.first().id
+                            if (IgnoredLines.count(run) > 0) item(key = "ignored-$key") {
+                                IgnoredFold(run, open = key in openFolds) { openFolds = if (key in openFolds) openFolds - key else openFolds + key }
+                            }
+                            i = end
+                            continue
+                        }
+                        val line = shown[i]
                         val lt = lineTopics.getOrNull(i)
-                        item(key = line.id) { TalkLine(line, developer, lt?.mark?.label) }
+                        // Allow and Deny are no longer under the question: one bar above the box (AllowBar).
+                        item(key = line.id) { TalkLine(line, developer, lt?.mark?.label, null) }
                         if (lt?.startsTopic == true) item(key = "topic-${line.id}") { TopicDivider(lt.mark!!.label) }
+                        i++
                     }
                 }
+            }
+        }
+
+        // ---- Allow and Deny, above the box ---------------------------------
+        // The owner, Dec 8 in the car: under the question they ended up at the top, a second line pushed
+        // them out of reach as the list scrolled down, and two copies of one question showed two pairs.
+        // Now one bar, here at the bottom where his thumb is, for ΠAN's newest question with nothing of
+        // his after it, for 3 minutes; a tap answers as his typed yes or no.
+        val pendingAsk = remember(shown) {
+            val newestHis = shown.indexOfFirst { it.role == "user" }
+            shown.withIndex().firstOrNull { (i, l) ->
+                l.role == "pan" && (newestHis == -1 || i < newestHis) &&
+                    System.currentTimeMillis() - l.timestamp < 3 * 60_000L &&
+                    runCatching { org.json.JSONObject(l.detail ?: "").optBoolean("asks_yes") }.getOrDefault(false)
+            }?.value
+        }
+        var answeredAsk by remember { mutableStateOf<Long?>(null) }
+        if (pendingAsk != null && answeredAsk != pendingAsk.id) {
+            Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                // Board 1339: a risky act needs his fingerprint, proven by this phone's key, before the yes.
+                val proof = remember(pendingAsk.id) { runCatching { org.json.JSONObject(pendingAsk.detail ?: "") }.getOrNull()?.takeIf { it.optBoolean("needs_proof") }?.optString("proof_hash")?.takeIf { it.isNotBlank() } }
+                val askCtx = androidx.compose.ui.platform.LocalContext.current
+                Button(onClick = {
+                    if (proof != null) viewModel.allowWithFingerprint(askCtx, proof) { msg -> android.widget.Toast.makeText(askCtx, msg, android.widget.Toast.LENGTH_LONG).show() }
+                    else { answeredAsk = pendingAsk.id; viewModel.sendTyped("Yes, go ahead.") }
+                }, modifier = Modifier.weight(1f)) { Text(if (proof != null) "Allow with fingerprint" else "Allow") }
+                OutlinedButton(onClick = { answeredAsk = pendingAsk.id; viewModel.sendTyped("No, don't.") }, modifier = Modifier.weight(1f)) { Text("Deny") }
             }
         }
 
@@ -329,11 +379,16 @@ private fun NeedsYouCard(title: String, body: String, yes: String?, no: String, 
 }
 
 @Composable
-private fun TalkLine(line: ConversationEntity, developer: Boolean, topic: String? = null) {
+private fun TalkLine(line: ConversationEntity, developer: Boolean, topic: String? = null, onAnswer: ((Boolean) -> Unit)? = null) {
     val context = LocalContext.current
     // The full details of ΠAN's reply above, for the screen (board 1230): a card, not a bubble.
     if (line.role == "report") {
         Column(modifier = Modifier.fillMaxWidth(), horizontalAlignment = Alignment.Start) { ReportCard(line.text) }
+        return
+    }
+    // A file from one of his computers (board 1297): the picture itself, or a card that opens it.
+    if (line.role == "shown") {
+        Column(modifier = Modifier.fillMaxWidth(), horizontalAlignment = Alignment.Start) { ShownCard(line.text, line.detail) }
         return
     }
     // Why PAN stayed out of the line above: small, slanted, on his side, no bubble.
@@ -386,6 +441,16 @@ private fun TalkLine(line: ConversationEntity, developer: Boolean, topic: String
                 }
             }
         }
+        // The read-back (board 1296): Allow and Deny under the question, for 3 minutes, as long as
+        // the hub holds the act; once tapped they go.
+        var answered by remember(line.id) { mutableStateOf(false) }
+        if (onAnswer != null && !answered && detail?.optBoolean("asks_yes") == true &&
+            System.currentTimeMillis() - line.timestamp < 3 * 60_000L) {
+            Row(modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = { answered = true; onAnswer(true) }) { Text("Allow") }
+                OutlinedButton(onClick = { answered = true; onAnswer(false) }) { Text("Deny") }
+            }
+        }
         // PAN's lines also say how long he waited for the first word (Developer options only).
         // A picture answer shows it to everyone (task 1064): a look takes longer, and the time says why the wait.
         val waited = line.ms?.takeIf { (developer || line.photo != null) && !mine && it > 0 }?.let { " · " + secs(it) }.orEmpty()
@@ -431,6 +496,32 @@ private fun TopicDivider(label: String) {
             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
             modifier = Modifier.padding(horizontal = 10.dp).widthIn(max = 220.dp))
         HorizontalDivider(modifier = Modifier.weight(1f), thickness = 0.5.dp, color = line)
+    }
+}
+
+/**
+ * Lines ΠAN left alone, folded (board 1312): "2 ignored" on his side, small and slanted; a tap shows
+ * them, faded, each with why. The words say what it is, not a colour.
+ */
+@Composable
+private fun IgnoredFold(run: List<ConversationEntity>, open: Boolean, onToggle: () -> Unit) {
+    val n = IgnoredLines.count(run)
+    Column(modifier = Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
+        Text(if (open) "$n ignored, hide" else "$n ignored",
+            modifier = Modifier.clip(RoundedCornerShape(10.dp)).clickable(onClick = onToggle)
+                .padding(horizontal = 8.dp, vertical = 2.dp),
+            style = MaterialTheme.typography.labelSmall, fontStyle = FontStyle.Italic,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (open) {
+            IgnoredLines.rows(run).forEach { (said, why) ->
+                Text(said, modifier = Modifier.widthIn(max = 300.dp).padding(end = 6.dp, top = 4.dp),
+                    textAlign = TextAlign.End, style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f))
+                if (why.isNotBlank()) Text(why, modifier = Modifier.padding(end = 6.dp),
+                    textAlign = TextAlign.End, style = MaterialTheme.typography.labelSmall,
+                    fontStyle = FontStyle.Italic, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f))
+            }
+        }
     }
 }
 
@@ -598,7 +689,7 @@ private fun LineBox(live: String, micOn: Boolean, onSend: (String) -> Unit, onMi
             }
         }
         Spacer(Modifier.width(12.dp))
-        MicButton(on = micOn, onClick = onMic)
+        androidx.compose.foundation.layout.Box(Modifier.pointedAt("mic")) { MicButton(on = micOn, onClick = onMic) }
     }
 }
 
@@ -657,5 +748,23 @@ internal fun MicButton(on: Boolean, onClick: () -> Unit, diameter: androidx.comp
                 }
             )
         }
+    }
+}
+
+/**
+ * Whose voice the last line was and the mic's level now, always beside the connection (the owner,
+ * Dec 11: "always show it ... it can show connected, it can show the voice ID"; audio/VoiceStatus.kt).
+ * Its own composable: the level changes five times a second and only this chip redraws for it.
+ */
+@Composable
+private fun VoiceChip() {
+    val score by dev.pan.app.audio.VoiceStatus.score.collectAsState()
+    val level by dev.pan.app.audio.VoiceStatus.level.collectAsState()
+    if (level == null && score == null) return
+    val words = dev.pan.app.audio.VoiceStatus.label(score) + (level?.let { "  $it dB" } ?: "")
+    Surface(shape = RoundedCornerShape(10.dp), color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.15f),
+        modifier = Modifier.padding(end = 6.dp)) {
+        Text(words, modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+            style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
     }
 }

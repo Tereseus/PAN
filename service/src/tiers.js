@@ -195,3 +195,19 @@ export function turnBreakdown(lines, now = Date.now()) {
   models.sort((a, b) => b.turns - a.turns);
   return { models, target: SPEED_TARGET };
 }
+
+// Board 1132 (Dec 11): the made-up lines a Talks or Answers model is tried on before he switches to it
+// (routes/model-setup.js POST /tiers/try), and the result of one run.
+export const TRY_LINES = [
+  'What is the capital of Portugal?',
+  'How many legs does a spider have?',
+  'Give me a good name for a goldfish.',
+  'Why is the sky blue?',
+  'Name three things I need to make pancakes.',
+  'How far is the moon, roughly?',
+];
+/** Answered lines and the average first word of a run, from the first words each line got (null: none). */
+export function trialResult(firsts, of) {
+  const got = firsts.filter((x) => x != null);
+  return { answered: got.length, of, avg_ms: got.length ? Math.round(got.reduce((a, b) => a + b, 0) / got.length) : null };
+}

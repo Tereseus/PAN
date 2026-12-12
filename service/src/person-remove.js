@@ -59,6 +59,8 @@ export async function removePerson(userId, { unpair = null, forgetVoice = null }
     }
   });
   if (forgetVoice) quiet(() => forgetVoice(id));
+  // Their own memory (person-memory.js, board 1084): the database of their own talk goes too.
+  await import('./db-registry.js').then(({ wipeScope }) => quiet(() => wipeScope(`person-${id}`))).catch(() => {});
   run('DELETE FROM users WHERE id = :id', { ':id': id });
   resetPeopleCache();
   return { ok: true, devices: devices.length, unpaired, still_paired: still };

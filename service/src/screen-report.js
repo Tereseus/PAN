@@ -78,3 +78,17 @@ export function sendReport(context, md, { record = () => {}, now = Date.now() } 
     return null;
   }
 }
+
+// Where the text on his screen came from (board 1349, his real talk Dec 8: a forecast showed up under
+// a reply with no source; "it should show where it came from and what query"). The tools the smart
+// model used on the turn (smart-ready.js toolsUsedIn), each with what it asked, or a plain line that
+// nothing was looked up.
+const SOURCE_NAMES = { WebSearch: 'Web search', WebFetch: 'Page read', computer_run: 'Command on a computer', computer_open: 'Opened on a computer',
+  computer_show: 'File from a computer', phone_read: 'Read from your phone', last_photo: 'The last photo', search_memory: 'Your ΠAN memory' };
+/** Pure: the report with a short "Where this came from" part at its end. */
+export function withSources(md, uses = []) {
+  const text = String(md || '').trim();
+  if (!text) return text;
+  const lines = (uses || []).slice(0, 6).map((u) => `- ${SOURCE_NAMES[u.tool] || u.tool}${u.what ? `: ${u.what}` : ''}`);
+  return `${text}\n\n**Where this came from**\n${lines.length ? lines.join('\n') : '- Not looked up: from what the model already knows.'}`;
+}

@@ -1,0 +1,75 @@
+{
+  "about": "Labelled example lines for whole-line.js (board 1310, car Dec 7 2026): 'whole' is a line that is a whole thought on its own, short or long (an answer, a call, a question, a remark, a one-word reply); 'fragment' is the opening of a line that stops before its thought is said, so more of it is coming. A lone word is never a fragment here: it may answer what ΠAN asked. Made-up lines, written Dec 7 2026, none of them said by anyone. Matched by the hub's embedder, never by words. Add lines, never rules.",
+  "classes": {
+    "whole": "a whole thought: a full question, request, remark or answer, one word or many",
+    "fragment": "the opening of a line that stops before its thought is said: more of it is coming"
+  },
+  "lines": {
+    "en": {
+      "whole": [
+        "yes",
+        "no thanks",
+        "stop",
+        "go on",
+        "why not",
+        "okay do it",
+        "sounds good to me",
+        "what time is it",
+        "turn the music down",
+        "that's not what I meant",
+        "how far is the next gas station",
+        "remind me to call the bank tomorrow",
+        "I'm on the highway now",
+        "it's freezing out here today",
+        "can you read that again",
+        "never mind",
+        "thank you",
+        "who won the game last night",
+        "the traffic is terrible on this road",
+        "send that to my desktop"
+      ],
+      "fragment": [
+        "and then the",
+        "so what I was",
+        "because I",
+        "can you",
+        "the thing is that",
+        "but if we",
+        "I was going to",
+        "what about the",
+        "and also maybe",
+        "so basically when you",
+        "if the",
+        "so I think it's",
+        "and when you",
+        "the reason I",
+        "do you think the",
+        "what if we",
+        "I need you to",
+        "so the",
+        "because when it",
+        "and the other"
+      ]
+    },
+    "el": {
+      "whole": ["ναι", "όχι ευχαριστώ", "τι ώρα είναι", "κλείσε τη μουσική", "πάμε σπίτι τώρα", "δεν εννοούσα αυτό"],
+      "fragment": ["και μετά το", "γιατί εγώ", "μπορείς να", "το θέμα είναι ότι", "αλλά αν εμείς", "και επίσης ίσως"]
+    },
+    "es": {
+      "whole": ["sí", "no gracias", "qué hora es", "baja la música"],
+      "fragment": ["y luego el", "porque yo", "puedes", "lo que pasa es que"]
+    },
+    "de": {
+      "whole": ["ja", "nein danke", "wie spät ist es"],
+      "fragment": ["und dann der", "weil ich", "kannst du"]
+    },
+    "fr": {
+      "whole": ["oui", "non merci", "quelle heure est-il"],
+      "fragment": ["et puis le", "parce que je", "est-ce que tu"]
+    },
+    "ja": {
+      "whole": ["はい", "いいえ、結構です", "今何時", "音楽を小さくして"],
+      "fragment": ["それでその", "だって私が", "それから、あの", "あのさ、もし"]
+    }
+  }
+}

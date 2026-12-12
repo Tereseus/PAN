@@ -5,6 +5,8 @@ import dev.pan.app.data.dao.*
 import dev.pan.app.data.entity.*
 import dev.pan.app.debug.TestAudio
 import dev.pan.app.network.dto.*
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -15,6 +17,9 @@ class DataRepository @Inject constructor(
     private val settingsDao: SettingsDao
 ) {
     private val gson = Gson()
+    // His line's detail is written from two coroutines of one turn (the hub's turn id, the ignored
+    // mark): one at a time, so neither write drops the other.
+    private val lineDetailLock = Mutex()
 
     // Pending uploads
     suspend fun queueAudioUpload(upload: AudioUpload) {
@@ -78,13 +83,26 @@ class DataRepository @Inject constructor(
      * The hub's id for the turn goes on his line too (app 0.5.73), so Home can show the turn's topic
      * on his words as well as on ΠAN's reply. The newest line with the phone's or the hub's words.
      */
-    suspend fun setUserLineTurn(rough: String, heard: String, turn: String) {
+    suspend fun setUserLineTurn(rough: String, heard: String, turn: String) = lineDetailLock.withLock {
         // Nothing was stored for such a turn: an older line with the same words keeps its own turn.
-        if (turn.isBlank() || TestAudio.active || dev.pan.app.audio.ListenMode.forgetting()) return
-        val line = conversationDao.newestUserLine(rough, heard) ?: return
+        if (turn.isBlank() || TestAudio.active || dev.pan.app.audio.ListenMode.forgetting()) return@withLock
+        val line = conversationDao.newestUserLine(rough, heard) ?: return@withLock
         val d = runCatching { org.json.JSONObject(line.detail ?: "{}") }.getOrElse { org.json.JSONObject() }
-        if (d.optString("turn") == turn) return
+        if (d.optString("turn") == turn) return@withLock
         d.put("turn", turn)
+        conversationDao.setDetail(line.id, d.toString())
+    }
+
+    /**
+     * ΠAN left this line alone (room talk, another voice, music, under the bar; board 1312): it stays
+     * in the store and in the history, and Home folds it into "n ignored" with why. By the phone's
+     * words or the hub's, whichever the line holds now.
+     */
+    suspend fun markUserLineIgnored(rough: String, heard: String, why: String) = lineDetailLock.withLock {
+        if (TestAudio.active || dev.pan.app.audio.ListenMode.forgetting()) return@withLock
+        val line = conversationDao.newestUserLine(rough, heard) ?: return@withLock
+        val d = runCatching { org.json.JSONObject(line.detail ?: "{}") }.getOrElse { org.json.JSONObject() }
+        d.put("ignored", why)
         conversationDao.setDetail(line.id, d.toString())
     }
 
@@ -98,6 +116,9 @@ class DataRepository @Inject constructor(
         conversationDao.dropUserLine(text)
     }
 
+    /** A line that was nothing (noise, ΠAN's own echo): gone, by the phone's words or the hub's. */
+    suspend fun dropUserLine(rough: String, heard: String) = conversationDao.dropUserLineEither(rough, heard)
+
     /**
      * A turn's full details for the screen (hub screen-report.js, board 1230): shown as a card under
      * ΠAN's spoken line. Kept like the talk, not in a "don't remember" stretch.
@@ -106,6 +127,16 @@ class DataRepository @Inject constructor(
         if (md.isBlank() || TestAudio.active || dev.pan.app.audio.ListenMode.forgetting()) return -1
         val detail = turn?.takeIf { it.isNotBlank() }?.let { org.json.JSONObject().put("turn", it).toString() }
         return conversationDao.insert(ConversationEntity(role = "report", text = md, detail = detail))
+    }
+
+    /**
+     * A file from one of his computers, already downloaded to [file] (board 1297, hub computer_show):
+     * shown under ΠAN's line as a picture or a card that opens it. Kept like the talk.
+     */
+    suspend fun addShown(name: String, file: String, mime: String, turn: String?): Long {
+        if (TestAudio.active || dev.pan.app.audio.ListenMode.forgetting()) return -1
+        val detail = org.json.JSONObject().put("file", file).put("mime", mime).apply { if (!turn.isNullOrBlank()) put("turn", turn) }.toString()
+        return conversationDao.insert(ConversationEntity(role = "shown", text = name, detail = detail))
     }
 
     // One talk across his devices (talk/TalkSync.kt, board 1269).

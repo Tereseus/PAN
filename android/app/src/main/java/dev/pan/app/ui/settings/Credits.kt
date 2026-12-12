@@ -63,6 +63,7 @@ private val ON_THIS_DEVICE = listOfNotNull(
     // Not in the China edition, which is built without them (vpn/Tunnels.kt).
     if (dev.pan.app.vpn.Edition.tunnels.present) Credit("Tailscale, wireguard-go", "the private link between your devices", "Tailscale; WireGuard", "BSD 3-Clause; MIT") else null,
     Credit("CameraX, ZXing", "camera and pairing codes", "Google; ZXing authors", "Apache 2.0"),
+    Credit("Mika, scrcpy", "parts of ΠAN's hidden screen and its shell's context", "wangzan101; Genymobile and Romain Vimont", "Apache 2.0"),
 )
 
 @Composable

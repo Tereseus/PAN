@@ -17,10 +17,25 @@ export function relayUp({ waitPidAlive, lockAgeMs }) {
   return !!waitPidAlive || Number(lockAgeMs) < RELAY_GAP_MS;
 }
 
-/** What the guard does now. appUp: true, false, or null when it cannot tell (not Windows). */
-export function guardPlan({ waitPidAlive, lockAgeMs, appUp, lastLaunchAt = 0, now = Date.now() }) {
-  if (relayUp({ waitPidAlive, lockAgeMs })) return { relayUp: true, launchApp: false, takeOver: false };
+/** What the guard does now. appUp: true, false, or null when it cannot tell (not Windows).
+ *  socket: this computer's Claude sessions take messages on their own sockets (liveSession), so
+ *  the guard delivers everything itself and the relay thread spends no tokens (board 1357, Dec 10). */
+export function guardPlan({ waitPidAlive, lockAgeMs, appUp, lastLaunchAt = 0, now = Date.now(), socket = false }) {
+  if (relayUp({ waitPidAlive, lockAgeMs })) return { relayUp: true, launchApp: false, takeOver: !!socket };
   return { relayUp: false, launchApp: appUp === false && now - lastLaunchAt >= LAUNCH_EVERY_MS, takeOver: true };
+}
+
+/**
+ * The running Claude session that has this thread, from the session registry (board 1357, Dec 10).
+ * Each running session writes <config>/sessions/<pid>.json (sessionId, hostSessionId, name, status,
+ * messagingSocketPath) and <pid>.<hash>.key ({ peerToken }), readable by its own user only. A
+ * program that writes {"type":"auth","token":peerToken} and then {"type":"user","message":...} to
+ * that socket puts a message into the session, as one from another session: no relay thread, no
+ * tokens. entries: [{ pid, sessionId, hostSessionId, messagingSocketPath, peerToken }].
+ */
+export function liveSession({ cliSessionId, hostSessionId } = {}, entries = [], alive = () => true) {
+  return (entries || []).find(e => e && e.messagingSocketPath && e.peerToken && alive(e.pid)
+    && ((cliSessionId && e.sessionId === cliSessionId) || (hostSessionId && e.hostSessionId === hostSessionId))) || null;
 }
 
 /** Does a Claude program the app started have this thread open? lines: process command lines. */

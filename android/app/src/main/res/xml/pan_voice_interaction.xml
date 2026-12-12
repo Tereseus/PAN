@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- ΠAN as the phone's own assistant (Dec 8): Settings > Apps > Default apps > Digital assistant app
+     lists only apps with a voice interaction service. See assist/PanAssistant.kt. -->
+<voice-interaction-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:sessionService="dev.pan.app.assist.PanSessionService"
+    android:recognitionService="dev.pan.app.assist.PanRecognitionService"
+    android:supportsAssist="true"
+    android:supportsLaunchVoiceAssistFromKeyguard="true" />

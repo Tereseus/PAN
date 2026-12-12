@@ -27,6 +27,16 @@ import { labelSet, lineVector } from './meaning-gate.js';
 import { classScores } from './project-focus.js';
 import { cosineSimilarity } from './memory/embeddings.js';
 import { SAY_SIZED, SAY, SIZE } from './reply-size.js';
+import { scrubLevel } from './scrub-level.js';
+import { smartModel } from './smart-model-pick.js';
+
+// Look it up before guessing (Dec 8): asked about the season's weather, his smart model
+// guessed twice, though it could search. His own Claude has
+// WebSearch and WebFetch at scrub level 'off' (smart-ready.js WEB_TOOLS); this line tells it to use
+// them on the kinds of line that need knowledge.
+export const LOOK_FIRST = 'If the answer hangs on facts you have not seen or that change (the weather this week and its cause, news, prices, what happened lately), first say only a few words that you are looking it up, then look it up with WebSearch, and WebFetch a page when the results are thin; then answer, saying in a few words where it came from. Answer in the language of his line, whatever the language of the pages. Never say you read or will read a page unless you fetch it this turn, and say plainly when an answer is from headlines only. Never guess what you can look up.';
+const LOOK_KINDS = new Set(['THINK', 'WORLD', 'LOST', 'ASKED']);
+const webOn = () => { try { return scrubLevel() === 'off' && String(smartModel() || '').startsWith('anthropic:'); } catch { return false; } };
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const PRIVATE = labelSet('private-label', join(HERE, 'private-labels.json'), { his: 'his', world: 'world', talk: 'talk' });
@@ -142,6 +152,12 @@ const RULES = {
   KIND: 'He asks about his own chances or worth. Be honest and kind, with a real view and the reason for it.',
   ASKED: 'He asked you to come up with something yourself: a joke, an idea, a story, your opinion, or a question for him. Do it now; never just agree and never ask what he would like.',
   WORLD: 'He asked something that needs real knowledge or judgment. Answer it correctly and plainly with the real figure, step or reason. If it may have changed since you learned it, say so in a few words. Never make up a number, a date or a name.',
+  // Phone use by voice (board 1326, phone-use.js): his line asks for something done in an app on the
+  // phone he is talking on; the phone tools do it.
+  PHONE: 'He wants something done in an app on the phone or tablet he is talking on (his device, not his computers). Do it with the phone tools: phone_open the app, phone_read to see the screen, then phone_tap, phone_type, phone_scroll or phone_back, one step at a time, reading the screen as you go. Anything that sends, buys, books, pays, posts, deletes or changes a setting goes through phone_commit, which asks him first. When you are done, say in one or two short spoken sentences what you did or what you found. If phone_commit says it needs his yes, say only that you need his yes, never the question. If a step fails, say plainly what stopped you. When the phone tools say the shell of ΠAN is not running on it, use what works without it: phone_app opens an app, phone_flashlight turns the flashlight on or off, phone_config_page opens a page of Settings for him; say plainly when what he wants needs the shell.',
+  // Computer use by voice (board 1333, phone-use.js deviceAsk): his line asks for something done on
+  // one of his computers; the computer tools do it (computer-use.js).
+  COMPUTER: 'He wants something done on one of his computers, not on the phone he is talking on. Use the computer tools: computer_list shows which are on (the hub is his mini PC; here marks the one he is talking on, used when he names none; when he names none and none is here, ask him which), computer_run runs one command and gives back what it printed (changes: "no" only when it just reads), computer_open opens a program or a web page, computer_show puts a file from one on his phone. Then say in one or two short spoken sentences what you found or did. If a command needs his yes, say only that you need his yes. If the computer he means is not in computer_list, do not say it is off: it may be on without ΠAN on it. Hand the job to his Claude thread that works on that computer or on his machines (list_threads; the one he names) with send_to_thread, and say in a few words that you asked it. A long job that one command cannot do can go to that computer\'s Claude thread with send_to_thread.',
   // floor-hold.js (board 1226): the line above is everything he said since he asked ΠAN to wait.
   // Board 1252 (Dec 5): it kept waiting through a plain question to it, until he complained. The end
   // of the wait is his newest line being a finished thought meant for ΠAN, not only "I'm done".
@@ -163,6 +179,7 @@ export function smartMorePrompt(kind, line, history = '', day = new Date().toDat
     // What only that kind needs to see next to his line (HOLD: his newest line and how it ended).
     String(after || '').trim(),
     RULES[kind] || RULES.THINK,
+    LOOK_KINDS.has(kind || 'THINK') && webOn() ? LOOK_FIRST : '',
     // Sized by the kind of talk (reply-size.js, board 1219). Replay Dec 3: with more context the
     // replies grew, and a line asking for no reply got a whole explanation back.
     // HOLD leaves out the general wait rule: its kept lines open with his ask to wait, and that rule,

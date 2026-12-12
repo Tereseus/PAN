@@ -8,17 +8,17 @@ import { tmpdir } from 'os';
 
 process.env.PAN_DATA_DIR = mkdtempSync(join(tmpdir(), 'pan-threads-'));
 process.env.PAN_OLLAMA_URL = 'http://127.0.0.1:9';   // nothing listens: no vectors
-const { reachesBack, ingestBench, benchThreads, threadBlock, dropBench } = await import('../talk-threads.js');
+const { reachesBack, reachFromMargin, REACH_STRONG, REACH_WEAK, ingestBench, benchThreads, threadBlock, dropBench } = await import('../talk-threads.js');
 
-test('lines that reach back, and everyday lines that do not', () => {
-  for (const s of ['Back to the boat name thing, what was it again?', 'What did you pick for dinner?', 'Wait, my AI picked a team for me earlier.',
-    'You said earlier there was a cheaper option.', 'What was that thing you wanted me to hang by the door?', 'What did we land on for the trip?']) {
-    assert.equal(reachesBack(s), 'strong', s);
-  }
-  assert.equal(reachesBack('Who came up with the theory of relativity?'), 'weak');
-  for (const s of ['What time is it in Tokyo?', 'Turn on the flashlight.', 'How tall is the Eiffel Tower?', 'I think it will rain today.']) {
-    assert.equal(reachesBack(s), null, s);
-  }
+// Board 1292: reaching back is read by meaning (reach-labels.json); the bars are set from
+// evals/reach/reach_bench.mjs on the hub's embedder. Here only the pure part, and that a line with
+// no embedder reaches back to nothing (it never throws and never guesses).
+test('reach back: the margin decides, and no embedder means no reach', async () => {
+  assert.equal(reachFromMargin(REACH_STRONG), 'strong');
+  assert.equal(reachFromMargin((REACH_STRONG + REACH_WEAK) / 2), 'weak');
+  assert.equal(reachFromMargin(REACH_WEAK - 0.001), null);
+  assert.equal(reachFromMargin(null), null);
+  assert.equal(await reachesBack('What did you pick for dinner?', { waitMs: 200 }), null);
 });
 
 test('a bench talk splits where the topic changes and keeps ΠAN\'s own words', async () => {

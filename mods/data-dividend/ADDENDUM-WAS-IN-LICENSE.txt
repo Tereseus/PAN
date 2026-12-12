@@ -1,0 +1,88 @@
+===========================================================================
+ADDITIONAL TERMS — PAN DATA DIVIDEND ADDENDUM
+===========================================================================
+
+Pursuant to Section 7 of the GNU Affero General Public License v3, the
+following additional terms apply to PAN and all derivative works:
+
+1. DATA DIVIDEND PROTOCOL FEE
+
+   Any deployment of PAN or derivative works thereof that participates in
+   the PAN Data Dividend system — including but not limited to data
+   staking, anonymized data marketplace transactions, or any mechanism
+   by which user data is aggregated, sold, licensed, or otherwise
+   exchanged for value — must route one percent (1%) of all such
+   transaction value to the PAN Project Treasury wallet as designated
+   by the original copyright holder.
+
+   This 1% protocol fee is enforced at the smart contract level on the
+   Cardano blockchain (or any successor chain designated by the PAN
+   Project). The fee applies regardless of which cryptocurrency,
+   token, or payment mechanism is used for the underlying transaction.
+
+2. TREASURY WALLET INTEGRITY
+
+   The default PAN Project Treasury wallet address, as embedded in the
+   PAN source code and smart contracts, must not be removed, replaced,
+   reassigned, or redirected in any copy, fork, or derivative work
+   without the prior written permission of the original copyright
+   holder.
+
+   Any modification that circumvents, reduces, or redirects the 1%
+   protocol fee away from the designated PAN Project Treasury wallet
+   constitutes a violation of this license.
+
+3. USER DATA SOVEREIGNTY — ZERO DATA EXPORT
+
+   User data NEVER leaves the user's device. No raw data — including
+   but not limited to voice transcripts, sensor readings, photographs,
+   conversation history, location data, health metrics, or behavioral
+   patterns — is transmitted, uploaded, exported, or made accessible
+   to any external party, server, marketplace, or service under any
+   circumstances.
+
+   The Data Dividend system operates exclusively by INBOUND ALGORITHM
+   EXECUTION: third-party algorithms are transmitted TO the user's
+   device, executed locally against the user's data, and only
+   anonymized aggregate results are returned. The raw data never
+   leaves the device at any point in this process.
+
+   Users must be able to use PAN with data staking disabled, at which
+   point no algorithms are accepted and no results are returned.
+   Data staking is opt-in only.
+
+4. ANONYMIZATION PROTOCOL
+
+   All outbound results from algorithm execution must be processed
+   through Named Entity Recognition (NER) anonymization before
+   leaving the device. The PAN NER engine strips the following PII
+   categories using pattern matching and entity detection:
+
+   - Personal names
+   - Email addresses
+   - Phone numbers
+   - Social Security Numbers / national IDs
+   - Credit card / financial account numbers
+   - IP addresses
+   - Physical addresses
+   - Dates of birth
+   - Biometric identifiers
+
+   The anonymization engine runs locally on the user's device. No
+   unanonymized data is ever included in algorithm results. The
+   specific implementation is the PAN NER Anonymizer
+   (service/src/anonymizer.js) using regex-based entity detection
+   with configurable sensitivity levels.
+
+5. COMMERCIAL LICENSING
+
+   Organizations that wish to deploy PAN or derivative works with
+   modified fee structures, alternative treasury wallet addresses,
+   or exemptions from the Data Dividend protocol fee must obtain a
+   separate commercial license from the copyright holder.
+
+   Contact: https://tereseus.github.io/PAN
+
+===========================================================================
+END OF ADDITIONAL TERMS
+===========================================================================

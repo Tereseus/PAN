@@ -185,6 +185,29 @@ class PanServerClient @Inject constructor(
         }
     }
 
+    /** New messages from his other apps (board 1367, MessageListener): true when the hub took them. */
+    suspend fun sendMessages(batch: List<dev.pan.app.service.MessagePick.Msg>): Boolean = withContext(Dispatchers.IO) {
+        try {
+            val list = org.json.JSONArray()
+            for (m in batch) list.put(JSONObject().apply {
+                put("app", m.app); put("app_name", m.appName); put("conversation", m.conversation)
+                put("sender", m.sender); put("text", m.text); put("at", m.at); put("group", m.group)
+            })
+            val body = JSONObject().apply {
+                put("device_id", android.os.Build.MODEL.lowercase().replace(" ", "-"))
+                put("messages", list)
+            }.toString().toRequestBody("application/json".toMediaType())
+            val request = Request.Builder().url("${Constants.PLACEHOLDER_BASE_URL}/api/v1/messages/in").post(body).build()
+            okHttpClient.newCall(request).execute().use { r ->
+                if (!r.isSuccessful) Log.w(TAG, "Messages not taken: HTTP ${r.code}")
+                r.isSuccessful
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Messages not sent: ${e.message}")
+            false
+        }
+    }
+
     /** The look was at a screenshot the hub already keeps: only the finished turn goes up, no picture. */
     suspend fun recordScreenshotTurn(caption: String, question: String) = withContext(Dispatchers.IO) {
         if (dev.pan.app.audio.ListenMode.forgetting()) return@withContext
@@ -558,6 +581,12 @@ class PanServerClient @Inject constructor(
         listenMode: String? = null,
         modeWords: JSONObject? = null,
         personality: String = dev.pan.app.util.Personality.forTurn(),
+        // This turn's own name (the hub keeps its answer under it, turn-results.js). Given by the
+        // caller so a later line joined to this one can name it (board 1309).
+        turnKey: String = java.util.UUID.randomUUID().toString(),
+        // The turn whose line this one carries (the carry-on joined it): the hub drops that one's
+        // unspoken answer instead of answering the same words twice (hub turn-join.js, board 1309).
+        joinsTurn: String? = null,
         onListenMode: ((String) -> Unit)? = null,
         onCall: ((okhttp3.Call) -> Unit)? = null,
         onHeard: ((String) -> Unit)? = null,
@@ -573,11 +602,13 @@ class PanServerClient @Inject constructor(
             var streamed = audioStream != null && !bench && audio != null && audio.isNotEmpty() &&
                 audioStream.allUp(STREAM_ACK_WAIT_MS)
             if (audioStream != null && !streamed) TurnStream.drop(audioStream)
-            // This turn's own name: if the reply stream gets stuck, the hub gives its answer again under it.
-            val turnKey = java.util.UUID.randomUUID().toString()
+            // This turn's own name (turnKey): if the reply stream gets stuck, the hub gives its answer again under it.
             fun body(streamed: Boolean) = JSONObject().apply {
                 put("text", text)
                 put("turn_key", turnKey)
+                if (!joinsTurn.isNullOrBlank()) put("joins_turn", joinsTurn)
+                // This app keeps the opening of a line open for the rest (TurnRules.waitsForMore, board 1310).
+                put("waits_for_more", true)
                 // What this phone sent, for the minute it signs (security/DeviceProof.kt, board 1245).
                 if (!bench) dev.pan.app.security.DeviceProof.noteTurn(turnKey, text)
                 // The device's ear wrote no words for this sound: the hub listens (stt/SttEngine.kt UNHEARD).
@@ -649,7 +680,9 @@ class PanServerClient @Inject constructor(
             // Nothing came for STALL_MS (the stream is stuck on the way, Dec 2): the hub's answer is asked
             // for on a new connection. Not when this turn was cancelled here.
             suspend fun afterStall(e: java.io.IOException, sawHeaders: Boolean): QueryResponse? {
-                if (call.isCanceled() || e !is java.io.InterruptedIOException) throw e
+                // Report 158 (Dec 8): a stream cut after the hub began (not only a stall) lost an
+                // answer the hub had; it showed only later by talk sync. Asked for here too.
+                if (call.isCanceled() || (e !is java.io.InterruptedIOException && !sawHeaders)) throw e
                 Log.w(TAG, "Turn stream stuck (${if (sawHeaders) "after the hub began" else "no answer yet"}): asking for the turn's answer")
                 val got = fetchTurnResult(turnKey) ?: return null
                 val said = got.response_text.trim()
@@ -671,7 +704,9 @@ class PanServerClient @Inject constructor(
             onSent?.invoke(sent.contentLength(), android.os.SystemClock.elapsedRealtime() - sentAt)
             if (!response.isSuccessful) {
                 Log.e(TAG, "Stream request failed: ${response.code}")
-                return@withContext null
+                response.close()
+                // A 5xx on the way (the link's proxy, a Craft swap) may come after the hub took the turn.
+                return@withContext if (response.code >= 500 && !call.isCanceled()) fetchTurnResult(turnKey) else null
             }
 
             val source = response.body?.source() ?: return@withContext null
@@ -696,6 +731,9 @@ class PanServerClient @Inject constructor(
                                 val heard = json.optString("text", "")
                                 if (heard.isNotEmpty()) onHeard?.invoke(heard)
                             }
+                            // The hub's voice ID for this line, for Home's top line (VoiceStatus).
+                            "voice" -> dev.pan.app.audio.VoiceStatus.scored(
+                                json.optDouble("likeness", 0.0).toFloat(), json.optString("verdict", "unsure"))
                             // Sent before any chunk while he has PAN interpreting.
                             "interpreting" -> onInterpreting?.invoke()
                             // Before the chunks of an interpreted reply: the language it is in (hub of 2026-11-18 on).
@@ -735,6 +773,17 @@ class PanServerClient @Inject constructor(
             }
 
             response.body?.close()
+            // The stream ended with no done event (report 158: "Stream returned null/empty" while the
+            // hub had answered): the hub's kept answer for this turn, if it has one.
+            if (finalResult == null && !call.isCanceled()) {
+                Log.w(TAG, "Turn stream ended with no answer: asking for the turn's answer")
+                finalResult = fetchTurnResult(turnKey)?.also { got ->
+                    val said = got.response_text.trim()
+                    val before = streamedWords.toString().trim()
+                    // As after a stall: only the missing end streams; a reply with nothing streamed is said from the done.
+                    if (before.isNotEmpty() && said.length > before.length && said.startsWith(before)) onChunk(said.substring(before.length))
+                }
+            }
             finalResult
         } catch (e: Exception) {
             Log.e(TAG, "Stream failed: ${e.message}")
@@ -753,6 +802,8 @@ class PanServerClient @Inject constructor(
         actions = actionsOf(result),
         addressed = if (result.has("addressed") && !result.isNull("addressed")) result.optDouble("addressed") else null,
         hold_ms = result.optLong("hold_ms", 0L),
+        asks_yes = result.optBoolean("asks_yes", false),
+        held_back = result.optBoolean("held_back", false),
         camera = result.optBoolean("camera", false),
         mute = result.optBoolean("mute", false),
         listen_mode = result.optString("listen_mode", "").ifBlank { null },

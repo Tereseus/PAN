@@ -62,14 +62,29 @@ if (Test-Path $mcpMark) {
 
 # 1. Stop everything that runs out of this folder.
 $prefix = $InstallDir.TrimEnd('\') + '\'
-for ($round = 0; $round -lt 4; $round++) {
-    $mine = @(Get-CimInstance Win32_Process | Where-Object {
-        $_.ExecutablePath -and $_.ExecutablePath.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase) -and $_.ProcessId -ne $PID
-    })
-    if ($mine.Count -eq 0) { break }
-    foreach ($p in $mine) { try { & taskkill.exe /F /T /PID $p.ProcessId 2>$null | Out-Null } catch {} }
-    Start-Sleep -Seconds 2
+# The processes running out of this folder. Get-CimInstance first; when Windows is slow to answer it
+# (seen on a test computer right after the voice models loaded, Dec 7) Get-Process instead, so a
+# slow process list never ends the uninstall half way.
+function Get-Mine {
+    try {
+        return @(Get-CimInstance Win32_Process -ErrorAction Stop | Where-Object {
+            $_.ExecutablePath -and $_.ExecutablePath.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase) -and $_.ProcessId -ne $PID
+        } | ForEach-Object { $_.ProcessId })
+    } catch {
+        return @(Get-Process -ErrorAction SilentlyContinue | Where-Object {
+            $_.Path -and $_.Path.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase) -and $_.Id -ne $PID
+        } | ForEach-Object { $_.Id })
+    }
 }
+function Stop-Mine {
+    for ($round = 0; $round -lt 4; $round++) {
+        $mine = @(Get-Mine)
+        if ($mine.Count -eq 0) { break }
+        foreach ($id in $mine) { try { & taskkill.exe /F /T /PID $id 2>$null | Out-Null } catch {} }
+        Start-Sleep -Seconds 2
+    }
+}
+Stop-Mine
 Say "  Stopped."
 
 # 1b. The models PAN Setup downloaded, and Ollama if PAN Setup installed it and nothing else
@@ -158,11 +173,14 @@ if (-not $dropData -and -not $Quiet -and (Test-Path $dataDir)) {
 $dataInside = $dataDir.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)
 foreach ($item in Get-ChildItem $InstallDir -Force) {
     if ($dataInside -and ($item.FullName -ieq $dataDir) -and -not $dropData) { continue }
-    try { Remove-Item $item.FullName -Recurse -Force -ErrorAction Stop }
-    catch {
-        Start-Sleep -Seconds 2
-        try { Remove-Item $item.FullName -Recurse -Force -ErrorAction Stop } catch { $left += $item.FullName }
+    # A file can stay held for a few seconds after its program stopped (a virus scan, a slow exit):
+    # stop what runs from here again and retry, five times over about 15 s, then name what held it.
+    $why = $null
+    for ($try = 0; $try -lt 5; $try++) {
+        try { Remove-Item $item.FullName -Recurse -Force -ErrorAction Stop; $why = $null; break }
+        catch { $why = $_.Exception.Message; Stop-Mine; Start-Sleep -Seconds 3 }
     }
+    if ($why) { $left += ("{0} ({1})" -f $item.FullName, $why) }
 }
 if ($dropData -and -not $dataInside -and (Test-Path $dataDir)) {
     try { Remove-Item $dataDir -Recurse -Force } catch { $left += $dataDir }
