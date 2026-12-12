@@ -13,6 +13,7 @@ import { execFile } from 'node:child_process';
 import { existsSync, readdirSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { currentLogin } from './claude-logins.js';
 
 /** What `claude auth status` printed, as { loggedIn, method }. null when it is not that. */
 export function parseAuthStatus(text) {
@@ -67,26 +68,15 @@ export function claudeProgram() {
  * A login made only for ΠAN (`.claude-pan` in a user folder, Dec 8: the owner moved ΠAN's own Claude
  * use to his second account and kept his main one for his own threads) comes before every `.claude`.
  * Removing that folder goes back to the newest `.claude`.
+ * Dec 12 (board 1403): every sign-in is listed and the owner orders them with one tap; the first one
+ * not at its weekly limit is used, so a used-up account hands over to the next by itself
+ * (claude-logins.js). A fake `fsx` (tests) reads no settings and keeps nothing.
  */
-export function claudeConfigDir(env = process.env, fsx = { readdirSync, statSync }, platform = process.platform) {
+const realFs = { readdirSync, statSync };
+export function claudeConfigDir(env = process.env, fsx = realFs, platform = process.platform) {
   if (env.CLAUDE_CONFIG_DIR) return env.CLAUDE_CONFIG_DIR;
   if (platform !== 'win32' || !/\\config\\systemprofile/i.test(env.USERPROFILE || '')) return null;
-  const root = `${env.SystemDrive || 'C:'}\\Users`;
-  let best = null, bestAt = 0;
-  let names = [];
-  try { names = fsx.readdirSync(root); } catch { return null; }
-  for (const name of names) {
-    const own = `${root}\\${name}\\.claude-pan`;
-    try { fsx.statSync(`${own}\\.credentials.json`); return own; } catch {}
-  }
-  for (const name of names) {
-    const dir = `${root}\\${name}\\.claude`;
-    try {
-      const at = fsx.statSync(`${dir}\\.credentials.json`).mtimeMs;
-      if (at > bestAt) { best = dir; bestAt = at; }
-    } catch {}
-  }
-  return best;
+  return currentLogin(env, fsx, Date.now(), fsx === realFs ? null : { order: [], limits: {} });
 }
 
 let kept = null;   // { at, value }: the check starts a program, so its answer is kept half a minute

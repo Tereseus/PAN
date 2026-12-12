@@ -7,6 +7,7 @@
 import { scrubLevel, setScrubLevel } from '../scrub-level.js';
 import { Router } from 'express';
 import { checkSmartModel } from '../smart-model.js';
+import { loginList, useFirst } from '../claude-logins.js';
 import { smartModel, smartModelChoices, setSmartModel, smartModelAdds } from '../smart-model-pick.js';
 import { startTest, testState } from '../smart-model-test.js';
 import { smartMoreOn, setSmartMore, smartMoreAll, setSmartAll, smartSendMode, setSmartSend } from '../smart-more.js';
@@ -41,6 +42,21 @@ router.get('/choices', async (req, res) => {
       openrouter: { connected: openRouterConnected(), start: '/api/v1/setup/smart-model/openrouter/start' } });
   }
   catch (e) { res.status(500).json({ ok: false, error: e.message }); }
+});
+// The Claude sign-ins on the hub (claude-logins.js, board 1403): each one masked (tz…@gmail.com), the
+// one in use, and any at its limit until when. PUT { id } puts one first: one tap on the owner's
+// phone, never a spoken line (voice ID let a video through, Dec 12).
+router.get('/logins', (req, res) => {
+  if (req.user?.role !== 'owner') return res.status(403).json({ error: 'owner only' });
+  try { res.json({ ok: true, logins: loginList() }); } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
+});
+router.put('/logins', (req, res) => {
+  if (req.user?.role !== 'owner') return res.status(403).json({ error: 'owner only' });
+  const id = String(req.body?.id || '');
+  if (!useFirst(id)) return res.status(400).json({ ok: false, error: 'this hub has no such sign-in' });
+  console.log(`[PAN Settings] Claude sign-in order changed (from ${req.headers['x-device-name'] || req.ip})`);
+  keepSmartReady();
+  res.json({ ok: true, logins: loginList() });
 });
 // "Test it on this computer" (smart-model-test.js): the made-up twin bench with one choice, here.
 router.post('/test', async (req, res) => {

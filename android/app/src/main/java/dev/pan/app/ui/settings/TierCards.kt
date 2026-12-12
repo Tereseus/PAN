@@ -301,7 +301,11 @@ internal fun TierCards(viewModel: SettingsViewModel, snackbar: SnackbarHostState
                 extra = {
                     // The smart model's search (ModelPicker.kt), and on the hub a search for models to download.
                     when (c.key) {
-                        "smart" -> ModelPicker(viewModel, snackbar, onPicked = { scope.launch { load() } })
+                        "smart" -> {
+                            // More than one Claude sign-in on the hub: their order, one tap to change it (board 1403).
+                            ClaudeSignIns(viewModel, snackbar, onChanged = { scope.launch { load() } })
+                            ModelPicker(viewModel, snackbar, onPicked = { scope.launch { load() } })
+                        }
                         "hub" -> ModelPicker(viewModel, snackbar, forHub = true, onPicked = { scope.launch { load() } })
                     }
                 },

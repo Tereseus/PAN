@@ -32,6 +32,7 @@ import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { get, run } from './db.js';
 import { claudeProgram, claudeConfigDir } from './smart-model.js';
+import { loginLimited, markLimited, clearLimited } from './claude-logins.js';
 import { smartModel } from './smart-model-pick.js';
 import { scrubLevel } from './scrub-level.js';
 import { memoryMcpConfig, SMART_TOOLS_ALLOWED } from './memory-tool.js';
@@ -79,30 +80,13 @@ export const READY = {
 // When Claude last said the person's plan is out of use (status 429 on the warm-up). Dec 12: the
 // plan's weekly limit was reached on the evening of Dec 11 and a program was started and failed on
 // every line after that, 1 to 2 s each, before the line went its usual other way.
-// Kept in settings (claude_limited_until, "<until ms>|<login folder>"), so a new Craft does not first
-// spend a line finding out again. The pause belongs to the login that hit the limit: switching ΠAN to
-// another Claude login lifts it at once (Dec 12: the owner moved ΠAN to his main account and the
-// pause kept it off Claude for up to 30 min).
-let limited = null;   // { until, dir }
-function loginNow() { try { return claudeConfigDir() || ''; } catch { return ''; } }
-function limitedAt() {
-  if (limited === null) {
-    let v = '';
-    try { v = String(get("SELECT value FROM settings WHERE key = 'claude_limited_until'")?.value || ''); } catch {}
-    const [until, ...dir] = v.split('|');
-    limited = { until: Number(until) || 0, dir: dir.join('|') };
-  }
-  return limited;
-}
-function setLimited(until) {
-  limited = { until, dir: until ? loginNow() : '' };
-  try { run("INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES ('claude_limited_until', :v, datetime('now','localtime'))", { ':v': until ? `${until}|${limited.dir}` : '0' }); } catch {}
-}
-/** Whether Claude said the plan's limit is reached, within the last LIMIT_MS, on the login in use now. */
-export function claudeLimited(now = Date.now()) {
-  const l = limitedAt();
-  return now < l.until && l.dir === loginNow();
-}
+// Kept per sign-in (claude-logins.js, board 1403): the pause belongs to the login that hit the limit,
+// until the time Claude said it resets. Another sign-in takes over at once; with none left, no program
+// is started until a limit passes. (Dec 12: the owner moved ΠAN to his main account and a single
+// pause kept it off Claude for up to 30 min.)
+function loginNow() { try { return claudeConfigDir() || 'default'; } catch { return 'default'; } }
+/** Whether the sign-in ΠAN would use now is at its limit (so every sign-in is). */
+export function claudeLimited(now = Date.now()) { return loginLimited(loginNow(), now); }
 
 const SYSTEM = 'You are the smart model behind PAN, a voice assistant. Every message is one spoken turn with its own instructions: follow them. Answer in plain spoken sentences: no markdown, no lists, no headings.';
 
@@ -300,6 +284,7 @@ class KeptClaude {
     const dir = path.join(tmpdir(), 'pan-smart-ready');
     try { mkdirSync(dir, { recursive: true }); } catch {}
     const cfg = claudeConfigDir();
+    this.login = cfg || 'default';   // 'default': Claude's own folder (not run as SYSTEM)
     const env = { ...process.env, ...(cfg ? { CLAUDE_CONFIG_DIR: cfg } : {}), CLAUDE_AGENT_SDK_CLIENT_APP: 'pan-server/smart-ready',
       ENABLE_CLAUDEAI_MCP_SERVERS: 'false', CLAUDE_CODE_DISABLE_CLAUDE_MDS: '1',
       CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1', CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS: '1' };
@@ -343,15 +328,23 @@ class KeptClaude {
     this.busy = true;
     const done = (ok, r = null) => {
       this.listener = null; this.busy = false;
-      if (ok && !this.dead) { this.ready = true; if (limitedAt().until) setLimited(0); console.log(`[smart-ready] ${this.name} ready in ${Date.now() - t0} ms`); try { this.onReady?.(); } catch {} }
+      if (ok && !this.dead) { this.ready = true; clearLimited(this.login); console.log(`[smart-ready] ${this.name} ready in ${Date.now() - t0} ms`); try { this.onReady?.(); } catch {} }
       else {
         // Why, from Claude's own answer to the warm-up line, which is ΠAN's fixed line and never his
         // words (Dec 12: every warm-up failed from the evening of Dec 11 with nothing to say why).
         const why = r ? ` (${r.kind === 'exit' ? `the program ended, code ${r.code}` : `${r.subtype || 'error'}: ${String(r.text || '').replace(/\s+/g, ' ').slice(0, 200)}`})` : ' (no answer in time)';
         console.log(`[smart-ready] ${this.name} did not warm up in ${Date.now() - t0} ms${why}`);
         if (r?.status === 429) {
-          setLimited(Date.now() + READY.LIMIT_MS);
-          console.log(`[smart-ready] ${this.name}: the plan's limit is reached, no program for ${Math.round(READY.LIMIT_MS / 60000)} min`);
+          const login = this.login;
+          import('./thread-relay.js').then(({ resetAt }) => resetAt(String(r.text || ''))).catch(() => null).then((at) => {
+            const now = Date.now();
+            // The reset time Claude gave; without one, try again after LIMIT_MS. Never more than a week.
+            const until = at && at > now ? Math.min(at, now + 7 * 24 * 3600_000) : now + READY.LIMIT_MS;
+            markLimited(login, until);
+            const next = loginNow();
+            console.log(`[smart-ready] ${this.name}: this sign-in's limit is reached until ${new Date(until).toISOString()}`
+              + (next && next.toLowerCase() !== String(login).toLowerCase() ? '; the next sign-in takes over' : '; no other sign-in has room, no program until then'));
+          });
         }
         this.kill();
       }
@@ -551,6 +544,13 @@ export function keep() {
   for (const [m, n] of next) if (m !== want) { n.kill(); next.delete(m); }
   for (const [m, s] of spare) if (m !== want) { clearTimeout(s.closer); s.kill(); spare.delete(m); }
   if (!claudeModelName(want)) return;
+  // A program signed in to another account than the one to use now (the owner put another first, or
+  // its limit was reached and the next took over, board 1403) is stopped; the right one starts below.
+  const login = loginNow();
+  const other = (x) => x && String(x.login || 'default').toLowerCase() !== login.toLowerCase();
+  for (const [m, k] of kept) if (other(k)) { if (k.busy) k.retire = true; else k.kill(); kept.delete(m); console.log(`[smart-ready] ${k.name}: another sign-in is in use now, a fresh program`); }
+  for (const [m, n] of next) if (other(n)) { n.kill(); next.delete(m); }
+  for (const [m, sp] of spare) if (other(sp)) { clearTimeout(sp.closer); sp.kill(); spare.delete(m); }
   if (claudeLimited()) return;
   let k = kept.get(want);
   if (k && !k.dead) {

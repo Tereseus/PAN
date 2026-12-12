@@ -35,6 +35,20 @@ import { scrubLevel, patternScrubAt, namesMaskAt } from './scrub-level.js';
 import { memoryMcpConfig, SMART_TOOLS_ALLOWED, MEMORY_TOOL, noteToolPrompt } from './memory-tool.js';
 const SEARCH_KEY_IN = new RegExp(`${MEMORY_TOOL.name} tool, key [A-Za-z0-9_-]{8,}`);
 
+// A Claude call that hit the plan's limit (status 429, board 1403): that sign-in is marked until the
+// time Claude gave, so the next sign-in takes the following calls (claude-logins.js). The text is
+// Claude's own notice, never his words.
+function noteClaudeLimit(ev) {
+  if (ev?.type !== 'result' || ev.api_error_status !== 429) return;
+  const login = claudeConfigDir() || 'default';
+  import('./thread-relay.js').then(({ resetAt }) => resetAt(String(ev.result || ''))).catch(() => null).then(async (at) => {
+    const now = Date.now();
+    const until = at && at > now ? Math.min(at, now + 7 * 24 * 3600_000) : now + 30 * 60_000;
+    (await import('./claude-logins.js')).markLimited(login, until);
+    console.log(`[llm] a Claude sign-in reached its limit, until ${new Date(until).toISOString()}: the next one takes over if there is one`);
+  });
+}
+
 /**
  * Options for a plain one-turn Claude call through the Agent SDK: the prompt in, words out, and
  * nothing of the computer's own Claude set-up. Leaving settingSources out does NOT isolate it in
@@ -735,7 +749,8 @@ export async function* freshClaudeStream(prompt, { model, timeout = 20000, calle
           if (d?.type === 'text_delta' && d.text) push({ text: d.text });
           else if (ev.event?.type === 'message_start') push({ turn: true });
         } else if (ev.type === 'result') {
-          if (ev.subtype === 'success') { whole = ev.result || ''; usage = ev.usage; }
+          noteClaudeLimit(ev);
+          if (ev.subtype === 'success' && !ev.is_error) { whole = ev.result || ''; usage = ev.usage; }
         } else if (ev.type === 'assistant' && search) {
           // Each tool it used, for the turn: the screen text's source, and web text counts as outside text.
           for (const b of ev.message?.content || []) if (b?.type === 'tool_use') { try { noteToolUse(turn, b.name, b.input); } catch {} }
@@ -1193,6 +1208,7 @@ async function askAIRaw(rawPrompt, { model, timeout = 15000, maxTokens = 300, ca
             const parts = [];
             for await (const event of q) {
               if (settled) return;
+              noteClaudeLimit(event);
               if (event.type === 'result' && event.subtype === 'success') { text = event.result || ''; usage = event.usage; }
               else if (event.type === 'assistant' && event.message?.content) {
                 // Each tool it used, for the turn (smart-ready.js noteToolUse): the screen text's source, and web text counts as outside text.
